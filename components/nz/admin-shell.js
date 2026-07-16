@@ -1,13 +1,14 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { LayoutDashboard, ShoppingCart, FileImage, Settings, LogOut, ExternalLink, Menu, X } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Settings, LogOut, ExternalLink, Menu, X } from 'lucide-react'
 import { useState } from 'react'
 
 const LINKS = [
   { href: '/admin/dashboard', label: 'Dashboard',      icon: LayoutDashboard },
   { href: '/admin/orders',    label: 'Orders',         icon: ShoppingCart },
   { href: '/admin/designs',   label: 'Quote Requests', icon: FileImage },
+  { href: '/admin/chat',      label: 'Messages',       icon: MessageCircle },
   { href: '/admin/settings',  label: 'Settings',       icon: Settings },
 ]
 

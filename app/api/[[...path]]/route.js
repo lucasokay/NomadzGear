@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { calcQuote, PRODUCTS, PRINT_SIZES } from '@/lib/pricing'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
+import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
 
 let client
 let db
@@ -262,6 +263,115 @@ async function handleRoute(request, { params }) {
         cashapp: s?.cashapp || process.env.PAYMENT_CASHAPP || '$techsnooty',
         zelle: s?.zelle || process.env.PAYMENT_ZELLE || '714-914-1272',
       }))
+    }
+
+    // ----- Public chat with Gemini AI -----
+    if (route === '/chat' && method === 'POST') {
+      const { sessionId, message, image } = await request.json()
+      if (!sessionId) return handleCORS(NextResponse.json({ error: 'sessionId required' }, { status: 400 }))
+      if (!message && !image) return handleCORS(NextResponse.json({ error: 'message or image required' }, { status: 400 }))
+
+      // Load / create conversation
+      let convo = await db.collection('conversations').findOne({ sessionId })
+      if (!convo) {
+        convo = { id: uuidv4(), sessionId, messages: [], createdAt: new Date().toISOString(), status: 'ai', unreadForAdmin: 0 }
+        await db.collection('conversations').insertOne(convo)
+      }
+
+      const userMsg = { role: 'user', content: message || '(image only)', image: image || null, ts: new Date().toISOString() }
+      const history = (convo.messages || []).slice(-12).map(m => ({ role: m.role, content: m.content }))
+
+      let reply = null, aiError = null
+      try {
+        const imageB64 = image ? String(image).split(',').pop() : null
+        const res = await geminiChat({
+          system: NOMADZ_SYSTEM_PROMPT,
+          history,
+          message: message || 'Please look at the image I sent.',
+          imageBase64: imageB64,
+          imageMime: image?.startsWith('data:image/jpeg') ? 'image/jpeg' : 'image/png',
+        })
+        reply = res.text?.trim() || 'Sorry, I could not respond just now.'
+      } catch (e) {
+        aiError = String(e?.message || e)
+        reply = "Our AI is temporarily unavailable — a human teammate will follow up here shortly. In the meantime you can email us or call the number on the Contact page."
+      }
+      const botMsg = { role: 'assistant', content: reply, ts: new Date().toISOString(), aiError: aiError || undefined }
+      await db.collection('conversations').updateOne(
+        { sessionId },
+        { $push: { messages: { $each: [userMsg, botMsg] } }, $inc: { unreadForAdmin: 1 }, $set: { lastAt: new Date().toISOString() } }
+      )
+      return handleCORS(NextResponse.json({ reply, aiError }))
+    }
+
+    // Fetch conversation
+    const chatMatch = route.match(/^\/chat\/([\w-]+)$/)
+    if (chatMatch && method === 'GET') {
+      const sid = chatMatch[1]
+      const convo = await db.collection('conversations').findOne({ sessionId: sid })
+      if (!convo) return handleCORS(NextResponse.json({ messages: [] }))
+      const { _id, ...clean } = convo
+      return handleCORS(NextResponse.json(clean))
+    }
+
+    // ----- AI Print Quality Checker (uses Gemini vision) -----
+    if (route === '/ai/quality-check' && method === 'POST') {
+      const { image, printSizeInches = 8 } = await request.json()
+      if (!image) return handleCORS(NextResponse.json({ error: 'image required' }, { status: 400 }))
+      const b64 = String(image).split(',').pop()
+      const mime = image?.startsWith('data:image/jpeg') ? 'image/jpeg' : 'image/png'
+      try {
+        const res = await geminiAnalyze({
+          imageBase64: b64, imageMime: mime,
+          instructions: `You are a DTF print quality expert. Analyze this artwork for printing on a T-shirt at approximately ${printSizeInches}"×${printSizeInches}". Reply in strict JSON with keys: "verdict" (one of: "excellent", "good", "warning", "reject"), "resolution_note" (1 sentence), "issues" (array of short strings for any concerns: low resolution, transparency issue, tiny text, low contrast, jpeg compression artifacts, dominant white background that may not print on dark garments), "recommendations" (array of 1-3 short tips), "max_print_inches" (integer, max recommended size). Return ONLY the JSON, no prose.`
+        })
+        let parsed = null
+        try {
+          let raw = (res.text || '').trim()
+          // Strip code fences and leading json markers robustly
+          raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim()
+          // Extract the first {...} block if there's surrounding prose
+          const m = raw.match(/\{[\s\S]*\}/)
+          if (m) raw = m[0]
+          parsed = JSON.parse(raw)
+        } catch {
+          parsed = { verdict: 'good', resolution_note: (res.text || '').slice(0, 220), issues: [], recommendations: [], max_print_inches: 12 }
+        }
+        return handleCORS(NextResponse.json(parsed))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: 'AI unavailable', detail: e?.message }, { status: 502 }))
+      }
+    }
+
+    // ----- Admin: list conversations -----
+    if (route === '/admin/conversations' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('conversations').find({}).sort({ lastAt: -1 }).limit(200).toArray()
+      return handleCORS(NextResponse.json({ conversations: raw.map(({ _id, ...c }) => c) }))
+    }
+
+    // Admin reply as human
+    const convReplyMatch = route.match(/^\/admin\/conversations\/([\w-]+)\/reply$/)
+    if (convReplyMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const sid = convReplyMatch[1]
+      const { content } = await request.json()
+      if (!content?.trim()) return handleCORS(NextResponse.json({ error: 'content required' }, { status: 400 }))
+      const msg = { role: 'assistant', content: content.trim(), ts: new Date().toISOString(), fromHuman: true }
+      await db.collection('conversations').updateOne(
+        { sessionId: sid },
+        { $push: { messages: msg }, $set: { status: 'human', lastAt: new Date().toISOString(), unreadForAdmin: 0 } }
+      )
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Admin mark conversation read
+    const convReadMatch = route.match(/^\/admin\/conversations\/([\w-]+)\/read$/)
+    if (convReadMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const sid = convReadMatch[1]
+      await db.collection('conversations').updateOne({ sessionId: sid }, { $set: { unreadForAdmin: 0 } })
+      return handleCORS(NextResponse.json({ ok: true }))
     }
 
     return handleCORS(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))

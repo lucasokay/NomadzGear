@@ -2,9 +2,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Link from 'next/link'
-import { Upload, RotateCw, Trash2, Move, ZoomIn, ZoomOut, Sparkles, Check, Loader2, MapPin, Zap, Truck, PackageCheck, Plus, Layers, RefreshCw, ShoppingBag } from 'lucide-react'
+import { Upload, RotateCw, Trash2, Move, ZoomIn, ZoomOut, Sparkles, Check, Loader2, MapPin, Zap, Truck, PackageCheck, Plus, Layers, RefreshCw, ShoppingBag, ScanEye, UserCircle2, AlertTriangle } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import ProductMockup, { MOCKUP_LAYOUT } from '@/components/nz/product-mockup'
+import TryOnModal from '@/components/nz/tryon-modal'
 import { PRODUCTS, PRINT_SIZES, calcQuote } from '@/lib/pricing'
 import { useCart } from '@/lib/cart'
 
@@ -42,6 +43,11 @@ export default function StudioPage() {
   const [saving, setSaving] = useState(false)
   const [addedToCart, setAddedToCart] = useState(false)
   const { add: addToCart } = useCart()
+
+  const [tryOnOpen, setTryOnOpen] = useState(false)
+  const [aiChecking, setAiChecking] = useState(false)
+  const [aiResult, setAiResult] = useState(null) // { verdict, resolution_note, issues, recommendations, max_print_inches }
+  const [aiError, setAiError] = useState(null)
 
   useEffect(() => {
     const p = PRODUCTS[productId]
@@ -187,6 +193,30 @@ export default function StudioPage() {
     } finally { setSaving(false) }
   }
 
+  const runAiQualityCheck = async () => {
+    if (!active) { alert('Select a design layer first.'); return }
+    setAiChecking(true); setAiError(null); setAiResult(null)
+    try {
+      // downsize before sending to save bandwidth
+      const small = await compressPreview(active.dataUrl, 900)
+      const r = await fetch('/api/ai/quality-check', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: small, printSizeInches: printSize === 'large' ? 12 : printSize === 'medium' ? 8 : 4 })
+      })
+      const j = await r.json()
+      if (!r.ok) setAiError(j.error || 'AI check failed')
+      else setAiResult(j)
+    } catch (e) { setAiError('Network error') }
+    setAiChecking(false)
+  }
+
+  const isDarkGarment = (() => {
+    const c = (color.hex || '').replace('#','')
+    if (c.length < 6) return true
+    const r = parseInt(c.slice(0,2),16), g = parseInt(c.slice(2,4),16), b = parseInt(c.slice(4,6),16)
+    return (r*0.299 + g*0.587 + b*0.114) < 128
+  })()
+
   return (
     <div className="min-h-screen nz-ambient">
       <NzNav />
@@ -248,8 +278,46 @@ export default function StudioPage() {
                 <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({rotation:(l.rotation+15)%360}))}><RotateCw className="w-3.5 h-3.5"/>Rotate</button>
                 <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs disabled:opacity-40" onClick={()=>updateActive(()=>({x:0.5,y:0.5}))}>Center</button>
                 <button disabled={!active} className="text-red-400/80 hover:text-red-400 px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={removeActive}><Trash2 className="w-3.5 h-3.5"/>Delete</button>
+                <div className="h-5 w-px bg-white/10 mx-1"/>
+                <button disabled={!active || aiChecking} onClick={runAiQualityCheck} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40 text-[#ff8b3d]">
+                  {aiChecking ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <ScanEye className="w-3.5 h-3.5"/>} AI Quality Check
+                </button>
+                <button onClick={()=>setTryOnOpen(true)} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 text-[#ff8b3d]">
+                  <UserCircle2 className="w-3.5 h-3.5"/> Try on Model
+                </button>
                 <button className="ml-auto nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 text-orange-300" onClick={resetAll}><RefreshCw className="w-3.5 h-3.5"/>Reset all</button>
               </div>
+            )}
+
+            {aiResult && (
+              <div className={`mt-3 nz-glass rounded-2xl p-4 border ${aiResult.verdict==='excellent'||aiResult.verdict==='good' ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-yellow-500/30 bg-yellow-500/5'}`}>
+                <div className="flex items-center justify-between">
+                  <div className="text-xs uppercase tracking-widest flex items-center gap-2">
+                    <Sparkles className="w-3.5 h-3.5 text-[#ff8b3d]"/>
+                    <span className={aiResult.verdict==='excellent'||aiResult.verdict==='good' ? 'text-emerald-300' : 'text-yellow-300'}>AI Print Check · {aiResult.verdict}</span>
+                  </div>
+                  <button onClick={()=>setAiResult(null)} className="text-white/40 hover:text-white text-xs">×</button>
+                </div>
+                <div className="text-sm text-white/80 mt-2">{aiResult.resolution_note}</div>
+                {aiResult.issues?.length > 0 && (
+                  <div className="mt-2">
+                    <div className="text-[11px] uppercase tracking-widest text-white/50">Issues</div>
+                    <ul className="text-xs text-yellow-200/85 mt-1 list-disc pl-4">{aiResult.issues.map((s,i)=>(<li key={i}>{s}</li>))}</ul>
+                  </div>
+                )}
+                {aiResult.recommendations?.length > 0 && (
+                  <div className="mt-2">
+                    <div className="text-[11px] uppercase tracking-widest text-white/50">Suggestions</div>
+                    <ul className="text-xs text-white/70 mt-1 list-disc pl-4">{aiResult.recommendations.map((s,i)=>(<li key={i}>{s}</li>))}</ul>
+                  </div>
+                )}
+                {aiResult.max_print_inches && (
+                  <div className="text-[11px] text-white/50 mt-2">Recommended max print: {aiResult.max_print_inches}" × {aiResult.max_print_inches}"</div>
+                )}
+              </div>
+            )}
+            {aiError && (
+              <div className="mt-3 nz-glass rounded-2xl p-3 border border-red-500/30 bg-red-500/5 text-xs text-red-300 inline-flex items-center gap-2"><AlertTriangle className="w-3.5 h-3.5"/>{aiError}</div>
             )}
 
             {layers.length > 0 && (
@@ -388,6 +456,8 @@ export default function StudioPage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <TryOnModal open={tryOnOpen} onClose={()=>setTryOnOpen(false)} layers={layers} garmentDark={isDarkGarment}/>
     </div>
   )
 }
