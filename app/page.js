@@ -1,0 +1,240 @@
+'use client'
+import Link from 'next/link'
+import { useEffect, useRef, useState } from 'react'
+import { motion } from 'framer-motion'
+import { ArrowRight, Upload, Wand2, Zap, ShieldCheck, MapPin, Star, Truck, Package, PaintBucket, Clock } from 'lucide-react'
+import NzNav from '@/components/nz/nav'
+import ProductMockup from '@/components/nz/product-mockup'
+import { PRODUCTS } from '@/lib/pricing'
+
+function FloatingProduct({ productId, color, className, delay = 0, rotate = 0 }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 40 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.9, delay, ease: 'easeOut' }}
+      className={`absolute ${className}`}
+      style={{ transform: `rotate(${rotate}deg)` }}
+    >
+      <div className="nz-float w-full h-full">
+        <ProductMockup productId={productId} color={color} showPrintArea={false} />
+      </div>
+    </motion.div>
+  )
+}
+
+function Home() {
+  const heroRef = useRef(null)
+  const [mouse, setMouse] = useState({ x: 0, y: 0 })
+  useEffect(() => {
+    const el = heroRef.current
+    if (!el) return
+    const onMove = (e) => {
+      const r = el.getBoundingClientRect()
+      setMouse({ x: (e.clientX - r.left - r.width/2) / r.width, y: (e.clientY - r.top - r.height/2) / r.height })
+    }
+    el.addEventListener('mousemove', onMove)
+    return () => el.removeEventListener('mousemove', onMove)
+  }, [])
+
+  return (
+    <div className="min-h-screen nz-ambient relative overflow-hidden">
+      <NzNav />
+
+      {/* Hero */}
+      <section ref={heroRef} className="relative pt-32 md:pt-40 pb-20 md:pb-28">
+        <div className="nz-grid-bg absolute inset-0" />
+        <div className="nz-orb" style={{width:400,height:400,background:'#ff6b1a',opacity:0.25,top:-60,left:-40}} />
+        <div className="nz-orb" style={{width:500,height:500,background:'#ff8b3d',opacity:0.18,bottom:-100,right:-80}} />
+
+        <div className="relative max-w-7xl mx-auto px-5 grid lg:grid-cols-2 gap-12 items-center">
+          <div>
+            <motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.7}} className="inline-flex items-center gap-2 nz-glass rounded-full px-3 py-1.5 text-xs text-white/80">
+              <MapPin className="w-3.5 h-3.5 text-[#ff8b3d]"/> Printed locally in St. Louis, MO
+            </motion.div>
+            <motion.h1 initial={{opacity:0,y:24}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.1}} className="mt-6 text-5xl md:text-7xl leading-[1.02] font-semibold tracking-tight">
+              <span className="nz-text-gradient">Premium Custom Apparel</span><br/>
+              <span className="nz-orange-text">& DTF Printing.</span>
+            </motion.h1>
+            <motion.p initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.2}} className="mt-6 max-w-xl text-lg text-white/70">
+              High-quality custom apparel printed locally in St. Louis. Fast turnaround, premium materials, and pro-grade results — designed live in your browser.
+            </motion.p>
+            <motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.3}} className="mt-8 flex flex-wrap gap-3">
+              <Link href="/studio" className="nz-orange-btn px-6 py-3 rounded-full inline-flex items-center gap-2">
+                <Upload className="w-4 h-4"/> Upload Your Design <ArrowRight className="w-4 h-4"/>
+              </Link>
+              <Link href="#products" className="nz-ghost-btn px-6 py-3 rounded-full inline-flex items-center gap-2">Shop Now</Link>
+            </motion.div>
+
+            {/* Trust chips */}
+            <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-xl">
+              {[
+                { icon: Star, label: '5-star rated' },
+                { icon: Zap, label: 'Fast turnaround' },
+                { icon: ShieldCheck, label: 'Secure checkout' },
+                { icon: Truck, label: 'Local pickup' },
+              ].map((it,i)=>(
+                <div key={i} className="nz-glass rounded-xl px-3 py-2.5 flex items-center gap-2 text-xs text-white/80">
+                  <it.icon className="w-3.5 h-3.5 text-[#ff8b3d]"/>{it.label}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Right visual */}
+          <div className="relative h-[520px] md:h-[600px]">
+            <motion.div
+              style={{ transform: `translate3d(${mouse.x*20}px, ${mouse.y*15}px, 0)` }}
+              className="absolute inset-0 transition-transform duration-300 ease-out"
+            >
+              <FloatingProduct productId="tshirt" color="#141419" className="w-[70%] h-[70%] left-[12%] top-[6%]" delay={0.1} rotate={-4} />
+              <FloatingProduct productId="tote" color="#e8dcc0" className="w-[42%] h-[42%] left-[-6%] top-[42%]" delay={0.3} rotate={6} />
+              <FloatingProduct productId="wallet" color="#c9b590" className="w-[46%] h-[46%] right-[-4%] top-[48%]" delay={0.45} rotate={-6} />
+            </motion.div>
+
+            {/* Floating overlay card */}
+            <motion.div initial={{opacity:0, y:20}} animate={{opacity:1, y:0}} transition={{delay:0.7, duration:0.8}} className="absolute -bottom-2 left-2 nz-glass rounded-2xl p-4 max-w-[250px]">
+              <div className="flex items-center gap-2 text-xs text-white/60"><Wand2 className="w-3.5 h-3.5 text-[#ff8b3d]"/> AI Price Calculator</div>
+              <div className="mt-2 text-2xl font-semibold">$18.<span className="text-white/60 text-base">99</span></div>
+              <div className="text-[11px] text-white/50">1 Tee · Medium print · 1 location</div>
+            </motion.div>
+            <motion.div initial={{opacity:0, y:20}} animate={{opacity:1, y:0}} transition={{delay:0.9, duration:0.8}} className="absolute top-4 right-2 nz-glass rounded-2xl p-4 flex items-center gap-3">
+              <div className="w-8 h-8 rounded-full flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Clock className="w-4 h-4 text-black"/></div>
+              <div>
+                <div className="text-sm font-medium">5–7 day turnaround</div>
+                <div className="text-[11px] text-white/50">Rush available</div>
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
+      {/* Products */}
+      <section id="products" className="relative py-24">
+        <div className="max-w-7xl mx-auto px-5">
+          <div className="flex items-end justify-between flex-wrap gap-6 mb-10">
+            <div>
+              <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">The Collection</div>
+              <h2 className="mt-2 text-4xl md:text-5xl font-semibold tracking-tight nz-text-gradient">Three products. Endless designs.</h2>
+            </div>
+            <Link href="/studio" className="nz-ghost-btn px-5 py-2.5 rounded-full text-sm inline-flex items-center gap-2">Open the Studio <ArrowRight className="w-4 h-4"/></Link>
+          </div>
+          <div className="grid md:grid-cols-3 gap-5">
+            {Object.values(PRODUCTS).map((p, i) => (
+              <motion.div key={p.id} initial={{opacity:0, y:20}} whileInView={{opacity:1, y:0}} viewport={{once:true}} transition={{duration:0.6, delay: i*0.1}} className="nz-card p-5 group relative overflow-hidden">
+                <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+                <div className="h-64 flex items-center justify-center">
+                  <div className="w-full h-full nz-float-slow" style={{animationDelay:`${i*1.2}s`}}>
+                    <ProductMockup productId={p.id} color={p.colors[0].hex} showPrintArea={false} />
+                  </div>
+                </div>
+                <div className="mt-4 flex items-start justify-between">
+                  <div>
+                    <div className="text-lg font-semibold">{p.name}</div>
+                    <div className="text-sm text-white/60">{p.tagline}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-white/50 text-xs">from</div>
+                    <div className="text-xl font-semibold nz-orange-text">${p.basePrice}</div>
+                  </div>
+                </div>
+                <div className="mt-4 flex items-center gap-2">
+                  {p.colors.slice(0,5).map(c => (
+                    <div key={c.id} className="w-5 h-5 rounded-full border border-white/20" style={{background:c.hex}} title={c.name}/>
+                  ))}
+                </div>
+                <Link href={`/studio?product=${p.id}`} className="mt-5 nz-orange-btn w-full py-2.5 rounded-full text-sm inline-flex items-center justify-center gap-2">
+                  Customize <ArrowRight className="w-4 h-4"/>
+                </Link>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* How it works */}
+      <section id="how" className="relative py-24">
+        <div className="max-w-7xl mx-auto px-5">
+          <div className="text-center mb-14">
+            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">How it works</div>
+            <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">From idea to worn in days.</h2>
+          </div>
+          <div className="grid md:grid-cols-4 gap-4">
+            {[
+              { icon: Upload, title: 'Upload artwork', body: 'PNG, JPG, SVG, PDF, AI, PSD — drop it into the studio.' },
+              { icon: PaintBucket, title: 'Customize live', body: 'Drag, scale, and place your design on a real mockup.' },
+              { icon: Wand2, title: 'Instant quote', body: 'Our AI price calculator updates as you customize.' },
+              { icon: Package, title: 'Pickup or ship', body: 'Grab it locally in St. Louis or ship anywhere.' },
+            ].map((s, i) => (
+              <motion.div key={i} initial={{opacity:0, y:20}} whileInView={{opacity:1, y:0}} viewport={{once:true}} transition={{duration:0.5, delay: i*0.08}} className="nz-card p-6">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><s.icon className="w-5 h-5 text-black"/></div>
+                <div className="mt-4 text-white/50 text-xs">Step {String(i+1).padStart(2,'0')}</div>
+                <div className="mt-1 text-lg font-semibold">{s.title}</div>
+                <div className="mt-2 text-sm text-white/60">{s.body}</div>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* FAQ preview */}
+      <section id="faq" className="relative py-24">
+        <div className="max-w-4xl mx-auto px-5">
+          <div className="text-center mb-10">
+            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Frequently Asked</div>
+            <h2 className="mt-2 text-4xl font-semibold nz-text-gradient">Answers, right here.</h2>
+          </div>
+          <div className="space-y-3">
+            {[
+              ['What is DTF printing?', 'DTF (direct-to-film) delivers vivid, durable prints on virtually any garment color with no minimums.'],
+              ['How fast is turnaround?', 'Standard 5–7 business days. Rush 2–3 days for +30%.'],
+              ['Can I pick up locally?', 'Yes — free local pickup in St. Louis, Missouri.'],
+              ['What files do you accept?', 'PNG, SVG, AI, PDF, PSD, JPG. Transparent PNG at 300 DPI works best.'],
+            ].map(([q,a],i)=>(
+              <details key={i} className="nz-card p-5 group">
+                <summary className="cursor-pointer list-none flex items-center justify-between">
+                  <span className="font-medium">{q}</span>
+                  <span className="text-[#ff8b3d] group-open:rotate-45 transition-transform">+</span>
+                </summary>
+                <p className="mt-3 text-white/60 text-sm">{a}</p>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Final CTA */}
+      <section className="relative py-24">
+        <div className="max-w-5xl mx-auto px-5">
+          <div className="nz-card p-10 md:p-14 relative overflow-hidden">
+            <div className="nz-orb" style={{width:340,height:340,background:'#ff6b1a',opacity:0.35,top:-80,right:-80}}/>
+            <div className="relative">
+              <h3 className="text-4xl md:text-5xl font-semibold tracking-tight nz-text-gradient max-w-2xl">Design it now. Wear it this week.</h3>
+              <p className="mt-4 text-white/60 max-w-xl">Open the Nomadz Gear studio and see your artwork on a real product in seconds.</p>
+              <div className="mt-6 flex flex-wrap gap-3">
+                <Link href="/studio" className="nz-orange-btn px-6 py-3 rounded-full inline-flex items-center gap-2">Open Designer Studio <ArrowRight className="w-4 h-4"/></Link>
+                <a href="#products" className="nz-ghost-btn px-6 py-3 rounded-full inline-flex items-center gap-2">Browse products</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer className="border-t border-white/5 py-10">
+        <div className="max-w-7xl mx-auto px-5 flex flex-wrap items-center justify-between gap-4 text-sm text-white/50">
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 rounded-md" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}/>
+            <span>© {new Date().getFullYear()} Nomadz Gear · St. Louis, MO</span>
+          </div>
+          <div className="flex gap-5">
+            <Link href="/studio">Designer Studio</Link>
+            <a href="#products">Shop</a>
+            <a href="#faq">FAQ</a>
+          </div>
+        </div>
+      </footer>
+    </div>
+  )
+}
+
+export default function App() { return <Home /> }
