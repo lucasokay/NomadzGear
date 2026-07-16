@@ -68,6 +68,12 @@ async function handleRoute(request, { params }) {
       return verifyCustomerToken(token)
     }
 
+    // Helper: require admin from cookie
+    const getAdminUser = () => {
+      const token = request.cookies.get(ADMIN_COOKIE)?.value
+      return verifyToken(token)
+    }
+
     // Ensure default coupons exist (lazy, idempotent)
     await ensureDefaultCoupons(db)
 
@@ -661,12 +667,6 @@ async function handleRoute(request, { params }) {
     }
 
     // ----- Admin endpoints -----
-    // Helper: require admin from cookie
-    const getAdminUser = () => {
-      const token = request.cookies.get(ADMIN_COOKIE)?.value
-      return verifyToken(token)
-    }
-
     if (route === '/admin/login' && method === 'POST') {
       const { username, password } = await request.json()
       if (username !== process.env.ADMIN_USERNAME || password !== process.env.ADMIN_PASSWORD) {

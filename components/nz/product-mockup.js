@@ -1,150 +1,130 @@
 'use client'
-// Realistic SVG product mockups with fabric shading, folds, highlights.
+// Real-photo based product mockups.
+// Uses the user-uploaded flat-lay product photos in /public/products/real/
+// plus an SVG overlay for the design layer positioned over the print area.
 import { forwardRef } from 'react'
 
+// Map color hex to a folder-friendly slug used in filenames.
+const COLOR_SLUG_MAP = {
+  '#0e0e11': 'black',
+  '#f6f6f4': 'white',
+  '#c9cbcc': 'sport_gray',
+  '#a4212b': 'cherry_red',
+  '#5b1a1a': 'maroon',
+  '#4a5031': 'military_green',
+  '#a3b58e': 'green_sage',
+  '#e5d9b8': 'natural',
+  '#161f3d': 'navy_blue',
+  // Tote
+  '#f4f2ec': 'white',
+  '#e5d5b0': 'natural',
+  // Wallet
+  '#18181a': 'black',
+  '#c9b590': 'natural',
+}
+
+function slugForColor(hex) {
+  if (!hex) return 'black'
+  const s = COLOR_SLUG_MAP[hex.toLowerCase()]
+  if (s) return s
+  // Fallback: closest color match by luminance
+  const c = hex.replace('#','')
+  if (c.length < 6) return 'black'
+  const r = parseInt(c.slice(0,2),16), g = parseInt(c.slice(2,4),16), b = parseInt(c.slice(4,6),16)
+  return (r*0.299 + g*0.587 + b*0.114) < 90 ? 'black' : 'white'
+}
+
+// View can be: 'front' | 'back' | 'side_left' | 'side_right' | 'open' | 'side'
+export function photoPathFor(productId, colorHex, view = 'front') {
+  const slug = slugForColor(colorHex)
+  const validT = ['front','back','side_left','side_right']
+  const validW = ['front','back','open','side']
+  const validO = ['front']
+  const v = productId === 'tshirt' ? (validT.includes(view) ? view : 'front')
+         : productId === 'wallet'  ? (validW.includes(view) ? view : 'front')
+         : (validO.includes(view) ? view : 'front')
+  return `/products/real/${productId}_${slug}_${v}.png`
+}
+
+// Print area rectangles for the DESIGN OVERLAY on top of each real-photo mockup.
+// Values are % of the image (0-1) so they scale on any container width.
+// Tuned for the front-view photos supplied by the user.
 export const MOCKUP_LAYOUT = {
-  tshirt: { viewBox: '0 0 500 620', printArea: { x: 165, y: 180, w: 170, h: 240 } },
-  tote:   { viewBox: '0 0 500 620', printArea: { x: 150, y: 220, w: 200, h: 240 } },
-  wallet: { viewBox: '0 0 500 620', printArea: { x: 130, y: 240, w: 240, h: 150 } },
+  tshirt: {
+    viewBox: '0 0 500 620',
+    printArea: { x: 165, y: 200, w: 170, h: 220 },
+    frontPct: { top: 0.29, left: 0.34, width: 0.32, height: 0.42 },
+    backPct:  { top: 0.24, left: 0.34, width: 0.32, height: 0.46 },
+  },
+  tote: {
+    viewBox: '0 0 500 620',
+    printArea: { x: 150, y: 220, w: 200, h: 240 },
+    frontPct: { top: 0.32, left: 0.30, width: 0.40, height: 0.44 },
+  },
+  wallet: {
+    viewBox: '0 0 500 620',
+    printArea: { x: 130, y: 240, w: 240, h: 150 },
+    frontPct: { top: 0.36, left: 0.24, width: 0.52, height: 0.30 },
+  },
 }
 
-// Common defs: fabric noise filter, shadow, etc.
-function Defs({ id, color, dark, isCanvas }) {
-  return (
-    <defs>
-      <linearGradient id={`bodyGrad_${id}`} x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stopColor={color} stopOpacity="1"/>
-        <stop offset="100%" stopColor={color} stopOpacity="0.78"/>
-      </linearGradient>
-      <radialGradient id={`highlight_${id}`} cx="38%" cy="18%" r="55%">
-        <stop offset="0%" stopColor="white" stopOpacity={dark ? 0.13 : 0.22}/>
-        <stop offset="100%" stopColor="white" stopOpacity="0"/>
-      </radialGradient>
-      <radialGradient id={`shade_${id}`} cx="50%" cy="70%" r="80%">
-        <stop offset="55%" stopColor="black" stopOpacity="0"/>
-        <stop offset="100%" stopColor="black" stopOpacity={dark ? 0.6 : 0.32}/>
-      </radialGradient>
-      {/* Cotton knit / canvas weave */}
-      <filter id={`fabric_${id}`} x="0" y="0" width="100%" height="100%">
-        <feTurbulence type="fractalNoise" baseFrequency={isCanvas ? '0.55' : '1.4'} numOctaves={isCanvas ? '3' : '2'} seed="7"/>
-        <feColorMatrix values={`0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 ${isCanvas ? 0.14 : 0.09} 0`}/>
-        <feComposite in2="SourceGraphic" operator="in"/>
-      </filter>
-      {/* Directional weave for canvas */}
-      {isCanvas && (
-        <pattern id={`weave_${id}`} width="6" height="6" patternUnits="userSpaceOnUse">
-          <path d="M0 3 L6 3" stroke="black" strokeWidth="0.5" opacity="0.35"/>
-          <path d="M3 0 L3 6" stroke="black" strokeWidth="0.5" opacity="0.35"/>
-        </pattern>
-      )}
-      <filter id={`softShadow_${id}`} x="-20%" y="-20%" width="140%" height="140%">
-        <feGaussianBlur stdDeviation="3"/>
-      </filter>
-    </defs>
-  )
-}
+const ProductMockup = forwardRef(function ProductMockup({
+  productId = 'tshirt',
+  color = '#0e0e11',
+  view = 'front',
+  children,
+  showPrintArea = true,
+  className = '',
+}, ref) {
+  const layout = MOCKUP_LAYOUT[productId] || MOCKUP_LAYOUT.tshirt
+  const photo = photoPathFor(productId, color, view)
+  const overlay = view === 'back' ? (layout.backPct || layout.frontPct) : layout.frontPct
 
-function TShirt({ id, color, dark }) {
-  // More refined tee silhouette with subtle folds
-  const body = 'M170 90 L108 128 L58 190 L100 244 L146 214 L146 562 Q146 582 168 582 L332 582 Q354 582 354 562 L354 214 L400 244 L442 190 L392 128 L330 90 Q312 132 250 132 Q188 132 170 90 Z'
   return (
-    <g>
-      <Defs id={id} color={color} dark={dark} isCanvas={false}/>
-      {/* soft ground shadow */}
-      <ellipse cx="250" cy="600" rx="170" ry="12" fill="black" opacity="0.45" filter={`url(#softShadow_${id})`}/>
-      {/* base body */}
-      <path d={body} fill={`url(#bodyGrad_${id})`} stroke="rgba(0,0,0,0.35)" strokeWidth="1"/>
-      {/* highlight sheen */}
-      <path d={body} fill={`url(#highlight_${id})`}/>
-      {/* shading */}
-      <path d={body} fill={`url(#shade_${id})`}/>
-      {/* fabric noise */}
-      <path d={body} fill="white" filter={`url(#fabric_${id})`} opacity="0.5"/>
-      {/* neckline collar */}
-      <path d="M200 100 Q250 148 300 100" fill="none" stroke="rgba(0,0,0,0.45)" strokeWidth="2.5"/>
-      <path d="M204 102 Q250 142 296 102" fill="none" stroke="rgba(255,255,255,0.10)" strokeWidth="1"/>
-      {/* subtle fold shadows */}
-      <path d="M195 240 Q205 380 200 550" fill="none" stroke="rgba(0,0,0,0.22)" strokeWidth="2"/>
-      <path d="M305 240 Q300 380 305 550" fill="none" stroke="rgba(0,0,0,0.22)" strokeWidth="2"/>
-      <path d="M250 200 Q250 400 250 555" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="2"/>
-      {/* sleeve seams */}
-      <path d="M146 214 Q158 210 168 216" fill="none" stroke="rgba(0,0,0,0.35)" strokeWidth="1.5"/>
-      <path d="M354 214 Q342 210 332 216" fill="none" stroke="rgba(0,0,0,0.35)" strokeWidth="1.5"/>
-    </g>
-  )
-}
+    <div ref={ref} className={`relative w-full aspect-[500/620] select-none ${className}`} style={{ background: 'transparent' }}>
+      {/* Real product photo */}
+      <img
+        src={photo}
+        alt=""
+        className="absolute inset-0 w-full h-full object-contain"
+        draggable={false}
+        onError={(e)=>{ e.currentTarget.style.opacity = '0' }}
+      />
 
-function Tote({ id, color, dark }) {
-  const body = 'M120 170 L120 510 Q120 520 130 520 L370 520 Q380 520 380 510 L380 170 Z'
-  return (
-    <g>
-      <Defs id={id} color={color} dark={dark} isCanvas={true}/>
-      <ellipse cx="250" cy="600" rx="170" ry="12" fill="black" opacity="0.4"/>
-      {/* handles */}
-      <path d="M180 175 C 180 85, 320 85, 320 175" fill="none" stroke={color} strokeWidth="11"/>
-      <path d="M180 175 C 180 85, 320 85, 320 175" fill="none" stroke="rgba(0,0,0,0.35)" strokeWidth="2"/>
-      <path d="M180 175 C 180 85, 320 85, 320 175" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="1" strokeDasharray="1 3"/>
-      {/* body */}
-      <path d={body} fill={`url(#bodyGrad_${id})`} stroke="rgba(0,0,0,0.3)" strokeWidth="1"/>
-      <path d={body} fill={`url(#highlight_${id})`}/>
-      <path d={body} fill={`url(#shade_${id})`}/>
-      {/* CANVAS WEAVE */}
-      <path d={body} fill={`url(#weave_${id})`} opacity="0.55"/>
-      <path d={body} fill="white" filter={`url(#fabric_${id})`} opacity="0.7"/>
-      {/* stitching */}
-      <rect x="128" y="178" width="244" height="334" rx="2" fill="none" stroke="rgba(0,0,0,0.25)" strokeDasharray="3 2" strokeWidth="0.8"/>
-      {/* fold shadow */}
-      <path d="M145 178 Q150 350 148 510" stroke="rgba(0,0,0,0.18)" strokeWidth="2" fill="none"/>
-      <path d="M355 178 Q350 350 352 510" stroke="rgba(0,0,0,0.18)" strokeWidth="2" fill="none"/>
-    </g>
-  )
-}
+      {/* Print area overlay — user's design goes here */}
+      <div
+        className="absolute overflow-hidden"
+        style={{
+          top: `${overlay.top * 100}%`,
+          left: `${overlay.left * 100}%`,
+          width: `${overlay.width * 100}%`,
+          height: `${overlay.height * 100}%`,
+          mixBlendMode: 'multiply',
+        }}
+      >
+        {/* We render the design layer via a scaled SVG so absolute coordinates in the print area map cleanly. */}
+        <svg viewBox={`0 0 ${layout.printArea.w} ${layout.printArea.h}`} className="w-full h-full" preserveAspectRatio="xMidYMid meet">
+          <g transform={`translate(${-layout.printArea.x}, ${-layout.printArea.y})`}>
+            {children}
+          </g>
+        </svg>
+      </div>
 
-function Wallet({ id, color, dark }) {
-  return (
-    <g>
-      <Defs id={id} color={color} dark={dark} isCanvas={true}/>
-      <ellipse cx="250" cy="440" rx="170" ry="10" fill="black" opacity="0.45"/>
-      {/* main body */}
-      <rect x="90" y="210" width="320" height="210" rx="18" fill={`url(#bodyGrad_${id})`} stroke="rgba(0,0,0,0.4)" strokeWidth="1.5"/>
-      <rect x="90" y="210" width="320" height="210" rx="18" fill={`url(#highlight_${id})`}/>
-      <rect x="90" y="210" width="320" height="210" rx="18" fill={`url(#shade_${id})`}/>
-      {/* CANVAS WEAVE */}
-      <rect x="90" y="210" width="320" height="210" rx="18" fill={`url(#weave_${id})`} opacity="0.5"/>
-      <rect x="90" y="210" width="320" height="210" rx="18" fill="white" filter={`url(#fabric_${id})`} opacity="0.6"/>
-      {/* stitching */}
-      <rect x="100" y="220" width="300" height="190" rx="12" fill="none" stroke="rgba(0,0,0,0.30)" strokeDasharray="4 3" strokeWidth="1"/>
-      {/* center fold */}
-      <line x1="250" y1="215" x2="250" y2="415" stroke="rgba(0,0,0,0.28)" strokeWidth="1.5"/>
-      <line x1="252" y1="215" x2="252" y2="415" stroke="rgba(255,255,255,0.08)" strokeWidth="1"/>
-    </g>
-  )
-}
-
-const ProductMockup = forwardRef(function ProductMockup({ productId = 'tshirt', color = '#111114', children, showPrintArea = true, className = '' }, ref) {
-  const layout = MOCKUP_LAYOUT[productId]
-  const { x, y, w, h } = layout.printArea
-  // heuristic: is this a dark garment?
-  const isDark = (() => {
-    const c = color.replace('#','')
-    if (c.length < 6) return true
-    const r = parseInt(c.slice(0,2),16), g = parseInt(c.slice(2,4),16), b = parseInt(c.slice(4,6),16)
-    return (r*0.299 + g*0.587 + b*0.114) < 128
-  })()
-  const uid = `${productId}_${color.replace('#','')}`
-  return (
-    <svg ref={ref} viewBox={layout.viewBox} className={`w-full h-full select-none ${className}`} preserveAspectRatio="xMidYMid meet">
-      {productId === 'tshirt' && <TShirt id={uid} color={color} dark={isDark}/>}
-      {productId === 'tote'   && <Tote   id={uid} color={color} dark={isDark}/>}
-      {productId === 'wallet' && <Wallet id={uid} color={color} dark={isDark}/>}
-      <defs>
-        <clipPath id={`printClip_${uid}`}><rect x={x} y={y} width={w} height={h} /></clipPath>
-      </defs>
-      <g clipPath={`url(#printClip_${uid})`}>{children}</g>
+      {/* Dashed print-area guide */}
       {showPrintArea && (
-        <rect x={x} y={y} width={w} height={h} fill="none" stroke="rgba(255,107,26,0.6)" strokeDasharray="6 6" strokeWidth="1.5"/>
+        <div
+          className="absolute pointer-events-none rounded"
+          style={{
+            top: `${overlay.top * 100}%`,
+            left: `${overlay.left * 100}%`,
+            width: `${overlay.width * 100}%`,
+            height: `${overlay.height * 100}%`,
+            border: '1.5px dashed rgba(255,107,26,0.65)',
+          }}
+        />
       )}
-    </svg>
+    </div>
   )
 })
+
 export default ProductMockup
