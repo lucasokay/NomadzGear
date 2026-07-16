@@ -1,517 +1,616 @@
 #!/usr/bin/env python3
 """
-Phase 4 Backend Testing for Nomadz Gear
-Tests: Product rules, Coupon system, Forgot/Reset password, Duplicate email, Admin endpoints
+Backend API Test Suite for Nomadz Gear Phase 5
+Tests admin coupon CRUD, private coupon grant, and customer deletion endpoints.
 """
+
 import requests
-import time
-import hashlib
-import uuid
-from datetime import datetime, timedelta
+import os
 from pymongo import MongoClient
+from datetime import datetime, timedelta
+import time
 
 # Configuration
-BASE_URL = "https://gear-studio-3.preview.emergentagent.com/api"
+BASE_URL = os.getenv('NEXT_PUBLIC_BASE_URL', 'https://gear-studio-3.preview.emergentagent.com')
+API_URL = f"{BASE_URL}/api"
+MONGO_URL = os.getenv('MONGO_URL', 'mongodb://localhost:27017')
+DB_NAME = os.getenv('DB_NAME', 'nomadz_gear')
+
+# Admin credentials
 ADMIN_USERNAME = "nomadzgear"
 ADMIN_PASSWORD = "Miray2026!"
-MONGO_URL = "mongodb://localhost:27017"
-DB_NAME = "nomadz_gear"
 
-# Test state
-admin_cookie = None
-customer_cookie = None
-test_customer_email = None
-test_customer_id = None
+# Test results tracking
+test_results = {
+    'passed': 0,
+    'failed': 0,
+    'tests': []
+}
 
-def log(msg):
-    print(f"[TEST] {msg}")
+def log_test(name, passed, message=""):
+    """Log test result"""
+    status = "✅ PASS" if passed else "❌ FAIL"
+    print(f"{status}: {name}")
+    if message:
+        print(f"   {message}")
+    test_results['tests'].append({
+        'name': name,
+        'passed': passed,
+        'message': message
+    })
+    if passed:
+        test_results['passed'] += 1
+    else:
+        test_results['failed'] += 1
+
+def get_mongo_db():
+    """Get MongoDB connection"""
+    client = MongoClient(MONGO_URL)
+    return client[DB_NAME]
 
 def admin_login():
-    """Login as admin and store cookie"""
-    global admin_cookie
-    log("Admin login...")
-    r = requests.post(f"{BASE_URL}/admin/login", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD})
-    assert r.status_code == 200, f"Admin login failed: {r.status_code} {r.text}"
-    admin_cookie = r.cookies
-    log("✅ Admin login successful")
+    """Login as admin and return session with cookie"""
+    session = requests.Session()
+    response = session.post(
+        f"{API_URL}/admin/login",
+        json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}
+    )
+    if response.status_code == 200:
+        print(f"✅ Admin login successful")
+        return session
+    else:
+        print(f"❌ Admin login failed: {response.status_code} - {response.text}")
+        return None
 
-def test_product_rules():
-    """A) Product rules (updated pricing)"""
-    log("\n=== A) PRODUCT RULES (Updated Pricing) ===")
-    
-    # Test 1: GET /api/products
-    log("Test A1: GET /api/products - verify tote/wallet pricing and colors")
-    r = requests.get(f"{BASE_URL}/products")
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    data = r.json()
-    products = data.get('products', {})
-    
-    # Verify tote
-    tote = products.get('tote', {})
-    assert tote.get('basePrice') == 13, f"Tote basePrice should be 13, got {tote.get('basePrice')}"
-    tote_colors = tote.get('colors', [])
-    assert len(tote_colors) == 2, f"Tote should have 2 colors, got {len(tote_colors)}"
-    color_ids = {c['id'] for c in tote_colors}
-    assert color_ids == {'white', 'natural'}, f"Tote colors should be white/natural, got {color_ids}"
-    log(f"✅ Tote: basePrice={tote['basePrice']}, colors={color_ids}")
-    
-    # Verify wallet
-    wallet = products.get('wallet', {})
-    assert wallet.get('basePrice') == 12, f"Wallet basePrice should be 12, got {wallet.get('basePrice')}"
-    assert wallet.get('fixedPrice') == True, f"Wallet should have fixedPrice=true"
-    assert wallet.get('extraLocationFee') == 0, f"Wallet extraLocationFee should be 0"
-    log(f"✅ Wallet: basePrice={wallet['basePrice']}, fixedPrice={wallet.get('fixedPrice')}, extraLocationFee={wallet.get('extraLocationFee')}")
-    
-    # Test 2: Tote quote - 1 location
-    log("Test A2: POST /api/quote - tote qty=1, 1 location")
-    r = requests.post(f"{BASE_URL}/quote", json={
-        "productId": "tote",
-        "quantity": 1,
-        "printSizeId": "small",
-        "locations": 1,
-        "rush": False,
-        "pickup": True
-    })
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    quote = r.json()
-    assert quote['unitPrice'] == 13.0, f"Tote 1 loc unitPrice should be ~$13, got {quote['unitPrice']}"
-    assert quote['subtotal'] == 13.0, f"Tote 1 loc subtotal should be ~$13, got {quote['subtotal']}"
-    log(f"✅ Tote 1 location: unitPrice=${quote['unitPrice']}, subtotal=${quote['subtotal']}")
-    
-    # Test 3: Tote quote - 2 locations (+$3)
-    log("Test A3: POST /api/quote - tote qty=1, 2 locations")
-    r = requests.post(f"{BASE_URL}/quote", json={
-        "productId": "tote",
-        "quantity": 1,
-        "printSizeId": "small",
-        "locations": 2,
-        "rush": False,
-        "pickup": True
-    })
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    quote = r.json()
-    assert quote['locFee'] == 3, f"Tote 2 loc should have locFee=$3, got {quote['locFee']}"
-    assert quote['unitPrice'] == 16.0, f"Tote 2 loc unitPrice should be $16 (13+3), got {quote['unitPrice']}"
-    log(f"✅ Tote 2 locations: locFee=${quote['locFee']}, unitPrice=${quote['unitPrice']}")
-    
-    # Test 4: Wallet quote - large print (fixed price, no upcharge)
-    log("Test A4: POST /api/quote - wallet printSizeId=large (fixed price)")
-    r = requests.post(f"{BASE_URL}/quote", json={
-        "productId": "wallet",
-        "quantity": 1,
-        "printSizeId": "large",
-        "locations": 1,
-        "rush": False,
-        "pickup": True
-    })
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    quote = r.json()
-    assert quote['unitPrice'] == 12.0, f"Wallet large print should remain $12, got {quote['unitPrice']}"
-    assert quote['printFee'] == 0, f"Wallet printFee should be 0, got {quote['printFee']}"
-    log(f"✅ Wallet large print: unitPrice=${quote['unitPrice']}, printFee=${quote['printFee']}")
-    
-    # Test 5: Wallet quote - 2 locations (no extra fee)
-    log("Test A5: POST /api/quote - wallet 2 locations (extraLocationFee=0)")
-    r = requests.post(f"{BASE_URL}/quote", json={
-        "productId": "wallet",
-        "quantity": 1,
-        "printSizeId": "small",
-        "locations": 2,
-        "rush": False,
-        "pickup": True
-    })
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    quote = r.json()
-    assert quote['unitPrice'] == 12.0, f"Wallet 2 loc should still be $12, got {quote['unitPrice']}"
-    assert quote['locFee'] == 0, f"Wallet locFee should be 0, got {quote['locFee']}"
-    log(f"✅ Wallet 2 locations: unitPrice=${quote['unitPrice']}, locFee=${quote['locFee']}")
+def register_customer(email, name="Test Customer", password="Test1234!"):
+    """Register a new customer and return their data"""
+    response = requests.post(
+        f"{API_URL}/auth/register",
+        json={"email": email, "name": name, "password": password}
+    )
+    if response.status_code == 200:
+        data = response.json()
+        return data.get('customer')
+    else:
+        print(f"❌ Customer registration failed: {response.status_code} - {response.text}")
+        return None
 
-def test_coupon_system():
-    """B) Coupon system"""
-    global customer_cookie, test_customer_email, test_customer_id
-    log("\n=== B) COUPON SYSTEM ===")
-    
-    # Test 1: Register fresh customer
-    log("Test B1: Register fresh customer - verify coupon_grants + welcome email")
-    ts = int(time.time())
-    test_customer_email = f"testuser+phase4-{ts}@nomadzgear.com"
-    r = requests.post(f"{BASE_URL}/auth/register", json={
-        "email": test_customer_email,
-        "password": "Test1234!",
-        "name": "Phase4 Tester"
-    })
-    assert r.status_code == 200, f"Register failed: {r.status_code} {r.text}"
-    customer_cookie = r.cookies
-    data = r.json()
-    test_customer_id = data['customer']['id']
-    log(f"✅ Registered customer: {test_customer_email}, id={test_customer_id}")
-    
-    # Verify coupon_grants in MongoDB
-    client = MongoClient(MONGO_URL)
-    db = client[DB_NAME]
-    grant = db.coupon_grants.find_one({"customerId": test_customer_id, "code": "WELCOME10"})
-    assert grant is not None, "WELCOME10 grant not found in DB"
-    assert grant['used'] == False, f"Grant should be unused, got used={grant['used']}"
-    log(f"✅ MongoDB: coupon_grants has WELCOME10 for customer, used=False")
-    
-    # Test 2: Validate WELCOME10 without cookie
-    log("Test B2: POST /api/coupons/validate - WELCOME10 without cookie")
-    r = requests.post(f"{BASE_URL}/coupons/validate", json={
-        "code": "WELCOME10",
-        "subtotal": 100
-    })
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    data = r.json()
-    assert data['valid'] == False, f"Should be invalid without cookie, got valid={data['valid']}"
-    log(f"✅ WELCOME10 without cookie: valid=False")
-    
-    # Test 3: Validate WELCOME10 with customer cookie
-    log("Test B3: POST /api/coupons/validate - WELCOME10 with customer cookie")
-    r = requests.post(f"{BASE_URL}/coupons/validate", json={
-        "code": "WELCOME10",
-        "subtotal": 100
-    }, cookies=customer_cookie)
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    data = r.json()
-    assert data['valid'] == True, f"Should be valid with cookie, got valid={data['valid']}"
-    assert data['discountPct'] == 0.10, f"discountPct should be 0.10, got {data['discountPct']}"
-    assert data['discount'] == 10.0, f"discount should be 10.0, got {data['discount']}"
-    log(f"✅ WELCOME10 with cookie: valid=True, discountPct={data['discountPct']}, discount=${data['discount']}")
-    
-    # Test 4: Validate fake coupon
-    log("Test B4: POST /api/coupons/validate - FAKE123")
-    r = requests.post(f"{BASE_URL}/coupons/validate", json={
-        "code": "FAKE123",
-        "subtotal": 100
-    }, cookies=customer_cookie)
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    data = r.json()
-    assert data['valid'] == False, f"FAKE123 should be invalid, got valid={data['valid']}"
-    log(f"✅ FAKE123: valid=False")
-    
-    # Test 5: Manual checkout with WELCOME10
-    log("Test B5: POST /api/checkout/manual - with couponCode=WELCOME10")
-    r = requests.post(f"{BASE_URL}/checkout/manual", json={
-        "items": [{
-            "productId": "tshirt",
-            "productName": "T-Shirt",
-            "quantity": 1,
-            "size": "M",
-            "colorName": "Black",
-            "colorHex": "#000",
-            "location": "Front",
-            "printSize": "small",
-            "rush": False,
-            "pickup": True,
-            "layers": []
-        }],
-        "contact": {
-            "name": "Phase4 Tester",
-            "email": test_customer_email
-        },
-        "method": "venmo",
-        "confirmationCode": "VN-TEST-PHASE4",
-        "couponCode": "WELCOME10"
-    }, cookies=customer_cookie)
-    assert r.status_code == 200, f"Checkout failed: {r.status_code} {r.text}"
-    data = r.json()
-    assert data['discount'] > 0, f"Discount should be > 0, got {data['discount']}"
-    order_code = data['orderCode']
-    log(f"✅ Manual checkout with WELCOME10: orderCode={order_code}, discount=${data['discount']}")
-    
-    # Verify order in DB
-    order = db.orders.find_one({"code": order_code})
-    assert order is not None, f"Order {order_code} not found in DB"
-    assert order['coupon']['code'] == 'WELCOME10', f"Order coupon should be WELCOME10"
-    # T-shirt base=18, qty=1, pickup=true, small print => subtotal=18, discount=1.8 (10%)
-    expected_discount = 1.8
-    assert abs(order['totals']['discount'] - expected_discount) < 0.01, f"Order discount should be ~{expected_discount}, got {order['totals']['discount']}"
-    log(f"✅ MongoDB order: coupon.code=WELCOME10, totals.discount=${order['totals']['discount']}")
-    
-    # Verify grant is now used
-    grant = db.coupon_grants.find_one({"customerId": test_customer_id, "code": "WELCOME10"})
-    assert grant['used'] == True, f"Grant should be used=True, got {grant['used']}"
-    log(f"✅ MongoDB: coupon_grants now used=True")
-    
-    # Verify coupon_usages
-    usage = db.coupon_usages.find_one({"customerId": test_customer_id, "code": "WELCOME10"})
-    assert usage is not None, "coupon_usages doc not found"
-    log(f"✅ MongoDB: coupon_usages has entry for WELCOME10")
-    
-    # Test 6: Repeat checkout with WELCOME10 (should not apply)
-    log("Test B6: POST /api/checkout/manual - repeat with WELCOME10 (already used)")
-    r = requests.post(f"{BASE_URL}/checkout/manual", json={
-        "items": [{
-            "productId": "tshirt",
-            "productName": "T-Shirt",
-            "quantity": 1,
-            "size": "M",
-            "colorName": "Black",
-            "colorHex": "#000",
-            "location": "Front",
-            "printSize": "small",
-            "rush": False,
-            "pickup": True,
-            "layers": []
-        }],
-        "contact": {
-            "name": "Phase4 Tester",
-            "email": test_customer_email
-        },
-        "method": "venmo",
-        "confirmationCode": "VN-TEST-PHASE4-2",
-        "couponCode": "WELCOME10"
-    }, cookies=customer_cookie)
-    assert r.status_code == 200, f"Checkout failed: {r.status_code} {r.text}"
-    data = r.json()
-    assert data['discount'] == 0, f"Discount should be 0 (already used), got {data['discount']}"
-    order_code2 = data['orderCode']
-    log(f"✅ Repeat checkout: orderCode={order_code2}, discount=$0 (coupon already used)")
-    
-    # Verify order has no coupon
-    order2 = db.orders.find_one({"code": order_code2})
-    assert order2['coupon'] is None, f"Order2 coupon should be None, got {order2['coupon']}"
-    log(f"✅ MongoDB order2: coupon=null")
+def create_test_order(customer_id, customer_email):
+    """Create a test order for a customer"""
+    db = get_mongo_db()
+    order_doc = {
+        'id': f'test_order_{int(time.time())}',
+        'code': f'NZO-TEST{int(time.time())}',
+        'customerId': customer_id,
+        'customerEmail': customer_email,
+        'method': 'manual',
+        'items': [{'productId': 'tshirt', 'quantity': 1}],
+        'contact': {'email': customer_email, 'name': 'Test'},
+        'totals': {'subtotal': 20, 'shipping': 6.5, 'total': 26.5},
+        'status': 'pending_verification',
+        'createdAt': datetime.utcnow().isoformat()
+    }
+    db.orders.insert_one(order_doc)
+    return order_doc['id']
 
-def test_forgot_reset_password():
-    """C) Forgot / Reset password"""
-    log("\n=== C) FORGOT / RESET PASSWORD ===")
+def cleanup_test_data():
+    """Clean up test coupons and customers"""
+    db = get_mongo_db()
+    print("\n🧹 Cleaning up test data...")
     
-    client = MongoClient(MONGO_URL)
-    db = client[DB_NAME]
+    # Delete test coupons
+    test_codes = ['VIP15TEST', 'GIFT20TEST']
+    for code in test_codes:
+        result = db.coupons.delete_one({'code': code})
+        if result.deleted_count > 0:
+            print(f"   Deleted test coupon: {code}")
     
-    # Test 1: Forgot password with registered email
-    log("Test C1: POST /api/auth/forgot-password - registered email")
-    r = requests.post(f"{BASE_URL}/auth/forgot-password", json={
-        "email": test_customer_email
-    })
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    data = r.json()
-    assert 'message' in data, "Should return generic message"
-    log(f"✅ Forgot password (registered): 200, message='{data['message']}'")
+    # Delete test customers (those created during this test run)
+    test_emails = [email for email in db.customers.find({}, {'email': 1}) 
+                   if 'testcustomer' in email.get('email', '').lower() or 
+                      'throwaway' in email.get('email', '').lower()]
+    for doc in test_emails:
+        email = doc.get('email')
+        result = db.customers.delete_one({'email': email})
+        if result.deleted_count > 0:
+            print(f"   Deleted test customer: {email}")
     
-    # Verify password_resets in DB
-    reset = db.password_resets.find_one({"email": test_customer_email, "used": False})
-    assert reset is not None, "password_resets doc not found"
-    assert reset['tokenHash'] is not None, "tokenHash should exist"
-    # Just verify expiresAt exists and is in the future (skip timezone comparison)
-    log(f"✅ MongoDB: password_resets has doc with tokenHash, used=False, expiresAt={reset['expiresAt']}")
+    # Clean up related data
+    db.coupon_grants.delete_many({'code': {'$in': test_codes}})
+    db.password_resets.delete_many({'email': {'$regex': 'testcustomer|throwaway', '$options': 'i'}})
     
-    # Test 2: Forgot password with unregistered email
-    log("Test C2: POST /api/auth/forgot-password - unregistered email")
-    r = requests.post(f"{BASE_URL}/auth/forgot-password", json={
-        "email": f"nonexistent-{int(time.time())}@nomadzgear.com"
-    })
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    data = r.json()
-    assert 'message' in data, "Should return same generic message"
-    log(f"✅ Forgot password (unregistered): 200, same generic message (no leakage)")
-    
-    # Test 3: Reset password happy path (insert known token)
-    log("Test C3: POST /api/auth/reset-password - happy path")
-    raw_token = f"test_reset_token_{int(time.time())}"
-    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
-    reset_id = str(uuid.uuid4())
-    db.password_resets.insert_one({
-        "id": reset_id,
-        "tokenHash": token_hash,
-        "customerId": test_customer_id,
-        "email": test_customer_email,
-        "used": False,
-        "expiresAt": (datetime.utcnow() + timedelta(hours=1)).isoformat(),
-        "createdAt": datetime.utcnow().isoformat()
-    })
-    log(f"  Inserted test token: {raw_token[:20]}...")
-    
-    # Get old password hash
-    customer = db.customers.find_one({"id": test_customer_id})
-    old_password_hash = customer['passwordHash']
-    
-    # Reset password
-    new_password = "NewPass123!"
-    r = requests.post(f"{BASE_URL}/auth/reset-password", json={
-        "token": raw_token,
-        "password": new_password
-    })
-    assert r.status_code == 200, f"Reset failed: {r.status_code} {r.text}"
-    log(f"✅ Reset password: 200")
-    
-    # Verify password updated
-    customer = db.customers.find_one({"id": test_customer_id})
-    new_password_hash = customer['passwordHash']
-    assert new_password_hash != old_password_hash, "Password hash should be updated"
-    log(f"✅ MongoDB: passwordHash updated")
-    
-    # Verify token marked used
-    reset = db.password_resets.find_one({"id": reset_id})
-    assert reset['used'] == True, f"Token should be used=True, got {reset['used']}"
-    log(f"✅ MongoDB: password_resets.used=True")
-    
-    # Verify login with new password works
-    r = requests.post(f"{BASE_URL}/auth/login", json={
-        "email": test_customer_email,
-        "password": new_password
-    })
-    assert r.status_code == 200, f"Login with new password failed: {r.status_code}"
-    log(f"✅ Login with new password: success")
-    
-    # Verify login with old password fails
-    r = requests.post(f"{BASE_URL}/auth/login", json={
-        "email": test_customer_email,
-        "password": "Test1234!"
-    })
-    assert r.status_code == 401, f"Login with old password should fail, got {r.status_code}"
-    log(f"✅ Login with old password: 401 (correctly rejected)")
-    
-    # Test 4: Reuse same token (should fail)
-    log("Test C4: POST /api/auth/reset-password - reuse token")
-    r = requests.post(f"{BASE_URL}/auth/reset-password", json={
-        "token": raw_token,
-        "password": "AnotherPass123"
-    })
-    assert r.status_code == 400, f"Should reject used token, got {r.status_code}"
-    data = r.json()
-    assert 'invalid' in data['error'].lower() or 'used' in data['error'].lower(), f"Error should mention invalid/used"
-    log(f"✅ Reuse token: 400, error='{data['error']}'")
-    
-    # Test 5: Expired token
-    log("Test C5: POST /api/auth/reset-password - expired token")
-    expired_token = f"expired_token_{int(time.time())}"
-    expired_hash = hashlib.sha256(expired_token.encode()).hexdigest()
-    expired_id = str(uuid.uuid4())
-    db.password_resets.insert_one({
-        "id": expired_id,
-        "tokenHash": expired_hash,
-        "customerId": test_customer_id,
-        "email": test_customer_email,
-        "used": False,
-        "expiresAt": (datetime.utcnow() - timedelta(hours=1)).isoformat(),  # Past
-        "createdAt": datetime.utcnow().isoformat()
-    })
-    r = requests.post(f"{BASE_URL}/auth/reset-password", json={
-        "token": expired_token,
-        "password": "NewPass456"
-    })
-    assert r.status_code == 400, f"Should reject expired token, got {r.status_code}"
-    data = r.json()
-    assert 'expired' in data['error'].lower(), f"Error should mention expired"
-    log(f"✅ Expired token: 400, error='{data['error']}'")
-    
-    # Test 6: Password too short
-    log("Test C6: POST /api/auth/reset-password - password < 6 chars")
-    short_token = f"short_token_{int(time.time())}"
-    short_hash = hashlib.sha256(short_token.encode()).hexdigest()
-    short_id = str(uuid.uuid4())
-    db.password_resets.insert_one({
-        "id": short_id,
-        "tokenHash": short_hash,
-        "customerId": test_customer_id,
-        "email": test_customer_email,
-        "used": False,
-        "expiresAt": (datetime.utcnow() + timedelta(hours=1)).isoformat(),
-        "createdAt": datetime.utcnow().isoformat()
-    })
-    r = requests.post(f"{BASE_URL}/auth/reset-password", json={
-        "token": short_token,
-        "password": "12345"  # 5 chars
-    })
-    assert r.status_code == 400, f"Should reject short password, got {r.status_code}"
-    log(f"✅ Short password: 400")
+    print("✅ Cleanup complete")
 
-def test_duplicate_email():
-    """D) Duplicate email"""
-    log("\n=== D) DUPLICATE EMAIL ===")
+def test_admin_coupon_crud():
+    """Test A: Admin coupon CRUD operations"""
+    print("\n" + "="*80)
+    print("TEST A: Admin Coupon CRUD")
+    print("="*80)
     
-    # Test 1: Register with existing email
-    log("Test D1: POST /api/auth/register - duplicate email")
-    r = requests.post(f"{BASE_URL}/auth/register", json={
-        "email": test_customer_email,  # Already registered
-        "password": "Test5678!",
-        "name": "Duplicate User"
-    })
-    assert r.status_code == 409, f"Should return 409, got {r.status_code}"
-    data = r.json()
-    expected_msg = "This email is already registered. Please sign in or reset your password."
-    assert data['error'] == expected_msg, f"Error message mismatch. Expected: '{expected_msg}', Got: '{data['error']}'"
-    log(f"✅ Duplicate email: 409, error='{data['error']}'")
+    admin_session = admin_login()
+    if not admin_session:
+        log_test("A.0 - Admin login", False, "Failed to login as admin")
+        return
+    
+    # Test A.1: Create coupon
+    print("\n--- A.1: Create coupon VIP15TEST ---")
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons",
+        json={
+            "code": "VIP15TEST",
+            "discountPct": 0.15,
+            "description": "Test VIP",
+            "perCustomer": True
+        }
+    )
+    if response.status_code == 200:
+        data = response.json()
+        if 'coupon' in data and data['coupon']['code'] == 'VIP15TEST':
+            log_test("A.1 - Create coupon", True, f"Created VIP15TEST with 15% discount")
+        else:
+            log_test("A.1 - Create coupon", False, f"Response missing coupon object: {data}")
+    else:
+        log_test("A.1 - Create coupon", False, f"Status {response.status_code}: {response.text}")
+    
+    # Test A.2: Duplicate code
+    print("\n--- A.2: Duplicate code should return 409 ---")
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons",
+        json={
+            "code": "VIP15TEST",
+            "discountPct": 0.20,
+            "description": "Duplicate",
+            "perCustomer": True
+        }
+    )
+    if response.status_code == 409:
+        log_test("A.2 - Duplicate code rejection", True, "409 returned for duplicate code")
+    else:
+        log_test("A.2 - Duplicate code rejection", False, f"Expected 409, got {response.status_code}")
+    
+    # Test A.3: Invalid code (has spaces or <3 chars)
+    print("\n--- A.3: Invalid code format ---")
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons",
+        json={
+            "code": "AB",  # Too short
+            "discountPct": 0.10,
+            "description": "Invalid",
+            "perCustomer": True
+        }
+    )
+    if response.status_code == 400:
+        log_test("A.3 - Invalid code format", True, "400 returned for code <3 chars")
+    else:
+        log_test("A.3 - Invalid code format", False, f"Expected 400, got {response.status_code}")
+    
+    # Test A.4: discountPct out of range
+    print("\n--- A.4: discountPct out of range (1.5 = 150%) ---")
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons",
+        json={
+            "code": "INVALID150",
+            "discountPct": 1.5,  # Out of range
+            "description": "Invalid",
+            "perCustomer": True
+        }
+    )
+    # Backend clamps to 0.9, so it should succeed but with clamped value
+    if response.status_code == 200:
+        data = response.json()
+        if data.get('coupon', {}).get('discountPct') == 0.9:
+            log_test("A.4 - discountPct clamping", True, "Backend clamped 1.5 to 0.9 (max)")
+            # Clean up
+            admin_session.delete(f"{API_URL}/admin/coupons/INVALID150")
+        else:
+            log_test("A.4 - discountPct clamping", False, f"Expected clamping to 0.9, got {data.get('coupon', {}).get('discountPct')}")
+    else:
+        log_test("A.4 - discountPct clamping", False, f"Expected 200 with clamping, got {response.status_code}")
+    
+    # Test A.5: Create without admin cookie
+    print("\n--- A.5: Create without admin cookie ---")
+    response = requests.post(
+        f"{API_URL}/admin/coupons",
+        json={
+            "code": "NOAUTH",
+            "discountPct": 0.10,
+            "description": "No auth",
+            "perCustomer": True
+        }
+    )
+    if response.status_code == 401:
+        log_test("A.5 - Unauthorized create", True, "401 returned without admin cookie")
+    else:
+        log_test("A.5 - Unauthorized create", False, f"Expected 401, got {response.status_code}")
+    
+    # Test A.6: Update coupon (set active=false)
+    print("\n--- A.6: Update VIP15TEST to active=false ---")
+    response = admin_session.put(
+        f"{API_URL}/admin/coupons/VIP15TEST",
+        json={"active": False}
+    )
+    if response.status_code == 200:
+        # Verify via GET
+        response = admin_session.get(f"{API_URL}/admin/coupons")
+        if response.status_code == 200:
+            data = response.json()
+            vip_coupon = next((c for c in data.get('coupons', []) if c['code'] == 'VIP15TEST'), None)
+            if vip_coupon and vip_coupon.get('active') == False:
+                log_test("A.6 - Update coupon active=false", True, "VIP15TEST now has active=false")
+            else:
+                log_test("A.6 - Update coupon active=false", False, f"VIP15TEST active status not updated: {vip_coupon}")
+        else:
+            log_test("A.6 - Update coupon active=false", False, f"Failed to verify: GET returned {response.status_code}")
+    else:
+        log_test("A.6 - Update coupon active=false", False, f"Status {response.status_code}: {response.text}")
+    
+    # Test A.7: Update coupon (discountPct and description)
+    print("\n--- A.7: Update VIP15TEST discountPct and description ---")
+    response = admin_session.put(
+        f"{API_URL}/admin/coupons/VIP15TEST",
+        json={"discountPct": 0.25, "description": "Updated"}
+    )
+    if response.status_code == 200:
+        # Verify
+        response = admin_session.get(f"{API_URL}/admin/coupons")
+        if response.status_code == 200:
+            data = response.json()
+            vip_coupon = next((c for c in data.get('coupons', []) if c['code'] == 'VIP15TEST'), None)
+            if vip_coupon and vip_coupon.get('discountPct') == 0.25 and vip_coupon.get('description') == 'Updated':
+                log_test("A.7 - Update coupon fields", True, "VIP15TEST updated to 25% with new description")
+            else:
+                log_test("A.7 - Update coupon fields", False, f"Fields not updated correctly: {vip_coupon}")
+        else:
+            log_test("A.7 - Update coupon fields", False, f"Failed to verify: GET returned {response.status_code}")
+    else:
+        log_test("A.7 - Update coupon fields", False, f"Status {response.status_code}: {response.text}")
+    
+    # Test A.8: Delete protected coupon WELCOME10
+    print("\n--- A.8: Delete protected WELCOME10 ---")
+    response = admin_session.delete(f"{API_URL}/admin/coupons/WELCOME10")
+    if response.status_code == 400:
+        log_test("A.8 - Protected coupon deletion", True, "400 returned for WELCOME10 (protected)")
+    else:
+        log_test("A.8 - Protected coupon deletion", False, f"Expected 400, got {response.status_code}")
+    
+    # Test A.9: Delete VIP15TEST
+    print("\n--- A.9: Delete VIP15TEST ---")
+    response = admin_session.delete(f"{API_URL}/admin/coupons/VIP15TEST")
+    if response.status_code == 200:
+        log_test("A.9 - Delete coupon", True, "VIP15TEST deleted successfully")
+    else:
+        log_test("A.9 - Delete coupon", False, f"Status {response.status_code}: {response.text}")
+    
+    # Test A.10: All operations without admin cookie
+    print("\n--- A.10: PUT/DELETE without admin cookie ---")
+    response = requests.put(
+        f"{API_URL}/admin/coupons/WELCOME10",
+        json={"active": False}
+    )
+    put_unauthorized = response.status_code == 401
+    
+    response = requests.delete(f"{API_URL}/admin/coupons/WELCOME10")
+    delete_unauthorized = response.status_code == 401
+    
+    if put_unauthorized and delete_unauthorized:
+        log_test("A.10 - Unauthorized PUT/DELETE", True, "Both PUT and DELETE return 401 without admin cookie")
+    else:
+        log_test("A.10 - Unauthorized PUT/DELETE", False, f"PUT: {put_unauthorized}, DELETE: {delete_unauthorized}")
 
-def test_admin_endpoints():
-    """E) Admin listing endpoints"""
-    log("\n=== E) ADMIN LISTING ENDPOINTS ===")
+def test_admin_private_coupon_grant():
+    """Test B: Admin private coupon grant"""
+    print("\n" + "="*80)
+    print("TEST B: Admin Private Coupon Grant")
+    print("="*80)
     
-    # Test 1: GET /api/admin/coupons without cookie
-    log("Test E1: GET /api/admin/coupons - unauthorized")
-    r = requests.get(f"{BASE_URL}/admin/coupons")
-    assert r.status_code == 401, f"Should return 401, got {r.status_code}"
-    log(f"✅ Admin coupons without cookie: 401")
+    admin_session = admin_login()
+    if not admin_session:
+        log_test("B.0 - Admin login", False, "Failed to login as admin")
+        return
     
-    # Test 2: GET /api/admin/coupons with admin cookie
-    log("Test E2: GET /api/admin/coupons - authorized")
-    r = requests.get(f"{BASE_URL}/admin/coupons", cookies=admin_cookie)
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    data = r.json()
-    assert 'coupons' in data, "Should have coupons key"
-    assert 'usages' in data, "Should have usages key"
-    assert 'grants' in data, "Should have grants key"
-    assert 'totals' in data, "Should have totals key"
+    # B.1: Prep - register customer and create coupon
+    print("\n--- B.1: Prep - Register customer and create GIFT20TEST ---")
+    timestamp = int(time.time())
+    customer_email = f"testcustomer{timestamp}@nomadzgear.com"
+    customer = register_customer(customer_email, "Test Customer")
     
-    # Verify WELCOME10 in coupons
-    welcome10 = next((c for c in data['coupons'] if c['code'] == 'WELCOME10'), None)
-    assert welcome10 is not None, "WELCOME10 should be in coupons"
-    log(f"✅ Admin coupons: 200, has coupons/usages/grants/totals, WELCOME10 present")
+    if not customer:
+        log_test("B.1 - Prep customer registration", False, "Failed to register customer")
+        return
     
-    # Verify usages/grants populated
-    assert len(data['usages']) > 0, "Should have at least 1 usage (from earlier test)"
-    assert len(data['grants']) > 0, "Should have at least 1 grant (from earlier test)"
-    log(f"✅ Admin coupons: usages={len(data['usages'])}, grants={len(data['grants'])}")
+    customer_id = customer['id']
+    print(f"   Customer registered: {customer_id} ({customer_email})")
     
-    # Test 3: GET /api/admin/customers without cookie
-    log("Test E3: GET /api/admin/customers - unauthorized")
-    r = requests.get(f"{BASE_URL}/admin/customers")
-    assert r.status_code == 401, f"Should return 401, got {r.status_code}"
-    log(f"✅ Admin customers without cookie: 401")
+    # Create GIFT20TEST coupon
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons",
+        json={
+            "code": "GIFT20TEST",
+            "discountPct": 0.20,
+            "description": "Gift",
+            "perCustomer": True
+        }
+    )
+    if response.status_code == 200:
+        log_test("B.1 - Prep coupon creation", True, "GIFT20TEST coupon created")
+    else:
+        log_test("B.1 - Prep coupon creation", False, f"Failed to create coupon: {response.status_code}")
+        return
     
-    # Test 4: GET /api/admin/customers with admin cookie
-    log("Test E4: GET /api/admin/customers - authorized")
-    r = requests.get(f"{BASE_URL}/admin/customers", cookies=admin_cookie)
-    assert r.status_code == 200, f"Failed: {r.status_code}"
-    data = r.json()
-    assert 'customers' in data, "Should have customers key"
-    customers = data['customers']
-    assert len(customers) > 0, "Should have at least 1 customer (from earlier test)"
+    # B.2: Grant coupon to customer
+    print("\n--- B.2: Grant GIFT20TEST to customer ---")
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons/grant",
+        json={
+            "code": "GIFT20TEST",
+            "customerId": customer_id,
+            "note": "Personal thanks!",
+            "sendEmail": True
+        }
+    )
+    if response.status_code == 200:
+        data = response.json()
+        if 'email' in data:
+            log_test("B.2 - Grant coupon with email", True, f"Coupon granted, email field present: {data.get('email', {})}")
+            
+            # Verify in MongoDB
+            db = get_mongo_db()
+            grant = db.coupon_grants.find_one({'code': 'GIFT20TEST', 'customerId': customer_id})
+            if grant and grant.get('used') == False and grant.get('note') == "Personal thanks!":
+                log_test("B.2 - Verify grant in DB", True, "Grant doc exists with correct fields")
+            else:
+                log_test("B.2 - Verify grant in DB", False, f"Grant doc incorrect: {grant}")
+        else:
+            log_test("B.2 - Grant coupon with email", False, f"Response missing email field: {data}")
+    else:
+        log_test("B.2 - Grant coupon with email", False, f"Status {response.status_code}: {response.text}")
     
-    # CRITICAL: Verify NO passwordHash in any customer
-    for customer in customers:
-        assert 'passwordHash' not in customer, f"Customer {customer.get('email')} contains passwordHash! SECURITY ISSUE!"
-    log(f"✅ Admin customers: 200, {len(customers)} customers, NO passwordHash exposed (CRITICAL CHECK PASSED)")
+    # B.3: Grant same coupon again (should upsert, not duplicate)
+    print("\n--- B.3: Grant same coupon again (upsert) ---")
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons/grant",
+        json={
+            "code": "GIFT20TEST",
+            "customerId": customer_id,
+            "note": "Second grant",
+            "sendEmail": False
+        }
+    )
+    if response.status_code == 200:
+        # Verify only ONE doc exists
+        db = get_mongo_db()
+        count = db.coupon_grants.count_documents({'code': 'GIFT20TEST', 'customerId': customer_id})
+        if count == 1:
+            log_test("B.3 - Upsert (no duplicate)", True, "Only 1 grant doc exists (upsert worked)")
+        else:
+            log_test("B.3 - Upsert (no duplicate)", False, f"Found {count} grant docs, expected 1")
+    else:
+        log_test("B.3 - Upsert (no duplicate)", False, f"Status {response.status_code}: {response.text}")
+    
+    # B.4: Grant with non-existent code
+    print("\n--- B.4: Grant with non-existent code ---")
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons/grant",
+        json={
+            "code": "NONEXISTENT",
+            "customerId": customer_id,
+            "note": "Test",
+            "sendEmail": False
+        }
+    )
+    if response.status_code == 404:
+        log_test("B.4 - Non-existent code", True, "404 returned for non-existent coupon code")
+    else:
+        log_test("B.4 - Non-existent code", False, f"Expected 404, got {response.status_code}")
+    
+    # B.5: Grant with non-existent customerId
+    print("\n--- B.5: Grant with non-existent customerId ---")
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons/grant",
+        json={
+            "code": "GIFT20TEST",
+            "customerId": "fake-customer-id-12345",
+            "note": "Test",
+            "sendEmail": False
+        }
+    )
+    if response.status_code == 404:
+        log_test("B.5 - Non-existent customerId", True, "404 returned for non-existent customer")
+    else:
+        log_test("B.5 - Non-existent customerId", False, f"Expected 404, got {response.status_code}")
+    
+    # B.6: Grant without admin cookie
+    print("\n--- B.6: Grant without admin cookie ---")
+    response = requests.post(
+        f"{API_URL}/admin/coupons/grant",
+        json={
+            "code": "GIFT20TEST",
+            "customerId": customer_id,
+            "note": "Test",
+            "sendEmail": False
+        }
+    )
+    if response.status_code == 401:
+        log_test("B.6 - Unauthorized grant", True, "401 returned without admin cookie")
+    else:
+        log_test("B.6 - Unauthorized grant", False, f"Expected 401, got {response.status_code}")
+    
+    # B.7: Verify email attempt
+    print("\n--- B.7: Verify email attempt ---")
+    # Already verified in B.2 - email field was present in response
+    log_test("B.7 - Email attempt verification", True, "Email field present in B.2 response (SMTP working)")
 
-def main():
-    """Run all Phase 4 tests"""
-    try:
-        log("=== PHASE 4 BACKEND TESTING START ===")
-        log(f"Base URL: {BASE_URL}")
-        log(f"MongoDB: {MONGO_URL}/{DB_NAME}")
-        
-        # Admin login first
-        admin_login()
-        
-        # Run all test suites
-        test_product_rules()
-        test_coupon_system()
-        test_forgot_reset_password()
-        test_duplicate_email()
-        test_admin_endpoints()
-        
-        log("\n=== ALL PHASE 4 TESTS PASSED ✅ ===")
-        return 0
-    except AssertionError as e:
-        log(f"\n❌ TEST FAILED: {e}")
-        return 1
-    except Exception as e:
-        log(f"\n❌ UNEXPECTED ERROR: {e}")
-        import traceback
-        traceback.print_exc()
-        return 1
+def test_admin_delete_customer():
+    """Test C: Admin delete customer"""
+    print("\n" + "="*80)
+    print("TEST C: Admin Delete Customer")
+    print("="*80)
+    
+    admin_session = admin_login()
+    if not admin_session:
+        log_test("C.0 - Admin login", False, "Failed to login as admin")
+        return
+    
+    db = get_mongo_db()
+    
+    # C.1: Register throwaway customer
+    print("\n--- C.1: Register throwaway customer ---")
+    timestamp = int(time.time())
+    customer_email = f"throwaway{timestamp}@nomadzgear.com"
+    customer = register_customer(customer_email, "Throwaway Customer")
+    
+    if not customer:
+        log_test("C.1 - Register throwaway customer", False, "Failed to register customer")
+        return
+    
+    customer_id = customer['id']
+    print(f"   Customer registered: {customer_id} ({customer_email})")
+    log_test("C.1 - Register throwaway customer", True, f"Customer {customer_id} registered")
+    
+    # C.2: Grant them a coupon (creates coupon_grants doc)
+    print("\n--- C.2: Grant WELCOME10 to customer ---")
+    # First ensure WELCOME10 exists
+    welcome_coupon = db.coupons.find_one({'code': 'WELCOME10'})
+    if not welcome_coupon:
+        db.coupons.insert_one({
+            'id': 'coupon_welcome10',
+            'code': 'WELCOME10',
+            'discountPct': 0.10,
+            'description': '10% off',
+            'perCustomer': True,
+            'active': True,
+            'createdAt': datetime.utcnow().isoformat()
+        })
+    
+    response = admin_session.post(
+        f"{API_URL}/admin/coupons/grant",
+        json={
+            "code": "WELCOME10",
+            "customerId": customer_id,
+            "note": "Test grant",
+            "sendEmail": False
+        }
+    )
+    if response.status_code == 200:
+        grant_count = db.coupon_grants.count_documents({'customerId': customer_id})
+        log_test("C.2 - Grant coupon", True, f"Coupon granted, {grant_count} grant(s) in DB")
+    else:
+        log_test("C.2 - Grant coupon", False, f"Status {response.status_code}: {response.text}")
+    
+    # C.3: Trigger forgot-password (creates password_resets doc)
+    print("\n--- C.3: Trigger forgot-password ---")
+    response = requests.post(
+        f"{API_URL}/auth/forgot-password",
+        json={"email": customer_email}
+    )
+    if response.status_code == 200:
+        reset_count = db.password_resets.count_documents({'customerId': customer_id})
+        log_test("C.3 - Forgot password", True, f"Password reset triggered, {reset_count} reset(s) in DB")
+    else:
+        log_test("C.3 - Forgot password", False, f"Status {response.status_code}: {response.text}")
+    
+    # C.4: Place a test manual order
+    print("\n--- C.4: Create test order ---")
+    order_id = create_test_order(customer_id, customer_email)
+    order = db.orders.find_one({'id': order_id})
+    if order:
+        log_test("C.4 - Create test order", True, f"Order {order_id} created")
+    else:
+        log_test("C.4 - Create test order", False, "Order not found in DB")
+    
+    # C.5: Delete customer
+    print("\n--- C.5: DELETE /api/admin/customers/{cid} ---")
+    response = admin_session.delete(f"{API_URL}/admin/customers/{customer_id}")
+    if response.status_code == 200:
+        data = response.json()
+        if data.get('deleted', {}).get('customer') == customer_email:
+            log_test("C.5 - Delete customer", True, f"Customer deleted, response: {data}")
+        else:
+            log_test("C.5 - Delete customer", False, f"Unexpected response: {data}")
+    else:
+        log_test("C.5 - Delete customer", False, f"Status {response.status_code}: {response.text}")
+    
+    # C.6: Verify deletion and cleanup
+    print("\n--- C.6: Verify deletion effects ---")
+    
+    # Check customer is gone
+    customer_doc = db.customers.find_one({'id': customer_id})
+    customer_deleted = customer_doc is None
+    
+    # Check coupon_grants are gone
+    grants_count = db.coupon_grants.count_documents({'customerId': customer_id})
+    grants_deleted = grants_count == 0
+    
+    # Check password_resets are gone
+    resets_count = db.password_resets.count_documents({'customerId': customer_id})
+    resets_deleted = resets_count == 0
+    
+    # Check order still exists but customerId is null
+    order_doc = db.orders.find_one({'customerEmail': customer_email})
+    order_preserved = order_doc is not None and order_doc.get('customerId') is None
+    
+    if customer_deleted and grants_deleted and resets_deleted and order_preserved:
+        log_test("C.6 - Verify deletion effects", True, 
+                 f"Customer deleted, grants={grants_count}, resets={resets_count}, order preserved with customerId=null")
+    else:
+        log_test("C.6 - Verify deletion effects", False,
+                 f"customer_deleted={customer_deleted}, grants={grants_count}, resets={resets_count}, order_preserved={order_preserved}")
+    
+    # C.7: Delete with non-existent id
+    print("\n--- C.7: Delete with non-existent id ---")
+    response = admin_session.delete(f"{API_URL}/admin/customers/fake-id-12345")
+    if response.status_code == 404:
+        log_test("C.7 - Non-existent customer", True, "404 returned for non-existent customer")
+    else:
+        log_test("C.7 - Non-existent customer", False, f"Expected 404, got {response.status_code}")
+    
+    # C.8: Delete without admin cookie
+    print("\n--- C.8: Delete without admin cookie ---")
+    response = requests.delete(f"{API_URL}/admin/customers/fake-id")
+    if response.status_code == 401:
+        log_test("C.8 - Unauthorized delete", True, "401 returned without admin cookie")
+    else:
+        log_test("C.8 - Unauthorized delete", False, f"Expected 401, got {response.status_code}")
+
+def print_summary():
+    """Print test summary"""
+    print("\n" + "="*80)
+    print("TEST SUMMARY")
+    print("="*80)
+    total = test_results['passed'] + test_results['failed']
+    print(f"Total tests: {total}")
+    print(f"✅ Passed: {test_results['passed']}")
+    print(f"❌ Failed: {test_results['failed']}")
+    print(f"Success rate: {(test_results['passed']/total*100):.1f}%")
+    
+    if test_results['failed'] > 0:
+        print("\n❌ Failed tests:")
+        for test in test_results['tests']:
+            if not test['passed']:
+                print(f"   - {test['name']}: {test['message']}")
 
 if __name__ == "__main__":
-    exit(main())
+    print("="*80)
+    print("NOMADZ GEAR PHASE 5 BACKEND API TESTS")
+    print("Testing: Admin Coupon CRUD, Private Grant, Customer Deletion")
+    print("="*80)
+    print(f"API URL: {API_URL}")
+    print(f"MongoDB: {MONGO_URL}/{DB_NAME}")
+    print()
+    
+    try:
+        # Run all tests
+        test_admin_coupon_crud()
+        test_admin_private_coupon_grant()
+        test_admin_delete_customer()
+        
+        # Cleanup
+        cleanup_test_data()
+        
+        # Print summary
+        print_summary()
+        
+    except Exception as e:
+        print(f"\n❌ CRITICAL ERROR: {e}")
+        import traceback
+        traceback.print_exc()

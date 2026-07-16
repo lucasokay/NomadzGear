@@ -6,7 +6,7 @@ import { calcQuote, PRODUCTS, PRINT_SIZES } from '@/lib/pricing'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
-import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, smtpHealth, wrapHtmlEmail, textToHtml } from '@/lib/mailer'
+import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml } from '@/lib/mailer'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 
@@ -699,13 +699,88 @@ async function handleRoute(request, { params }) {
       }))
     }
 
+    // Admin: create a new coupon
+    if (route === '/admin/coupons' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json()
+      const code = String(body.code || '').trim().toUpperCase()
+      const discountPct = Math.max(0.01, Math.min(0.9, Number(body.discountPct || 0)))
+      const description = String(body.description || `${Math.round(discountPct*100)}% off`).trim()
+      const perCustomer = body.perCustomer !== false // default true
+      if (!code || !/^[A-Z0-9_-]{3,32}$/.test(code)) return handleCORS(NextResponse.json({ error: 'Code must be 3–32 chars, letters/numbers/-/_' }, { status: 400 }))
+      if (!discountPct) return handleCORS(NextResponse.json({ error: 'Discount % must be between 1 and 90' }, { status: 400 }))
+      const existing = await db.collection('coupons').findOne({ code })
+      if (existing) return handleCORS(NextResponse.json({ error: 'A coupon with this code already exists' }, { status: 409 }))
+      const doc = { id: uuidv4(), code, discountPct, description, perCustomer, active: true, createdAt: new Date().toISOString() }
+      await db.collection('coupons').insertOne(doc)
+      return handleCORS(NextResponse.json({ ok: true, coupon: doc }))
+    }
+
+    // Admin: toggle active / delete coupon
+    const couponMatch = route.match(/^\/admin\/coupons\/([A-Z0-9_-]+)$/)
+    if (couponMatch && method === 'PUT') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const code = couponMatch[1].toUpperCase()
+      const body = await request.json()
+      const patch = {}
+      if (body.active !== undefined) patch.active = !!body.active
+      if (body.discountPct !== undefined) patch.discountPct = Math.max(0.01, Math.min(0.9, Number(body.discountPct)))
+      if (body.description !== undefined) patch.description = String(body.description || '')
+      if (body.perCustomer !== undefined) patch.perCustomer = !!body.perCustomer
+      if (!Object.keys(patch).length) return handleCORS(NextResponse.json({ error: 'Nothing to update' }, { status: 400 }))
+      await db.collection('coupons').updateOne({ code }, { $set: patch })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (couponMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const code = couponMatch[1].toUpperCase()
+      if (code === 'WELCOME10') return handleCORS(NextResponse.json({ error: 'WELCOME10 is protected. Deactivate it instead.' }, { status: 400 }))
+      await db.collection('coupons').deleteOne({ code })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Admin: grant a coupon to a specific customer + optionally email them
+    if (route === '/admin/coupons/grant' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json()
+      const code = String(body.code || '').trim().toUpperCase()
+      const customerId = String(body.customerId || '')
+      const sendEmailToo = body.sendEmail !== false
+      const adminNote = String(body.note || '')
+      if (!code) return handleCORS(NextResponse.json({ error: 'Coupon code required' }, { status: 400 }))
+      if (!customerId) return handleCORS(NextResponse.json({ error: 'Customer id required' }, { status: 400 }))
+      const coupon = await db.collection('coupons').findOne({ code })
+      if (!coupon) return handleCORS(NextResponse.json({ error: 'Coupon not found' }, { status: 404 }))
+      const customer = await db.collection('customers').findOne({ id: customerId })
+      if (!customer) return handleCORS(NextResponse.json({ error: 'Customer not found' }, { status: 404 }))
+
+      // Upsert grant so a customer never accumulates duplicates
+      await db.collection('coupon_grants').updateOne(
+        { code, customerId },
+        { $setOnInsert: { id: uuidv4(), code, customerId, customerEmail: customer.email, issuedAt: new Date().toISOString() },
+          $set: { used: false, note: adminNote || null } },
+        { upsert: true }
+      )
+
+      let emailResult = null
+      if (sendEmailToo) {
+        emailResult = await sendPrivateCouponEmail({
+          to: customer.email,
+          customerName: customer.name,
+          couponCode: code,
+          discountPct: coupon.discountPct,
+          description: coupon.description,
+          adminNote,
+        })
+      }
+      return handleCORS(NextResponse.json({ ok: true, email: emailResult }))
+    }
+
     // Admin: customer list (safe — no passwordHash exposed)
     if (route === '/admin/customers' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const raw = await db.collection('customers').find({}).sort({ createdAt: -1 }).limit(500).toArray()
-      // Strip passwordHash — never expose
       const customers = raw.map(({ _id, passwordHash, ...c }) => c)
-      // For each customer, compute basic activity: order count + latest order at
       const emails = customers.map(c => c.email).filter(Boolean)
       const ids = customers.map(c => c.id).filter(Boolean)
       const orderStats = await db.collection('orders').aggregate([
@@ -718,6 +793,21 @@ async function handleRoute(request, { params }) {
         activity: stats[c.id] || stats[c.email] || { orders: 0, lastAt: null, totalSpent: 0 }
       }))
       return handleCORS(NextResponse.json({ customers: enriched }))
+    }
+
+    // Admin: delete a customer (+ their coupon grants / password reset tokens)
+    const custDelMatch = route.match(/^\/admin\/customers\/([\w-]+)$/)
+    if (custDelMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const id = custDelMatch[1]
+      const customer = await db.collection('customers').findOne({ id })
+      if (!customer) return handleCORS(NextResponse.json({ error: 'Customer not found' }, { status: 404 }))
+      await db.collection('customers').deleteOne({ id })
+      await db.collection('coupon_grants').deleteMany({ customerId: id })
+      await db.collection('password_resets').deleteMany({ customerId: id })
+      // We DO NOT delete their orders — keep them for accounting; just null the customerId.
+      await db.collection('orders').updateMany({ customerId: id }, { $set: { customerId: null } })
+      return handleCORS(NextResponse.json({ ok: true, deleted: { customer: customer.email } }))
     }
 
     // Admin mark conversation read
