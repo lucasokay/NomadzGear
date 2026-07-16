@@ -467,10 +467,20 @@ async function handleRoute(request, { params }) {
 
     if (route === '/admin/stats' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
-      const orders = await db.collection('orders').find({}).toArray()
+      // Use aggregation instead of loading all orders into memory
+      const [stats] = await db.collection('orders').aggregate([
+        { $group: {
+          _id: null,
+          ordersCount: { $sum: 1 },
+          revPaid: { $sum: { $cond: [{ $eq: ['$status', 'paid'] }, { $ifNull: ['$totals.total', 0] }, 0] } },
+        } }
+      ]).toArray()
       const designs = await db.collection('designs').countDocuments()
-      const revPaid = orders.filter(o=>o.status==='paid').reduce((s,o)=>s+(o.totals?.total||0),0)
-      return handleCORS(NextResponse.json({ ordersCount: orders.length, revPaid, designsCount: designs }))
+      return handleCORS(NextResponse.json({
+        ordersCount: stats?.ordersCount || 0,
+        revPaid: +(stats?.revPaid || 0).toFixed(2),
+        designsCount: designs,
+      }))
     }
 
     // Orders update status
