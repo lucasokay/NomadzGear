@@ -9,7 +9,7 @@ export const MOCKUP_LAYOUT = {
 }
 
 // Common defs: fabric noise filter, shadow, etc.
-function Defs({ id, color, dark }) {
+function Defs({ id, color, dark, isCanvas }) {
   return (
     <defs>
       <linearGradient id={`bodyGrad_${id}`} x1="0" y1="0" x2="0" y2="1">
@@ -17,18 +17,26 @@ function Defs({ id, color, dark }) {
         <stop offset="100%" stopColor={color} stopOpacity="0.78"/>
       </linearGradient>
       <radialGradient id={`highlight_${id}`} cx="38%" cy="18%" r="55%">
-        <stop offset="0%" stopColor="white" stopOpacity={dark ? 0.13 : 0.20}/>
+        <stop offset="0%" stopColor="white" stopOpacity={dark ? 0.13 : 0.22}/>
         <stop offset="100%" stopColor="white" stopOpacity="0"/>
       </radialGradient>
       <radialGradient id={`shade_${id}`} cx="50%" cy="70%" r="80%">
         <stop offset="55%" stopColor="black" stopOpacity="0"/>
-        <stop offset="100%" stopColor="black" stopOpacity={dark ? 0.55 : 0.28}/>
+        <stop offset="100%" stopColor="black" stopOpacity={dark ? 0.6 : 0.32}/>
       </radialGradient>
+      {/* Cotton knit / canvas weave */}
       <filter id={`fabric_${id}`} x="0" y="0" width="100%" height="100%">
-        <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="5"/>
-        <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.06 0"/>
+        <feTurbulence type="fractalNoise" baseFrequency={isCanvas ? '0.55' : '1.4'} numOctaves={isCanvas ? '3' : '2'} seed="7"/>
+        <feColorMatrix values={`0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 ${isCanvas ? 0.14 : 0.09} 0`}/>
         <feComposite in2="SourceGraphic" operator="in"/>
       </filter>
+      {/* Directional weave for canvas */}
+      {isCanvas && (
+        <pattern id={`weave_${id}`} width="6" height="6" patternUnits="userSpaceOnUse">
+          <path d="M0 3 L6 3" stroke="black" strokeWidth="0.5" opacity="0.35"/>
+          <path d="M3 0 L3 6" stroke="black" strokeWidth="0.5" opacity="0.35"/>
+        </pattern>
+      )}
       <filter id={`softShadow_${id}`} x="-20%" y="-20%" width="140%" height="140%">
         <feGaussianBlur stdDeviation="3"/>
       </filter>
@@ -41,7 +49,7 @@ function TShirt({ id, color, dark }) {
   const body = 'M170 90 L108 128 L58 190 L100 244 L146 214 L146 562 Q146 582 168 582 L332 582 Q354 582 354 562 L354 214 L400 244 L442 190 L392 128 L330 90 Q312 132 250 132 Q188 132 170 90 Z'
   return (
     <g>
-      <Defs id={id} color={color} dark={dark}/>
+      <Defs id={id} color={color} dark={dark} isCanvas={false}/>
       {/* soft ground shadow */}
       <ellipse cx="250" cy="600" rx="170" ry="12" fill="black" opacity="0.45" filter={`url(#softShadow_${id})`}/>
       {/* base body */}
@@ -70,7 +78,7 @@ function Tote({ id, color, dark }) {
   const body = 'M120 170 L120 510 Q120 520 130 520 L370 520 Q380 520 380 510 L380 170 Z'
   return (
     <g>
-      <Defs id={id} color={color} dark={dark}/>
+      <Defs id={id} color={color} dark={dark} isCanvas={true}/>
       <ellipse cx="250" cy="600" rx="170" ry="12" fill="black" opacity="0.4"/>
       {/* handles */}
       <path d="M180 175 C 180 85, 320 85, 320 175" fill="none" stroke={color} strokeWidth="11"/>
@@ -80,7 +88,9 @@ function Tote({ id, color, dark }) {
       <path d={body} fill={`url(#bodyGrad_${id})`} stroke="rgba(0,0,0,0.3)" strokeWidth="1"/>
       <path d={body} fill={`url(#highlight_${id})`}/>
       <path d={body} fill={`url(#shade_${id})`}/>
-      <path d={body} fill="white" filter={`url(#fabric_${id})`} opacity="0.55"/>
+      {/* CANVAS WEAVE */}
+      <path d={body} fill={`url(#weave_${id})`} opacity="0.55"/>
+      <path d={body} fill="white" filter={`url(#fabric_${id})`} opacity="0.7"/>
       {/* stitching */}
       <rect x="128" y="178" width="244" height="334" rx="2" fill="none" stroke="rgba(0,0,0,0.25)" strokeDasharray="3 2" strokeWidth="0.8"/>
       {/* fold shadow */}
@@ -93,13 +103,15 @@ function Tote({ id, color, dark }) {
 function Wallet({ id, color, dark }) {
   return (
     <g>
-      <Defs id={id} color={color} dark={dark}/>
+      <Defs id={id} color={color} dark={dark} isCanvas={true}/>
       <ellipse cx="250" cy="440" rx="170" ry="10" fill="black" opacity="0.45"/>
       {/* main body */}
       <rect x="90" y="210" width="320" height="210" rx="18" fill={`url(#bodyGrad_${id})`} stroke="rgba(0,0,0,0.4)" strokeWidth="1.5"/>
       <rect x="90" y="210" width="320" height="210" rx="18" fill={`url(#highlight_${id})`}/>
       <rect x="90" y="210" width="320" height="210" rx="18" fill={`url(#shade_${id})`}/>
-      <rect x="90" y="210" width="320" height="210" rx="18" fill="white" filter={`url(#fabric_${id})`} opacity="0.5"/>
+      {/* CANVAS WEAVE */}
+      <rect x="90" y="210" width="320" height="210" rx="18" fill={`url(#weave_${id})`} opacity="0.5"/>
+      <rect x="90" y="210" width="320" height="210" rx="18" fill="white" filter={`url(#fabric_${id})`} opacity="0.6"/>
       {/* stitching */}
       <rect x="100" y="220" width="300" height="190" rx="12" fill="none" stroke="rgba(0,0,0,0.30)" strokeDasharray="4 3" strokeWidth="1"/>
       {/* center fold */}

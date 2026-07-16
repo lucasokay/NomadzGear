@@ -189,6 +189,34 @@ function Home() {
       </section>
 
       <section id="faq" className="relative py-24">
+        <div className="max-w-7xl mx-auto px-5 mb-16">
+          <div className="text-center mb-10">
+            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Loved locally</div>
+            <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">What our customers say.</h2>
+          </div>
+          <div className="grid md:grid-cols-3 gap-4">
+            {[
+              { name: 'Marcus J.', role: 'Local band merch', body: 'Turnaround was 5 days. Prints look amazing on our black tees. Cotton is thick, holds up wash after wash.', stars: 5 },
+              { name: 'Rachel D.', role: 'Small business owner', body: 'Ordered 40 canvas totes for our launch. Quality is unreal — customers keep asking where we got them. St. Louis pickup was clutch.', stars: 5 },
+              { name: 'Kevin T.', role: 'Church volunteer', body: 'The AI price calculator saved me a phone call. Uploaded the design, saw the price, ordered. Wallets came out perfect.', stars: 5 },
+            ].map((r,i)=>(
+              <div key={i} className="nz-card p-5">
+                <div className="flex gap-0.5 text-[#ff8b3d]">
+                  {Array.from({length:r.stars}).map((_,i)=>(<span key={i}>★</span>))}
+                </div>
+                <p className="mt-3 text-white/80 text-sm leading-relaxed">"{r.body}"</p>
+                <div className="mt-4 pt-4 border-t border-white/5 text-xs">
+                  <div className="font-medium">{r.name}</div>
+                  <div className="text-white/50">{r.role}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="text-center mt-6 text-[11px] text-white/40">
+            Placeholder testimonials shown until real Google Reviews are connected.
+          </div>
+        </div>
+
         <div className="max-w-4xl mx-auto px-5">
           <div className="text-center mb-10">
             <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Frequently Asked</div>
@@ -201,6 +229,9 @@ function Home() {
                 <p className="mt-3 text-white/60 text-sm">{a}</p>
               </details>
             ))}
+          </div>
+          <div className="text-center mt-6">
+            <Link href="/contact" className="text-sm text-[#ff8b3d] hover:underline">Have another question? Reach us →</Link>
           </div>
         </div>
       </section>
@@ -225,13 +256,17 @@ function Home() {
         <div className="max-w-7xl mx-auto px-5 flex flex-wrap items-center justify-between gap-4 text-sm text-white/50">
           <div className="flex items-center gap-2">
             <img src="/brand/nomadz-logo.png" alt="" className="h-6 w-6 object-contain"/>
-            <span>© {new Date().getFullYear()} Nomadz Gear · St. Louis, MO</span>
+            <span>© {new Date().getFullYear()} Nomadz Gear · St. Louis, MO · 100% cotton apparel</span>
           </div>
-          <div className="flex gap-5">
+          <div className="flex gap-5 items-center">
             <Link href="/studio">Designer Studio</Link>
             <a href="#products">Shop</a>
             <a href="#faq">FAQ</a>
+            <Link href="/contact">Contact</Link>
             <Link href="/checkout">Cart</Link>
+            <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#ff8b3d] hover:text-white">
+              <span className="text-xs">@stlmadeco</span>
+            </a>
           </div>
         </div>
       </footer>

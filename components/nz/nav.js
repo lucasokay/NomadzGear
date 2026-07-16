@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { Menu, X, ShoppingBag } from 'lucide-react'
+import { Menu, X, ShoppingBag, Instagram } from 'lucide-react'
 import { useCart } from '@/lib/cart'
 
 export default function NzNav() {
@@ -19,6 +19,7 @@ export default function NzNav() {
     { href: '/#products', label: 'Shop' },
     { href: '/#how', label: 'How It Works' },
     { href: '/#faq', label: 'FAQ' },
+    { href: '/contact', label: 'Contact' },
   ]
   return (
     <header className={`fixed top-0 inset-x-0 z-50 transition-all ${scrolled ? 'py-2' : 'py-4'}`}>
@@ -28,15 +29,16 @@ export default function NzNav() {
             <img src="/brand/nomadz-logo.png" alt="Nomadz Gear" className="h-8 w-8 object-contain" style={{filter:'drop-shadow(0 4px 12px rgba(255,107,26,0.5))'}}/>
             <span className="font-semibold tracking-tight text-white hidden sm:inline">NOMADZ<span className="nz-orange-text">GEAR</span></span>
           </Link>
-          <nav className="hidden md:flex items-center gap-7 text-sm text-white/70">
+          <nav className="hidden md:flex items-center gap-6 text-sm text-white/70">
             {links.map(l => (<Link key={l.href} href={l.href} className="hover:text-white transition-colors">{l.label}</Link>))}
           </nav>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" aria-label="Instagram" className="nz-ghost-btn rounded-full p-2 hidden sm:inline-flex">
+              <Instagram className="w-4 h-4"/>
+            </a>
             <Link href="/checkout" className="relative nz-ghost-btn rounded-full p-2" aria-label="cart">
               <ShoppingBag className="w-4 h-4"/>
-              {count > 0 && (
-                <span className="absolute -top-1 -right-1 bg-[#ff6b1a] text-black text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{count}</span>
-              )}
+              {count > 0 && (<span className="absolute -top-1 -right-1 bg-[#ff6b1a] text-black text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{count}</span>)}
             </Link>
             <Link href="/studio" className="hidden md:inline-flex nz-orange-btn px-4 py-2 rounded-full text-sm">Start Designing →</Link>
             <button className="md:hidden text-white ml-1" onClick={() => setOpen(!open)} aria-label="menu">
@@ -47,6 +49,7 @@ export default function NzNav() {
         {open && (
           <div className="md:hidden mt-2 nz-glass rounded-2xl p-4 space-y-3">
             {links.map(l => (<Link key={l.href} href={l.href} onClick={()=>setOpen(false)} className="block text-white/80">{l.label}</Link>))}
+            <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="block text-white/80 inline-flex items-center gap-1"><Instagram className="w-3.5 h-3.5"/>@stlmadeco</a>
             <Link href="/studio" onClick={()=>setOpen(false)} className="nz-orange-btn inline-block px-4 py-2 rounded-full text-sm">Start Designing</Link>
           </div>
         )}
