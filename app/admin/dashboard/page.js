@@ -3,6 +3,7 @@ import AdminShell from '@/components/nz/admin-shell'
 import { MongoClient } from 'mongodb'
 import { DollarSign, ShoppingCart, ClipboardList, Package, TrendingUp, Clock, Activity, CheckCircle2 } from 'lucide-react'
 import Link from 'next/link'
+import ResetSiteButton from './reset-btn'
 
 async function getStats() {
   const client = new MongoClient(process.env.MONGO_URL)
@@ -62,10 +63,13 @@ export default async function DashboardPage() {
 
   return (
     <AdminShell user={user}>
-      <div className="mb-8">
-        <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Dashboard</div>
-        <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Welcome back, {user.u}.</h1>
-        <p className="text-white/60 mt-1 text-sm">Live view of orders, revenue, and quote requests.</p>
+      <div className="mb-8 flex items-end justify-between gap-4 flex-wrap">
+        <div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Dashboard</div>
+          <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Welcome back, {user.u}.</h1>
+          <p className="text-white/60 mt-1 text-sm">Live view of orders, revenue, and quote requests.</p>
+        </div>
+        <ResetSiteButton/>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

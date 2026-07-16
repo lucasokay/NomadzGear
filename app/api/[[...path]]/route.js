@@ -435,6 +435,170 @@ async function handleRoute(request, { params }) {
       return handleCORS(NextResponse.json({ orders: raw.map(({ _id, ...o }) => o) }))
     }
 
+    // Admin: reset website data (nuke test data)
+    if (route === '/admin/reset' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const includeCustomers = !!body.includeCustomers
+      const collections = ['orders','designs','conversations','coupon_usages','coupon_grants','password_resets','reviews','custom_mockups','notifications']
+      const results = {}
+      for (const c of collections) {
+        try { const r = await db.collection(c).deleteMany({}); results[c] = r.deletedCount } catch { results[c] = 0 }
+      }
+      if (includeCustomers) {
+        try { const r = await db.collection('customers').deleteMany({}); results.customers = r.deletedCount } catch { results.customers = 0 }
+      }
+      return handleCORS(NextResponse.json({ ok: true, deleted: results, includeCustomers }))
+    }
+
+    // ----- Reviews (customer-generated) -----
+    // Public: list approved reviews
+    if (route === '/reviews' && method === 'GET') {
+      const raw = await db.collection('reviews').find({ status: 'approved' }).sort({ createdAt: -1 }).limit(50).toArray()
+      return handleCORS(NextResponse.json({ reviews: raw.map(({ _id, ...r }) => r) }))
+    }
+
+    // Customer: submit a review (must be signed in)
+    if (route === '/reviews' && method === 'POST') {
+      const u = getCustomer()
+      if (!u) return handleCORS(NextResponse.json({ error: 'Please sign in to leave a review.' }, { status: 401 }))
+      const body = await request.json()
+      const rating = Math.max(1, Math.min(5, Math.round(Number(body.rating || 0))))
+      const text = String(body.text || '').trim()
+      const imageDataUrl = body.imageDataUrl ? String(body.imageDataUrl) : null
+      const productId = String(body.productId || '')
+      if (!rating) return handleCORS(NextResponse.json({ error: 'Please choose a star rating.' }, { status: 400 }))
+      if (text.length < 3) return handleCORS(NextResponse.json({ error: 'Please write at least a few words.' }, { status: 400 }))
+      const doc = {
+        id: uuidv4(), rating, text, imageDataUrl, productId,
+        customerId: u.cid, customerName: u.name || u.email.split('@')[0], customerEmail: u.email,
+        status: 'pending', createdAt: new Date().toISOString(),
+      }
+      await db.collection('reviews').insertOne(doc)
+      return handleCORS(NextResponse.json({ ok: true, review: { ...doc, imageDataUrl: !!imageDataUrl } }))
+    }
+
+    // Admin: list all reviews
+    if (route === '/admin/reviews' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('reviews').find({}).sort({ createdAt: -1 }).limit(500).toArray()
+      return handleCORS(NextResponse.json({ reviews: raw.map(({ _id, ...r }) => r) }))
+    }
+
+    // Admin: update review status (approve/hide/reject) or delete
+    const reviewMatch = route.match(/^\/admin\/reviews\/([\w-]+)$/)
+    if (reviewMatch && method === 'PUT') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json()
+      const status = String(body.status || '')
+      if (!['approved','pending','hidden','rejected'].includes(status)) return handleCORS(NextResponse.json({ error: 'Invalid status' }, { status: 400 }))
+      await db.collection('reviews').updateOne({ id: reviewMatch[1] }, { $set: { status, moderatedAt: new Date().toISOString() } })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (reviewMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('reviews').deleteOne({ id: reviewMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // ----- Custom mockup upload (customer sends a pre-made design/mockup) -----
+    if (route === '/custom-mockups' && method === 'POST') {
+      const u = getCustomer()
+      const body = await request.json()
+      const doc = {
+        id: uuidv4(),
+        productId: String(body.productId || ''),
+        colorId: String(body.colorId || ''),
+        quantity: Math.max(1, Math.min(500, parseInt(body.quantity) || 1)),
+        note: String(body.note || ''),
+        imageDataUrl: String(body.imageDataUrl || ''),
+        customerId: u?.cid || null,
+        customerEmail: (u?.email || body.email || '').toLowerCase() || null,
+        customerName: u?.name || body.name || null,
+        status: 'new',
+        createdAt: new Date().toISOString(),
+      }
+      if (!doc.imageDataUrl) return handleCORS(NextResponse.json({ error: 'Please upload a mockup image.' }, { status: 400 }))
+      if (!doc.customerEmail) return handleCORS(NextResponse.json({ error: 'Email required to submit a custom mockup.' }, { status: 400 }))
+      await db.collection('custom_mockups').insertOne(doc)
+      return handleCORS(NextResponse.json({ ok: true, id: doc.id, status: doc.status }))
+    }
+    if (route === '/admin/custom-mockups' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('custom_mockups').find({}).sort({ createdAt: -1 }).limit(200).toArray()
+      return handleCORS(NextResponse.json({ mockups: raw.map(({ _id, ...m }) => m) }))
+    }
+
+    // ----- In-app notifications (admin broadcast / DM to specific customer) -----
+    if (route === '/admin/notifications' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json()
+      const target = body.customerId ? { customerId: body.customerId } : { broadcast: true }
+      const title = String(body.title || '').trim()
+      const message = String(body.message || '').trim()
+      const sendEmailToo = body.sendEmail !== false
+      if (!title || !message) return handleCORS(NextResponse.json({ error: 'Title and message required' }, { status: 400 }))
+
+      let recipients = []
+      if (body.customerId) {
+        const c = await db.collection('customers').findOne({ id: body.customerId })
+        if (!c) return handleCORS(NextResponse.json({ error: 'Customer not found' }, { status: 404 }))
+        recipients = [c]
+      } else {
+        recipients = await db.collection('customers').find({}).toArray()
+      }
+
+      const now = new Date().toISOString()
+      const notifDocs = recipients.map(r => ({
+        id: uuidv4(), customerId: r.id, title, message,
+        read: false, createdAt: now,
+      }))
+      if (notifDocs.length) await db.collection('notifications').insertMany(notifDocs)
+
+      let emailStats = { sent: 0, failed: 0, errors: [] }
+      const escName = (n) => String(n || 'there').replace(/[<>&"']/g, s => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[s]))
+      if (sendEmailToo) {
+        const results = await Promise.allSettled(recipients.map(async r => {
+          const html = wrapHtmlEmail({ subject: title, bodyHtml: `<p style="margin:0 0 12px 0;">Hi ${escName(r.name?.split(' ')[0] || 'there')},</p>` + textToHtml(message) })
+          return sendEmail({ to: r.email, subject: title, html })
+        }))
+        for (const res of results) {
+          if (res.status === 'fulfilled' && res.value?.ok) emailStats.sent++
+          else emailStats.failed++
+        }
+      }
+
+      // Record broadcast in a message_log for admin history
+      await db.collection('message_log').insertOne({
+        id: uuidv4(), title, message, sentAt: now,
+        target: body.customerId ? { customerId: body.customerId, email: recipients[0]?.email } : { broadcast: true, count: recipients.length },
+        emailStats,
+      })
+
+      return handleCORS(NextResponse.json({ ok: true, deliveredNotifications: notifDocs.length, emailStats }))
+    }
+
+    // Admin: message history
+    if (route === '/admin/messages/history' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('message_log').find({}).sort({ sentAt: -1 }).limit(100).toArray()
+      return handleCORS(NextResponse.json({ history: raw.map(({ _id, ...m }) => m) }))
+    }
+
+    // Customer: fetch their in-app notifications
+    if (route === '/notifications' && method === 'GET') {
+      const u = getCustomer()
+      if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('notifications').find({ customerId: u.cid }).sort({ createdAt: -1 }).limit(50).toArray()
+      return handleCORS(NextResponse.json({ notifications: raw.map(({ _id, ...n }) => n) }))
+    }
+    if (route === '/notifications/mark-read' && method === 'POST') {
+      const u = getCustomer()
+      if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('notifications').updateMany({ customerId: u.cid, read: false }, { $set: { read: true, readAt: new Date().toISOString() } })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
     // ----- Admin endpoints -----
     // Helper: require admin from cookie
     const getAdminUser = () => {

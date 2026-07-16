@@ -2,6 +2,7 @@ import './globals.css'
 import { Providers } from './providers'
 import { Inter } from 'next/font/google'
 import ChatGate from '@/components/nz/chat-gate'
+import MusicGate from '@/components/nz/music-gate'
 
 const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--font-inter' })
 
@@ -19,6 +20,7 @@ export default function RootLayout({ children }) {
       <body className="font-sans antialiased bg-[#08080a] text-white">
         <Providers>{children}</Providers>
         <ChatGate/>
+        <MusicGate/>
       </body>
     </html>
   )

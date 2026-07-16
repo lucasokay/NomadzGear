@@ -6,6 +6,7 @@ import { ArrowRight, Upload, Wand2, Zap, ShieldCheck, MapPin, Star, Truck, Packa
 import NzNav from '@/components/nz/nav'
 import ProductMockup from '@/components/nz/product-mockup'
 import RecentWork from '@/components/nz/recent-work'
+import ReviewsSection from '@/components/nz/reviews-section'
 import { PRODUCTS } from '@/lib/pricing'
 
 function FloatingProduct({ productId, color, className, delay = 0, rotate = 0 }) {
@@ -86,7 +87,8 @@ function Home() {
             </motion.div>
             <motion.h1 initial={{opacity:0,y:24}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.1}} className="mt-6 text-5xl md:text-7xl leading-[1.02] font-semibold tracking-tight">
               <span className="nz-text-gradient">Premium Custom Apparel</span><br/>
-              <span className="nz-orange-text">& DTF Printing.</span>
+              <span className="nz-orange-text">&amp; DTF Printing</span>
+              <span className="block mt-2 text-2xl md:text-3xl font-medium text-white/80">by STLmadeco Styles</span>
             </motion.h1>
             <motion.p initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.2}} className="mt-6 max-w-xl text-lg text-white/70">
               High-quality custom apparel printed locally in St. Louis. Fast turnaround, premium materials, and pro-grade results — designed live in your browser.
@@ -254,6 +256,8 @@ function Home() {
           </div>
         </div>
       </section>
+
+      <ReviewsSection/>
 
       <footer className="border-t border-white/5 py-10">
         <div className="max-w-7xl mx-auto px-5 flex flex-wrap items-center justify-between gap-4 text-sm text-white/50">

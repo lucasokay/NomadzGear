@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send } from 'lucide-react'
 import { useState } from 'react'
 
 const LINKS = [
@@ -9,8 +9,10 @@ const LINKS = [
   { href: '/admin/orders',    label: 'Orders',         icon: ShoppingCart },
   { href: '/admin/customers', label: 'Customers',      icon: Users },
   { href: '/admin/marketing', label: 'Marketing',      icon: Tag },
+  { href: '/admin/messages',  label: 'Messages Blast', icon: Send },
+  { href: '/admin/reviews',   label: 'Reviews',        icon: Star },
   { href: '/admin/designs',   label: 'Quote Requests', icon: FileImage },
-  { href: '/admin/chat',      label: 'Messages',       icon: MessageCircle },
+  { href: '/admin/chat',      label: 'Live Chat',      icon: MessageCircle },
   { href: '/admin/gallery',   label: 'Gallery',        icon: ImageIcon },
   { href: '/admin/settings',  label: 'Settings',       icon: Settings },
 ]

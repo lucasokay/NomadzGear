@@ -6,6 +6,7 @@ import { Upload, RotateCw, Trash2, Move, ZoomIn, ZoomOut, Sparkles, Check, Loade
 import NzNav from '@/components/nz/nav'
 import ProductMockup, { MOCKUP_LAYOUT } from '@/components/nz/product-mockup'
 import TryOnModal from '@/components/nz/tryon-modal'
+import CustomMockupUpload from '@/components/nz/custom-mockup-upload'
 import { PRODUCTS, PRINT_SIZES, calcQuote } from '@/lib/pricing'
 import { useCart } from '@/lib/cart'
 
@@ -123,12 +124,19 @@ export default function StudioPage() {
   }
 
   const updateActive = (patch) => {
-    if (!activeId) return
-    setLayers(prev => prev.map(l => l.id === activeId ? { ...l, ...patch(l) } : l))
+    // Auto-select the last layer if user forgot to click one
+    let targetId = activeId
+    if (!targetId && layers.length > 0) {
+      targetId = layers[layers.length - 1].id
+      setActiveId(targetId)
+    }
+    if (!targetId) return
+    setLayers(prev => prev.map(l => l.id === targetId ? { ...l, ...patch(l) } : l))
   }
   const removeActive = () => {
-    if (!activeId) return
-    setLayers(prev => prev.filter(l => l.id !== activeId))
+    const targetId = activeId || (layers.length > 0 ? layers[layers.length - 1].id : null)
+    if (!targetId) return
+    setLayers(prev => prev.filter(l => l.id !== targetId))
     setActiveId(null)
   }
   const resetAll = () => {
@@ -238,7 +246,8 @@ export default function StudioPage() {
             <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
             <div className="relative h-[520px] md:h-[600px] rounded-2xl overflow-hidden"
               style={{background:'radial-gradient(ellipse at center, rgba(255,255,255,0.04), rgba(0,0,0,0.35))'}}
-              onDragOver={(e)=>e.preventDefault()} onDrop={onDrop} onClick={()=>setActiveId(null)}>
+              onDragOver={(e)=>e.preventDefault()} onDrop={onDrop}
+              onWheel={(e)=>{ if (active) { e.preventDefault(); updateActive(l=>({ scale: Math.min(1.4, Math.max(0.08, l.scale + (e.deltaY < 0 ? 0.05 : -0.05))) })) } }}>
               <ProductMockup ref={svgRef} productId={productId} color={color.hex} showPrintArea={layers.length > 0}>
                 {layers.map(l => {
                   const pl = placementFor(l)
@@ -274,11 +283,11 @@ export default function StudioPage() {
               <div className="mt-3 nz-glass rounded-2xl p-3 flex flex-wrap gap-2 items-center">
                 <button className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1" onClick={()=>fileRef.current?.click()}><Plus className="w-3.5 h-3.5"/>Add design</button>
                 <div className="h-5 w-px bg-white/10 mx-1"/>
-                <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({scale: Math.min(1.4, l.scale + 0.08)}))}><ZoomIn className="w-3.5 h-3.5"/>Bigger</button>
-                <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({scale: Math.max(0.08, l.scale - 0.08)}))}><ZoomOut className="w-3.5 h-3.5"/>Smaller</button>
-                <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({rotation:(l.rotation+15)%360}))}><RotateCw className="w-3.5 h-3.5"/>Rotate</button>
-                <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs disabled:opacity-40" onClick={()=>updateActive(()=>({x:0.5,y:0.5}))}>Center</button>
-                <button disabled={!active} className="text-red-400/80 hover:text-red-400 px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={removeActive}><Trash2 className="w-3.5 h-3.5"/>Delete</button>
+                <button disabled={layers.length === 0} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({scale: Math.min(1.4, l.scale + 0.08)}))}><ZoomIn className="w-3.5 h-3.5"/>Bigger</button>
+                <button disabled={layers.length === 0} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({scale: Math.max(0.08, l.scale - 0.08)}))}><ZoomOut className="w-3.5 h-3.5"/>Smaller</button>
+                <button disabled={layers.length === 0} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({rotation:(l.rotation+15)%360}))}><RotateCw className="w-3.5 h-3.5"/>Rotate</button>
+                <button disabled={layers.length === 0} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs disabled:opacity-40" onClick={()=>updateActive(()=>({x:0.5,y:0.5}))}>Center</button>
+                <button disabled={layers.length === 0} className="text-red-400/80 hover:text-red-400 px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={removeActive}><Trash2 className="w-3.5 h-3.5"/>Delete</button>
                 <div className="h-5 w-px bg-white/10 mx-1"/>
                 <button disabled={!active || aiChecking} onClick={runAiQualityCheck} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40 text-[#ff8b3d]">
                   {aiChecking ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <ScanEye className="w-3.5 h-3.5"/>} AI Quality Check
@@ -449,6 +458,10 @@ export default function StudioPage() {
               </div>
               {addedToCart && <Link href="/checkout" className="block text-center mt-2 text-xs text-[#ff8b3d] hover:underline">Go to checkout →</Link>}
             </motion.div>
+
+            <div className="mt-4">
+              <CustomMockupUpload/>
+            </div>
           </div>
         </div>
       </div>

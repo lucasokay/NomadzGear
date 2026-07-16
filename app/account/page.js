@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { User, LogOut, Package, Clock, ShieldCheck, CreditCard, DollarSign, Copy, Loader2, Check, X, ArrowRight, Sparkles } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
+import ReviewWrite from '@/components/nz/review-write'
 import { useCustomer } from '@/lib/customer'
 
 const STATUS_LABEL = {
@@ -173,13 +174,19 @@ export default function AccountPage() {
           </div>
         )}
 
+        {/* Leave a review */}
+        {orders.some(o => ['paid','shipped','completed','ready_for_pickup'].includes(o.status)) && (
+          <div className="mb-6">
+            <ReviewWrite/>
+          </div>
+        )}
+
         {/* Regular order history */}
         <div>
           <div className="flex items-center gap-2 mb-3">
             <Package className="w-4 h-4 text-white/50"/>
             <div className="text-xs uppercase tracking-widest text-white/50">Order history</div>
-          </div>
-          {ordersLoading ? (
+          </div>          {ordersLoading ? (
             <div className="nz-card p-10 text-center text-white/50"><Loader2 className="w-5 h-5 animate-spin inline-block"/></div>
           ) : others.length === 0 && pendingApproval.length === 0 && approvedToPay.length === 0 ? (
             <div className="nz-card p-10 text-center">
