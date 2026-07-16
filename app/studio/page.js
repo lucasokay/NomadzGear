@@ -2,10 +2,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Link from 'next/link'
-import { Upload, RotateCw, Trash2, Move, ZoomIn, ZoomOut, Sparkles, Check, Loader2, MapPin, Zap, Truck, PackageCheck } from 'lucide-react'
+import { Upload, RotateCw, Trash2, Move, ZoomIn, ZoomOut, Sparkles, Check, Loader2, MapPin, Zap, Truck, PackageCheck, Plus, Layers, RefreshCw, ShoppingBag } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import ProductMockup, { MOCKUP_LAYOUT } from '@/components/nz/product-mockup'
 import { PRODUCTS, PRINT_SIZES, calcQuote } from '@/lib/pricing'
+import { useCart } from '@/lib/cart'
 
 function useSearchProduct() {
   const [pid, setPid] = useState('tshirt')
@@ -15,6 +16,10 @@ function useSearchProduct() {
     if (p && PRODUCTS[p]) setPid(p)
   }, [])
   return [pid, setPid]
+}
+
+function newLayer(base) {
+  return { id: crypto.randomUUID(), x: 0.5, y: 0.5, scale: 0.55, rotation: 0, ...base }
 }
 
 export default function StudioPage() {
@@ -28,14 +33,16 @@ export default function StudioPage() {
   const [rush, setRush] = useState(false)
   const [pickup, setPickup] = useState(true)
 
-  const [artwork, setArtwork] = useState(null) // { name, dataUrl, natW, natH }
-  const [transform, setTransform] = useState({ x: 0.5, y: 0.5, scale: 0.6, rotation: 0 }) // relative to print area
-  const [dragging, setDragging] = useState(false)
+  // Multi-layer artwork
+  const [layers, setLayers] = useState([]) // {id, name, dataUrl, natW, natH, x, y, scale, rotation}
+  const [activeId, setActiveId] = useState(null)
+  const active = layers.find(l => l.id === activeId) || null
 
-  const [saving, setSaving] = useState(false)
   const [savedQuote, setSavedQuote] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [addedToCart, setAddedToCart] = useState(false)
+  const { add: addToCart } = useCart()
 
-  // when switching product ensure defaults are valid
   useEffect(() => {
     const p = PRODUCTS[productId]
     if (!p.colors.find(c => c.id === colorId)) setColorId(p.colors[0].id)
@@ -45,13 +52,8 @@ export default function StudioPage() {
 
   const color = product.colors.find(c => c.id === colorId) || product.colors[0]
   const layout = MOCKUP_LAYOUT[productId]
+  const quote = useMemo(() => calcQuote({ productId, quantity, printSizeId: printSize, locations: 1, rush, pickup }), [productId, quantity, printSize, rush, pickup])
 
-  // Live quote
-  const quote = useMemo(() => calcQuote({
-    productId, quantity, printSizeId: printSize, locations: 1, rush, pickup,
-  }), [productId, quantity, printSize, rush, pickup])
-
-  // ---- Artwork upload ----
   const fileRef = useRef(null)
   const onFile = (file) => {
     if (!file) return
@@ -59,8 +61,9 @@ export default function StudioPage() {
     reader.onload = () => {
       const img = new Image()
       img.onload = () => {
-        setArtwork({ name: file.name, dataUrl: reader.result, natW: img.width, natH: img.height })
-        setTransform({ x: 0.5, y: 0.5, scale: 0.6, rotation: 0 })
+        const layer = newLayer({ name: file.name, dataUrl: reader.result, natW: img.width, natH: img.height })
+        setLayers(prev => [...prev, layer])
+        setActiveId(layer.id)
       }
       img.src = reader.result
     }
@@ -68,26 +71,21 @@ export default function StudioPage() {
   }
   const onDrop = (e) => { e.preventDefault(); onFile(e.dataTransfer.files?.[0]) }
 
-  // ---- Drag inside print area ----
+  // Drag any active layer via SVG pointer events
   const svgRef = useRef(null)
-  const dragRef = useRef({ active: false, startX: 0, startY: 0, origX: 0.5, origY: 0.5 })
-
+  const dragRef = useRef({ active: false, id: null, startX: 0, startY: 0, origX: 0.5, origY: 0.5 })
   const svgToLocal = (clientX, clientY) => {
-    const svg = svgRef.current
-    if (!svg) return { x: 0, y: 0 }
-    const pt = svg.createSVGPoint()
-    pt.x = clientX; pt.y = clientY
-    const ctm = svg.getScreenCTM().inverse()
-    const p = pt.matrixTransform(ctm)
+    const svg = svgRef.current; if (!svg) return { x:0, y:0 }
+    const pt = svg.createSVGPoint(); pt.x = clientX; pt.y = clientY
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse())
     return { x: p.x, y: p.y }
   }
-
-  const onArtPointerDown = (e) => {
-    if (!artwork) return
+  const onLayerPointerDown = (e, layer) => {
+    e.stopPropagation()
     e.preventDefault()
+    setActiveId(layer.id)
     const { x, y } = svgToLocal(e.clientX, e.clientY)
-    dragRef.current = { active: true, startX: x, startY: y, origX: transform.x, origY: transform.y }
-    setDragging(true)
+    dragRef.current = { active: true, id: layer.id, startX: x, startY: y, origX: layer.x, origY: layer.y }
     window.addEventListener('pointermove', onWinMove)
     window.addEventListener('pointerup', onWinUp)
   }
@@ -96,71 +94,97 @@ export default function StudioPage() {
     const { x, y } = svgToLocal(e.clientX, e.clientY)
     const dx = (x - dragRef.current.startX) / layout.printArea.w
     const dy = (y - dragRef.current.startY) / layout.printArea.h
-    let nx = Math.min(1, Math.max(0, dragRef.current.origX + dx))
-    let ny = Math.min(1, Math.max(0, dragRef.current.origY + dy))
-    setTransform(t => ({ ...t, x: nx, y: ny }))
+    const id = dragRef.current.id
+    setLayers(prev => prev.map(l => l.id === id ? { ...l, x: Math.min(1, Math.max(0, dragRef.current.origX + dx)), y: Math.min(1, Math.max(0, dragRef.current.origY + dy)) } : l))
   }
   const onWinUp = () => {
     dragRef.current.active = false
-    setDragging(false)
     window.removeEventListener('pointermove', onWinMove)
     window.removeEventListener('pointerup', onWinUp)
   }
 
-  // Compute artwork placement in svg coords
-  const artPlacement = useMemo(() => {
-    if (!artwork) return null
+  const placementFor = (layer) => {
+    if (!layer) return null
     const pa = layout.printArea
-    const maxDim = Math.min(pa.w, pa.h) * transform.scale
-    const aspect = artwork.natW / artwork.natH
+    const maxDim = Math.min(pa.w, pa.h) * layer.scale
+    const aspect = layer.natW / layer.natH
     let w, h
     if (aspect >= 1) { w = maxDim; h = maxDim / aspect } else { h = maxDim; w = maxDim * aspect }
-    const cx = pa.x + pa.w * transform.x
-    const cy = pa.y + pa.h * transform.y
+    const cx = pa.x + pa.w * layer.x
+    const cy = pa.y + pa.h * layer.y
     return { x: cx - w/2, y: cy - h/2, w, h, cx, cy }
-  }, [artwork, transform, layout])
+  }
 
-  // Warnings
+  const updateActive = (patch) => {
+    if (!activeId) return
+    setLayers(prev => prev.map(l => l.id === activeId ? { ...l, ...patch(l) } : l))
+  }
+  const removeActive = () => {
+    if (!activeId) return
+    setLayers(prev => prev.filter(l => l.id !== activeId))
+    setActiveId(null)
+  }
+  const resetAll = () => {
+    if (!confirm('Reset all design layers?')) return
+    setLayers([]); setActiveId(null); setSavedQuote(null); setAddedToCart(false)
+  }
+
   const warnings = useMemo(() => {
     const w = []
-    if (artwork && artwork.natW < 800) w.push('Low resolution — may look pixelated at large sizes.')
-    if (artPlacement) {
-      const pa = layout.printArea
-      if (artPlacement.x < pa.x || artPlacement.y < pa.y || artPlacement.x+artPlacement.w > pa.x+pa.w || artPlacement.y+artPlacement.h > pa.y+pa.h) {
-        w.push('Artwork is outside the safe print area.')
-      }
-    }
+    layers.forEach(l => {
+      if (l.natW < 800) w.push(`${l.name}: low resolution — may look pixelated at large sizes.`)
+      const pl = placementFor(l), pa = layout.printArea
+      if (pl && (pl.x < pa.x || pl.y < pa.y || pl.x+pl.w > pa.x+pa.w || pl.y+pl.h > pa.y+pa.h)) w.push(`${l.name}: outside the safe print area.`)
+    })
     return w
-  }, [artwork, artPlacement, layout])
+  }, [layers, layout])
+
+  const compressPreview = async (dataUrl, maxW = 400) => {
+    const img = new Image(); img.src = dataUrl
+    await new Promise(r => { img.onload = r })
+    const cnv = document.createElement('canvas')
+    const ratio = Math.min(1, maxW / img.width)
+    cnv.width = img.width * ratio; cnv.height = img.height * ratio
+    cnv.getContext('2d').drawImage(img, 0, 0, cnv.width, cnv.height)
+    return cnv.toDataURL('image/png', 0.85)
+  }
+
+  const buildSavePayload = async () => {
+    const compressedLayers = await Promise.all(layers.map(async l => ({
+      id: l.id, name: l.name, dataUrl: await compressPreview(l.dataUrl), width: l.natW, height: l.natH,
+      x: l.x, y: l.y, scale: l.scale, rotation: l.rotation,
+    })))
+    return {
+      config: { productId, colorId, colorHex: color.hex, size, location, printSizeId: printSize, quantity, rush, pickup, locations: 1 },
+      layers: compressedLayers,
+    }
+  }
 
   const saveQuote = async () => {
     setSaving(true)
     try {
-      // downsize artwork preview so we don't overload mongo
-      let smallDataUrl = null
-      if (artwork) {
-        const img = new Image()
-        img.src = artwork.dataUrl
-        await new Promise(r => { img.onload = r })
-        const cnv = document.createElement('canvas')
-        const maxW = 400
-        const ratio = Math.min(1, maxW / img.width)
-        cnv.width = img.width * ratio
-        cnv.height = img.height * ratio
-        cnv.getContext('2d').drawImage(img, 0, 0, cnv.width, cnv.height)
-        smallDataUrl = cnv.toDataURL('image/png', 0.8)
-      }
-
-      const body = {
-        config: { productId, colorId, size, location, printSizeId: printSize, quantity, rush, pickup, locations: 1 },
-        artwork: artwork ? { name: artwork.name, dataUrl: smallDataUrl, width: artwork.natW, height: artwork.natH } : null,
-        transform,
-      }
+      const body = await buildSavePayload()
       const r = await fetch('/api/designs', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) })
       const j = await r.json()
       setSavedQuote(j)
     } catch (e) { console.error(e) }
     setSaving(false)
+  }
+
+  const handleAddToCart = async () => {
+    if (layers.length === 0) { alert('Please upload at least one design first.'); return }
+    setSaving(true)
+    try {
+      const body = await buildSavePayload()
+      const cartItem = {
+        productId, productName: product.name, colorId, colorHex: color.hex, colorName: color.name,
+        size, location, printSize, quantity, rush, pickup,
+        layers: body.layers, quote,
+      }
+      addToCart(cartItem)
+      setAddedToCart(true)
+      setTimeout(() => setAddedToCart(false), 2200)
+    } finally { setSaving(false) }
   }
 
   return (
@@ -171,7 +195,7 @@ export default function StudioPage() {
           <div>
             <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Designer Studio</div>
             <h1 className="mt-1 text-4xl md:text-5xl font-semibold nz-text-gradient">Design it live.</h1>
-            <p className="text-white/60 mt-2 max-w-lg">Upload your artwork, drag it onto the product, and get an instant AI-powered price.</p>
+            <p className="text-white/60 mt-2 max-w-lg">Upload multiple designs, drag them onto the product, and get an instant AI-powered price.</p>
           </div>
           <div className="nz-glass rounded-full px-4 py-2 text-xs text-white/70 inline-flex items-center gap-2">
             <MapPin className="w-3.5 h-3.5 text-[#ff8b3d]"/> Printed locally in St. Louis
@@ -179,28 +203,30 @@ export default function StudioPage() {
         </div>
 
         <div className="grid lg:grid-cols-12 gap-5">
-          {/* Left: Live mockup */}
           <div className="lg:col-span-7 nz-card p-4 relative overflow-hidden">
             <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
             <div className="relative h-[520px] md:h-[600px] rounded-2xl overflow-hidden"
-              style={{background:'radial-gradient(ellipse at center, rgba(255,255,255,0.03), rgba(0,0,0,0.35))'}}
-              onDragOver={(e)=>e.preventDefault()} onDrop={onDrop}
-            >
-              <ProductMockup ref={svgRef} productId={productId} color={color.hex} showPrintArea={!!artwork}>
-                {artPlacement && (
-                  <g
-                    transform={`rotate(${transform.rotation} ${artPlacement.cx} ${artPlacement.cy})`}
-                    style={{cursor: dragging ? 'grabbing':'grab'}}
-                    onPointerDown={onArtPointerDown}
-                  >
-                    <image href={artwork.dataUrl} x={artPlacement.x} y={artPlacement.y} width={artPlacement.w} height={artPlacement.h} preserveAspectRatio="xMidYMid meet" />
-                  </g>
-                )}
+              style={{background:'radial-gradient(ellipse at center, rgba(255,255,255,0.04), rgba(0,0,0,0.35))'}}
+              onDragOver={(e)=>e.preventDefault()} onDrop={onDrop} onClick={()=>setActiveId(null)}>
+              <ProductMockup ref={svgRef} productId={productId} color={color.hex} showPrintArea={layers.length > 0}>
+                {layers.map(l => {
+                  const pl = placementFor(l)
+                  if (!pl) return null
+                  const isActive = l.id === activeId
+                  return (
+                    <g key={l.id}
+                      transform={`rotate(${l.rotation} ${pl.cx} ${pl.cy})`}
+                      onPointerDown={(e) => onLayerPointerDown(e, l)}
+                      style={{cursor:'grab'}}>
+                      <image href={l.dataUrl} x={pl.x} y={pl.y} width={pl.w} height={pl.h} preserveAspectRatio="xMidYMid meet"/>
+                      {isActive && (<rect x={pl.x-2} y={pl.y-2} width={pl.w+4} height={pl.h+4} fill="none" stroke="#ff8b3d" strokeWidth="1.5" strokeDasharray="5 3"/>)}
+                    </g>
+                  )
+                })}
               </ProductMockup>
 
-              {!artwork && (
-                <button onClick={() => fileRef.current?.click()}
-                  className="absolute inset-x-6 md:inset-x-16 bottom-6 nz-glass rounded-2xl px-5 py-4 flex items-center justify-between hover:bg-white/10 transition">
+              {layers.length === 0 && (
+                <button onClick={() => fileRef.current?.click()} className="absolute inset-x-6 md:inset-x-16 bottom-6 nz-glass rounded-2xl px-5 py-4 flex items-center justify-between hover:bg-white/10 transition">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Upload className="w-5 h-5 text-black"/></div>
                     <div className="text-left">
@@ -213,34 +239,44 @@ export default function StudioPage() {
               )}
             </div>
 
-            {/* Toolbar */}
-            {artwork && (
+            {layers.length > 0 && (
               <div className="mt-3 nz-glass rounded-2xl p-3 flex flex-wrap gap-2 items-center">
-                <div className="text-xs text-white/60 mr-2 flex items-center gap-1"><Move className="w-3.5 h-3.5"/> Drag artwork · use tools →</div>
-                <button className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1" onClick={()=>setTransform(t=>({...t, scale: Math.min(1.2, t.scale + 0.08)}))}><ZoomIn className="w-3.5 h-3.5"/>Bigger</button>
-                <button className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1" onClick={()=>setTransform(t=>({...t, scale: Math.max(0.1, t.scale - 0.08)}))}><ZoomOut className="w-3.5 h-3.5"/>Smaller</button>
-                <button className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1" onClick={()=>setTransform(t=>({...t, rotation: (t.rotation + 15) % 360}))}><RotateCw className="w-3.5 h-3.5"/>Rotate</button>
-                <button className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs" onClick={()=>setTransform(t=>({...t, x:0.5, y:0.5}))}>Center</button>
-                <button className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs" onClick={()=>setTransform({x:0.5,y:0.5,scale:0.6,rotation:0})}>Reset</button>
-                <button className="ml-auto text-red-400/80 hover:text-red-400 text-xs inline-flex items-center gap-1" onClick={()=>{setArtwork(null); setSavedQuote(null)}}><Trash2 className="w-3.5 h-3.5"/>Remove</button>
+                <button className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1" onClick={()=>fileRef.current?.click()}><Plus className="w-3.5 h-3.5"/>Add design</button>
+                <div className="h-5 w-px bg-white/10 mx-1"/>
+                <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({scale: Math.min(1.4, l.scale + 0.08)}))}><ZoomIn className="w-3.5 h-3.5"/>Bigger</button>
+                <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({scale: Math.max(0.08, l.scale - 0.08)}))}><ZoomOut className="w-3.5 h-3.5"/>Smaller</button>
+                <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={()=>updateActive(l=>({rotation:(l.rotation+15)%360}))}><RotateCw className="w-3.5 h-3.5"/>Rotate</button>
+                <button disabled={!active} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs disabled:opacity-40" onClick={()=>updateActive(()=>({x:0.5,y:0.5}))}>Center</button>
+                <button disabled={!active} className="text-red-400/80 hover:text-red-400 px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={removeActive}><Trash2 className="w-3.5 h-3.5"/>Delete</button>
+                <button className="ml-auto nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 text-orange-300" onClick={resetAll}><RefreshCw className="w-3.5 h-3.5"/>Reset all</button>
+              </div>
+            )}
+
+            {layers.length > 0 && (
+              <div className="mt-3 nz-glass rounded-2xl p-3">
+                <div className="flex items-center gap-2 text-xs text-white/60 mb-2"><Layers className="w-3.5 h-3.5"/> {layers.length} design layer{layers.length!==1?'s':''} · tap to select</div>
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {layers.map((l,i) => (
+                    <button key={l.id} onClick={()=>setActiveId(l.id)} className={`flex-shrink-0 w-16 h-16 rounded-lg border-2 overflow-hidden ${l.id===activeId?'border-[#ff8b3d]':'border-white/10'} bg-white/5 relative`}>
+                      <img src={l.dataUrl} alt={l.name} className="w-full h-full object-contain"/>
+                      <div className="absolute bottom-0 inset-x-0 text-[9px] bg-black/50 text-white/70 truncate px-1">{i+1}</div>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
             {warnings.length > 0 && (
               <div className="mt-3 nz-glass rounded-2xl p-3 border border-yellow-500/30 bg-yellow-500/5">
                 <div className="text-xs text-yellow-300 font-medium">Print Quality Check</div>
-                <ul className="text-xs text-yellow-200/80 mt-1 list-disc pl-4">
-                  {warnings.map((w,i)=>(<li key={i}>{w}</li>))}
-                </ul>
+                <ul className="text-xs text-yellow-200/80 mt-1 list-disc pl-4">{warnings.map((w,i)=>(<li key={i}>{w}</li>))}</ul>
               </div>
             )}
-
-            <input type="file" ref={fileRef} accept="image/png,image/jpeg,image/svg+xml,image/webp" className="hidden" onChange={e=>onFile(e.target.files?.[0])}/>
+            <input type="file" ref={fileRef} accept="image/png,image/jpeg,image/svg+xml,image/webp" className="hidden" onChange={e=>{onFile(e.target.files?.[0]); e.target.value=''}}/>
           </div>
 
-          {/* Right: Options + Price */}
+          {/* Right column: options + price */}
           <div className="lg:col-span-5 space-y-4">
-            {/* Product */}
             <div className="nz-card p-5">
               <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Product</div>
               <div className="grid grid-cols-3 gap-2">
@@ -253,20 +289,21 @@ export default function StudioPage() {
               </div>
             </div>
 
-            {/* Color */}
             <div className="nz-card p-5">
               <div className="flex items-center justify-between mb-3">
                 <div className="text-xs uppercase tracking-widest text-white/50">Garment Color</div>
-                <div className="text-xs text-white/60">{color.name}</div>
+                <div className="text-xs text-white/70 font-medium">{color.name}</div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {product.colors.map(c => (
-                  <button key={c.id} onClick={()=>setColorId(c.id)} className={`w-9 h-9 rounded-full border-2 transition ${colorId===c.id ? 'border-[#ff8b3d] scale-110' : 'border-white/20'}`} style={{background:c.hex}} title={c.name} />
-                ))}
+              <div className="grid grid-cols-9 gap-2">
+                {product.colors.map(c => {
+                  const active = colorId===c.id
+                  return (
+                    <button key={c.id} onClick={()=>setColorId(c.id)} className={`aspect-square rounded-full border-2 transition ${active ? 'border-[#ff8b3d] scale-110 shadow-[0_0_0_3px_rgba(255,107,26,0.15)]' : 'border-white/25 hover:border-white/50'}`} style={{background:c.hex}} title={c.name}/>
+                  )
+                })}
               </div>
             </div>
 
-            {/* Grid options */}
             <div className="grid grid-cols-2 gap-4">
               <div className="nz-card p-4">
                 <div className="text-xs uppercase tracking-widest text-white/50 mb-2">Size</div>
@@ -292,25 +329,17 @@ export default function StudioPage() {
               </div>
             </div>
 
-            {/* Toggles */}
             <div className="nz-card p-5 space-y-3">
               <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <div className="text-sm font-medium inline-flex items-center gap-2"><Zap className="w-4 h-4 text-[#ff8b3d]"/>Rush order</div>
-                  <div className="text-xs text-white/50">2–3 business days · +30%</div>
-                </div>
+                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Zap className="w-4 h-4 text-[#ff8b3d]"/>Rush order</div><div className="text-xs text-white/50">2–3 business days · +30%</div></div>
                 <input type="checkbox" checked={rush} onChange={e=>setRush(e.target.checked)} className="w-9 h-5 accent-[#ff6b1a]"/>
               </label>
               <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <div className="text-sm font-medium inline-flex items-center gap-2"><Truck className="w-4 h-4 text-[#ff8b3d]"/>Local pickup</div>
-                  <div className="text-xs text-white/50">Free · St. Louis, MO</div>
-                </div>
+                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Truck className="w-4 h-4 text-[#ff8b3d]"/>Local pickup</div><div className="text-xs text-white/50">Free · St. Louis, MO</div></div>
                 <input type="checkbox" checked={pickup} onChange={e=>setPickup(e.target.checked)} className="w-9 h-5 accent-[#ff6b1a]"/>
               </label>
             </div>
 
-            {/* Live price */}
             <motion.div layout className="nz-card p-5 relative overflow-hidden">
               <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
               <div className="flex items-center gap-2 text-xs text-white/60"><Sparkles className="w-3.5 h-3.5 text-[#ff8b3d]"/> AI Price Calculator · live</div>
@@ -325,38 +354,34 @@ export default function StudioPage() {
                   {quote.discountPct > 0 && <div className="text-[#ff8b3d]">-{Math.round(quote.discountPct*100)}% qty discount</div>}
                 </div>
               </div>
-              <button onClick={saveQuote} disabled={saving} className="mt-5 w-full nz-orange-btn py-3 rounded-full inline-flex items-center justify-center gap-2 disabled:opacity-70">
-                {saving ? (<><Loader2 className="w-4 h-4 animate-spin"/> Saving…</>) : (<><PackageCheck className="w-4 h-4"/> Save & Get Quote</>)}
-              </button>
-              <div className="text-[11px] text-white/40 text-center mt-2">No account required. We'll generate a shareable quote code.</div>
+              <div className="mt-5 flex gap-2">
+                <button onClick={handleAddToCart} disabled={saving} className="flex-1 nz-orange-btn py-3 rounded-full inline-flex items-center justify-center gap-2">
+                  {addedToCart ? (<><Check className="w-4 h-4"/> Added</>) : saving ? (<><Loader2 className="w-4 h-4 animate-spin"/> Adding…</>) : (<><ShoppingBag className="w-4 h-4"/> Add to Cart</>)}
+                </button>
+                <button onClick={saveQuote} disabled={saving} className="nz-ghost-btn px-4 py-3 rounded-full inline-flex items-center gap-2" title="Save as quote">
+                  {saving ? <Loader2 className="w-4 h-4 animate-spin"/> : <PackageCheck className="w-4 h-4"/>}
+                </button>
+              </div>
+              {addedToCart && <Link href="/checkout" className="block text-center mt-2 text-xs text-[#ff8b3d] hover:underline">Go to checkout →</Link>}
             </motion.div>
           </div>
         </div>
       </div>
 
-      {/* Saved quote modal */}
       <AnimatePresence>
         {savedQuote && (
           <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 bg-black/70 backdrop-blur-md z-[60] flex items-center justify-center p-5" onClick={()=>setSavedQuote(null)}>
             <motion.div initial={{scale:0.9, y:20, opacity:0}} animate={{scale:1, y:0, opacity:1}} exit={{scale:0.95, opacity:0}} className="nz-card max-w-md w-full p-8 relative overflow-hidden" onClick={e=>e.stopPropagation()}>
               <div className="nz-orb" style={{width:200,height:200,background:'#ff6b1a',opacity:0.35,top:-60,right:-60}}/>
               <div className="relative">
-                <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}>
-                  <Check className="w-7 h-7 text-black"/>
-                </div>
+                <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Check className="w-7 h-7 text-black"/></div>
                 <div className="text-2xl font-semibold nz-text-gradient">Quote saved!</div>
                 <div className="text-white/60 text-sm mt-1">Your design is locked in. Share this code with our team.</div>
-                <div className="mt-5 nz-glass rounded-xl p-4 text-center">
-                  <div className="text-xs uppercase tracking-widest text-white/50">Quote code</div>
-                  <div className="text-3xl font-semibold nz-orange-text mt-1">{savedQuote.code}</div>
-                </div>
-                <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
-                  <div className="nz-glass rounded-xl p-3"><div className="text-white/50 text-xs">Total</div><div className="font-semibold">${savedQuote.quote?.total?.toFixed(2)}</div></div>
-                  <div className="nz-glass rounded-xl p-3"><div className="text-white/50 text-xs">Turnaround</div><div className="font-semibold">{savedQuote.quote?.turnaround}</div></div>
-                </div>
+                <div className="mt-5 nz-glass rounded-xl p-4 text-center"><div className="text-xs uppercase tracking-widest text-white/50">Quote code</div><div className="text-3xl font-semibold nz-orange-text mt-1">{savedQuote.code}</div></div>
+                <div className="mt-5 grid grid-cols-2 gap-3 text-sm"><div className="nz-glass rounded-xl p-3"><div className="text-white/50 text-xs">Total</div><div className="font-semibold">${savedQuote.quote?.total?.toFixed(2)}</div></div><div className="nz-glass rounded-xl p-3"><div className="text-white/50 text-xs">Turnaround</div><div className="font-semibold">{savedQuote.quote?.turnaround}</div></div></div>
                 <div className="mt-6 flex gap-2">
                   <button className="nz-orange-btn flex-1 py-2.5 rounded-full text-sm" onClick={()=>setSavedQuote(null)}>Keep designing</button>
-                  <Link href="/" className="nz-ghost-btn flex-1 py-2.5 rounded-full text-sm text-center">Back to home</Link>
+                  <Link href="/checkout" className="nz-ghost-btn flex-1 py-2.5 rounded-full text-sm text-center">View cart</Link>
                 </div>
               </div>
             </motion.div>

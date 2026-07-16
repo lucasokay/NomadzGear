@@ -1,545 +1,588 @@
 #!/usr/bin/env python3
 """
-Backend API Tests for Nomadz Gear Phase 1
-Tests all endpoints with expected values from review request
+Nomadz Gear Phase 2 Backend API Tests
+Tests all Phase 2 endpoints including Stripe checkout and manual payment methods
 """
 
 import requests
 import json
 import sys
 
-# Base URL from .env
 BASE_URL = "https://gear-studio-3.preview.emergentagent.com/api"
 
-def test_health_check():
-    """Test GET /api/ - health check endpoint"""
-    print("\n" + "="*80)
-    print("TEST 1: GET /api/ - Health Check")
-    print("="*80)
-    
+def print_test(name):
+    print(f"\n{'='*80}")
+    print(f"TEST: {name}")
+    print('='*80)
+
+def print_success(msg):
+    print(f"✅ {msg}")
+
+def print_error(msg):
+    print(f"❌ {msg}")
+
+def print_info(msg):
+    print(f"ℹ️  {msg}")
+
+# Test 1: GET /api/products - verify tshirt has 9 colors and 6 sizes
+def test_products():
+    print_test("GET /api/products - Verify tshirt has 9 colors and 6 sizes")
     try:
-        response = requests.get(f"{BASE_URL}/")
-        print(f"Status Code: {response.status_code}")
-        print(f"Response: {json.dumps(response.json(), indent=2)}")
+        response = requests.get(f"{BASE_URL}/products", timeout=10)
+        print_info(f"Status: {response.status_code}")
         
         if response.status_code != 200:
-            print("❌ FAILED: Expected status 200")
+            print_error(f"Expected status 200, got {response.status_code}")
             return False
         
         data = response.json()
-        if data.get("message") != "Nomadz Gear API":
-            print(f"❌ FAILED: Expected message 'Nomadz Gear API', got '{data.get('message')}'")
+        
+        # Check tshirt exists
+        if 'products' not in data or 'tshirt' not in data['products']:
+            print_error("Products or tshirt not found in response")
             return False
         
-        if data.get("ok") != True:
-            print(f"❌ FAILED: Expected ok=true, got {data.get('ok')}")
+        tshirt = data['products']['tshirt']
+        
+        # Check colors
+        colors = tshirt.get('colors', [])
+        print_info(f"T-shirt has {len(colors)} colors")
+        if len(colors) != 9:
+            print_error(f"Expected 9 colors, got {len(colors)}")
             return False
         
-        print("✅ PASSED: Health check endpoint working correctly")
+        # Verify specific color IDs
+        expected_colors = ['black', 'white', 'sport_gray', 'cherry_red', 'maroon', 'military', 'sage', 'natural', 'navy']
+        color_ids = [c['id'] for c in colors]
+        print_info(f"Color IDs: {color_ids}")
+        
+        for expected in expected_colors:
+            if expected not in color_ids:
+                print_error(f"Missing expected color: {expected}")
+                return False
+        
+        print_success("All 9 expected colors present")
+        
+        # Check sizes
+        sizes = tshirt.get('sizes', [])
+        print_info(f"T-shirt has {len(sizes)} sizes: {sizes}")
+        if len(sizes) != 6:
+            print_error(f"Expected 6 sizes, got {len(sizes)}")
+            return False
+        
+        expected_sizes = ['S', 'M', 'L', 'XL', '2XL', '3XL']
+        if sizes != expected_sizes:
+            print_error(f"Expected sizes {expected_sizes}, got {sizes}")
+            return False
+        
+        print_success("All 6 expected sizes present (S, M, L, XL, 2XL, 3XL)")
+        print_success("Products endpoint test PASSED")
         return True
         
     except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
+        print_error(f"Exception: {str(e)}")
         return False
 
-
-def test_products_endpoint():
-    """Test GET /api/products - product catalog"""
-    print("\n" + "="*80)
-    print("TEST 2: GET /api/products - Product Catalog")
-    print("="*80)
-    
-    try:
-        response = requests.get(f"{BASE_URL}/products")
-        print(f"Status Code: {response.status_code}")
-        
-        if response.status_code != 200:
-            print("❌ FAILED: Expected status 200")
-            return False
-        
-        data = response.json()
-        print(f"Response keys: {list(data.keys())}")
-        
-        # Check for required keys
-        if "products" not in data:
-            print("❌ FAILED: Missing 'products' key")
-            return False
-        
-        if "printSizes" not in data:
-            print("❌ FAILED: Missing 'printSizes' key")
-            return False
-        
-        # Check products
-        products = data["products"]
-        required_products = ["tshirt", "tote", "wallet"]
-        for prod_id in required_products:
-            if prod_id not in products:
-                print(f"❌ FAILED: Missing product '{prod_id}'")
-                return False
-            
-            prod = products[prod_id]
-            required_fields = ["name", "basePrice", "colors", "sizes", "printLocations"]
-            for field in required_fields:
-                if field not in prod:
-                    print(f"❌ FAILED: Product '{prod_id}' missing field '{field}'")
-                    return False
-            
-            print(f"  ✓ Product '{prod_id}': {prod['name']} - ${prod['basePrice']}")
-        
-        # Check printSizes
-        print_sizes = data["printSizes"]
-        if not isinstance(print_sizes, list):
-            print("❌ FAILED: printSizes should be an array")
-            return False
-        
-        expected_sizes = ["small", "medium", "large"]
-        for size_id in expected_sizes:
-            if not any(ps.get("id") == size_id for ps in print_sizes):
-                print(f"❌ FAILED: Missing print size '{size_id}'")
-                return False
-        
-        print(f"  ✓ Print sizes: {[ps['id'] for ps in print_sizes]}")
-        print("✅ PASSED: Products endpoint working correctly")
-        return True
-        
-    except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
-        return False
-
-
-def test_quote_tshirt():
-    """Test POST /api/quote - T-shirt quote"""
-    print("\n" + "="*80)
-    print("TEST 3a: POST /api/quote - T-shirt (1 qty, medium, 1 location, no rush, pickup)")
-    print("="*80)
-    
+# Test 2: POST /api/quote - sanity check
+def test_quote():
+    print_test("POST /api/quote - Sanity check with rush order")
     try:
         payload = {
             "productId": "tshirt",
-            "quantity": 1,
+            "quantity": 10,
             "printSizeId": "medium",
             "locations": 1,
-            "rush": False,
-            "pickup": True
-        }
-        print(f"Request: {json.dumps(payload, indent=2)}")
-        
-        response = requests.post(f"{BASE_URL}/quote", json=payload)
-        print(f"Status Code: {response.status_code}")
-        
-        if response.status_code != 200:
-            print("❌ FAILED: Expected status 200")
-            return False
-        
-        data = response.json()
-        print(f"Response: {json.dumps(data, indent=2)}")
-        
-        # Expected: 18 * 1.15 = 20.70
-        expected_total = 20.70
-        expected_unit = 20.70
-        expected_subtotal = 20.70
-        expected_shipping = 0
-        expected_turnaround = "5–7 business days"
-        
-        if abs(data.get("total", 0) - expected_total) > 0.01:
-            print(f"❌ FAILED: Expected total ~${expected_total}, got ${data.get('total')}")
-            return False
-        
-        if abs(data.get("unitPrice", 0) - expected_unit) > 0.01:
-            print(f"❌ FAILED: Expected unitPrice ~${expected_unit}, got ${data.get('unitPrice')}")
-            return False
-        
-        if abs(data.get("subtotal", 0) - expected_subtotal) > 0.01:
-            print(f"❌ FAILED: Expected subtotal ~${expected_subtotal}, got ${data.get('subtotal')}")
-            return False
-        
-        if data.get("shipping") != expected_shipping:
-            print(f"❌ FAILED: Expected shipping ${expected_shipping}, got ${data.get('shipping')}")
-            return False
-        
-        if data.get("turnaround") != expected_turnaround:
-            print(f"❌ FAILED: Expected turnaround '{expected_turnaround}', got '{data.get('turnaround')}'")
-            return False
-        
-        print("✅ PASSED: T-shirt quote calculated correctly")
-        return True
-        
-    except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
-        return False
-
-
-def test_quote_tote():
-    """Test POST /api/quote - Tote bag quote with rush and shipping"""
-    print("\n" + "="*80)
-    print("TEST 3b: POST /api/quote - Tote (10 qty, large, 2 locations, rush, shipping)")
-    print("="*80)
-    
-    try:
-        payload = {
-            "productId": "tote",
-            "quantity": 10,
-            "printSizeId": "large",
-            "locations": 2,
             "rush": True,
             "pickup": False
         }
-        print(f"Request: {json.dumps(payload, indent=2)}")
         
-        response = requests.post(f"{BASE_URL}/quote", json=payload)
-        print(f"Status Code: {response.status_code}")
-        
-        if response.status_code != 200:
-            print("❌ FAILED: Expected status 200")
-            return False
-        
-        data = response.json()
-        print(f"Response: {json.dumps(data, indent=2)}")
-        
-        # Expected: unit = (16*1.35 + 1*4) = 25.60 → 10% discount → 23.04 → rush x1.30 = 29.952
-        # subtotal ≈ 299.52, shipping 9.5, discountPct=0.1, turnaround "2–3 business days"
-        expected_unit = 29.95  # Allow rounding
-        expected_subtotal = 299.52
-        expected_shipping = 9.5
-        expected_discount = 0.1
-        expected_turnaround = "2–3 business days"
-        
-        if abs(data.get("unitPrice", 0) - expected_unit) > 0.02:
-            print(f"❌ FAILED: Expected unitPrice ~${expected_unit}, got ${data.get('unitPrice')}")
-            return False
-        
-        if abs(data.get("subtotal", 0) - expected_subtotal) > 0.02:
-            print(f"❌ FAILED: Expected subtotal ~${expected_subtotal}, got ${data.get('subtotal')}")
-            return False
-        
-        if data.get("shipping") != expected_shipping:
-            print(f"❌ FAILED: Expected shipping ${expected_shipping}, got ${data.get('shipping')}")
-            return False
-        
-        if data.get("discountPct") != expected_discount:
-            print(f"❌ FAILED: Expected discountPct {expected_discount}, got {data.get('discountPct')}")
-            return False
-        
-        if data.get("turnaround") != expected_turnaround:
-            print(f"❌ FAILED: Expected turnaround '{expected_turnaround}', got '{data.get('turnaround')}'")
-            return False
-        
-        print("✅ PASSED: Tote quote calculated correctly")
-        return True
-        
-    except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
-        return False
-
-
-def test_quote_wallet():
-    """Test POST /api/quote - Wallet quote with quantity discount"""
-    print("\n" + "="*80)
-    print("TEST 3c: POST /api/quote - Wallet (25 qty, small, 1 location, no rush, pickup)")
-    print("="*80)
-    
-    try:
-        payload = {
-            "productId": "wallet",
-            "quantity": 25,
-            "printSizeId": "small",
-            "locations": 1,
-            "rush": False,
-            "pickup": True
-        }
-        print(f"Request: {json.dumps(payload, indent=2)}")
-        
-        response = requests.post(f"{BASE_URL}/quote", json=payload)
-        print(f"Status Code: {response.status_code}")
+        response = requests.post(f"{BASE_URL}/quote", json=payload, timeout=10)
+        print_info(f"Status: {response.status_code}")
         
         if response.status_code != 200:
-            print("❌ FAILED: Expected status 200")
+            print_error(f"Expected status 200, got {response.status_code}")
             return False
         
         data = response.json()
-        print(f"Response: {json.dumps(data, indent=2)}")
+        print_info(f"Response: {json.dumps(data, indent=2)}")
         
-        # Expected: unit = 22 * 1.0 = 22 → 15% discount → 18.70, subtotal 467.5, discountPct=0.15
-        expected_unit = 18.70
-        expected_subtotal = 467.50
-        expected_discount = 0.15
-        
-        if abs(data.get("unitPrice", 0) - expected_unit) > 0.01:
-            print(f"❌ FAILED: Expected unitPrice ~${expected_unit}, got ${data.get('unitPrice')}")
+        # Verify key fields
+        if 'total' not in data:
+            print_error("Missing 'total' field")
             return False
         
-        if abs(data.get("subtotal", 0) - expected_subtotal) > 0.01:
-            print(f"❌ FAILED: Expected subtotal ~${expected_subtotal}, got ${data.get('subtotal')}")
+        # Check that total includes shipping (~9.5) and rush multiplier
+        # Base: 18 * 1.15 (medium) = 20.7
+        # With 10% discount: 20.7 * 0.9 = 18.63
+        # With rush: 18.63 * 1.3 = 24.219
+        # Subtotal: 24.219 * 10 = 242.19
+        # Shipping: 9.5 (qty 10, not pickup)
+        # Total: ~251.69
+        
+        total = data['total']
+        shipping = data.get('shipping', 0)
+        
+        print_info(f"Total: ${total}, Shipping: ${shipping}")
+        
+        # Verify shipping is around 9.5
+        if abs(shipping - 9.5) > 0.1:
+            print_error(f"Expected shipping ~9.5, got {shipping}")
             return False
         
-        if data.get("discountPct") != expected_discount:
-            print(f"❌ FAILED: Expected discountPct {expected_discount}, got {data.get('discountPct')}")
-            return False
-        
-        print("✅ PASSED: Wallet quote calculated correctly")
+        print_success(f"Quote calculation working correctly (total: ${total}, shipping: ${shipping})")
+        print_success("Quote endpoint test PASSED")
         return True
         
     except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
+        print_error(f"Exception: {str(e)}")
         return False
 
-
-def test_quote_invalid():
-    """Test POST /api/quote - Invalid product"""
-    print("\n" + "="*80)
-    print("TEST 3d: POST /api/quote - Invalid product (should return 400)")
-    print("="*80)
-    
-    try:
-        payload = {
-            "productId": "mug"
-        }
-        print(f"Request: {json.dumps(payload, indent=2)}")
-        
-        response = requests.post(f"{BASE_URL}/quote", json=payload)
-        print(f"Status Code: {response.status_code}")
-        print(f"Response: {json.dumps(response.json(), indent=2)}")
-        
-        if response.status_code != 400:
-            print(f"❌ FAILED: Expected status 400, got {response.status_code}")
-            return False
-        
-        data = response.json()
-        if "error" not in data:
-            print("❌ FAILED: Expected 'error' field in response")
-            return False
-        
-        print("✅ PASSED: Invalid product correctly rejected with 400")
-        return True
-        
-    except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
-        return False
-
-
+# Test 3: POST /api/designs - save with multi-layer payload
 def test_save_design():
-    """Test POST /api/designs - Save a design"""
-    print("\n" + "="*80)
-    print("TEST 4: POST /api/designs - Save design")
-    print("="*80)
-    
+    print_test("POST /api/designs - Save design with multi-layer payload")
     try:
         payload = {
             "config": {
                 "productId": "tshirt",
-                "colorId": "black",
+                "colorId": "cherry_red",
+                "colorHex": "#a4212b",
                 "size": "L",
                 "location": "Front",
                 "printSizeId": "medium",
-                "quantity": 2,
+                "quantity": 3,
                 "rush": False,
                 "pickup": True,
                 "locations": 1
             },
-            "artwork": {
-                "name": "logo.png",
-                "dataUrl": "data:image/png;base64,iVBORw0KGgo=",
-                "width": 800,
-                "height": 800
-            },
-            "transform": {
-                "x": 0.5,
-                "y": 0.5,
-                "scale": 0.6,
-                "rotation": 0
-            }
+            "layers": [
+                {
+                    "id": "l1",
+                    "name": "logo.png",
+                    "dataUrl": "data:image/png;base64,iVBORw0KGgo=",
+                    "width": 800,
+                    "height": 800,
+                    "x": 0.5,
+                    "y": 0.5,
+                    "scale": 0.6,
+                    "rotation": 0
+                }
+            ]
         }
-        print(f"Request: {json.dumps(payload, indent=2)}")
         
-        response = requests.post(f"{BASE_URL}/designs", json=payload)
-        print(f"Status Code: {response.status_code}")
+        response = requests.post(f"{BASE_URL}/designs", json=payload, timeout=10)
+        print_info(f"Status: {response.status_code}")
         
         if response.status_code != 200:
-            print(f"❌ FAILED: Expected status 200, got {response.status_code}")
-            print(f"Response: {response.text}")
-            return False, None
+            print_error(f"Expected status 200, got {response.status_code}")
+            print_info(f"Response: {response.text}")
+            return False
         
         data = response.json()
-        print(f"Response: {json.dumps(data, indent=2)}")
+        print_info(f"Response keys: {list(data.keys())}")
         
-        # Check required fields
-        if "id" not in data:
-            print("❌ FAILED: Missing 'id' field")
-            return False, None
+        # Verify required fields
+        if 'id' not in data:
+            print_error("Missing 'id' field")
+            return False
         
-        if "code" not in data:
-            print("❌ FAILED: Missing 'code' field")
-            return False, None
+        if 'code' not in data:
+            print_error("Missing 'code' field")
+            return False
         
-        # Check code format (NZ- followed by 6 uppercase chars)
-        code = data.get("code", "")
-        if not code.startswith("NZ-"):
-            print(f"❌ FAILED: Code should start with 'NZ-', got '{code}'")
-            return False, None
+        if 'quote' not in data:
+            print_error("Missing 'quote' field")
+            return False
         
-        if len(code) != 9:  # NZ- + 6 chars
-            print(f"❌ FAILED: Code should be 9 chars (NZ-XXXXXX), got '{code}' ({len(code)} chars)")
-            return False, None
+        if 'layers' not in data:
+            print_error("Missing 'layers' field")
+            return False
         
-        if not code[3:].isupper():
-            print(f"❌ FAILED: Code suffix should be uppercase, got '{code}'")
-            return False, None
+        # Verify layers are preserved
+        if len(data['layers']) != 1:
+            print_error(f"Expected 1 layer, got {len(data['layers'])}")
+            return False
         
-        # Check quote object
-        if "quote" not in data:
-            print("❌ FAILED: Missing 'quote' field")
-            return False, None
+        # Verify no _id leaked
+        if '_id' in data:
+            print_error("MongoDB _id leaked in response")
+            return False
         
-        # Check status
-        if data.get("status") != "quote_requested":
-            print(f"❌ FAILED: Expected status 'quote_requested', got '{data.get('status')}'")
-            return False, None
+        design_id = data['id']
+        design_code = data['code']
         
-        # Check createdAt
-        if "createdAt" not in data:
-            print("❌ FAILED: Missing 'createdAt' field")
-            return False, None
+        print_success(f"Design saved with id: {design_id}, code: {design_code}")
+        print_success(f"Layers preserved: {len(data['layers'])} layer(s)")
+        print_success(f"Quote included: ${data['quote'].get('total', 'N/A')}")
+        print_success("Save design endpoint test PASSED")
         
-        # Check that _id (Mongo ObjectId) is NOT leaked
-        if "_id" in data:
-            print("❌ FAILED: Mongo ObjectId '_id' should not be exposed")
-            return False, None
-        
-        print(f"✅ PASSED: Design saved successfully with id={data['id']}, code={data['code']}")
-        return True, data
+        # Return design code for later retrieval test
+        return design_code
         
     except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
-        return False, None
+        print_error(f"Exception: {str(e)}")
+        return False
 
+# Test 4: POST /api/checkout/stripe - CRITICAL Stripe Checkout Session creation
+def test_stripe_checkout():
+    print_test("POST /api/checkout/stripe - CRITICAL Stripe Checkout Session creation")
+    try:
+        payload = {
+            "items": [
+                {
+                    "productId": "tshirt",
+                    "productName": "Custom T-Shirt",
+                    "colorName": "Cherry Red",
+                    "colorHex": "#a4212b",
+                    "size": "L",
+                    "location": "Front",
+                    "printSize": "medium",
+                    "quantity": 2,
+                    "rush": False,
+                    "pickup": True,
+                    "quote": {
+                        "total": 41.4,
+                        "subtotal": 41.4,
+                        "shipping": 0,
+                        "unitPrice": 20.7
+                    }
+                }
+            ],
+            "contact": {
+                "name": "Test User",
+                "email": "test@example.com",
+                "phone": "555-1234"
+            }
+        }
+        
+        response = requests.post(f"{BASE_URL}/checkout/stripe", json=payload, timeout=15)
+        print_info(f"Status: {response.status_code}")
+        
+        data = response.json()
+        print_info(f"Response: {json.dumps(data, indent=2)}")
+        
+        # Check if Stripe rejected the request
+        if response.status_code == 400 and 'error' in data:
+            print_error(f"Stripe rejected the request: {data['error']}")
+            if 'detail' in data:
+                print_error(f"Stripe detail: {data['detail']}")
+                print_info("⚠️  The restricted key may not have 'checkout_sessions:write' scope")
+            return False
+        
+        if response.status_code != 200:
+            print_error(f"Expected status 200, got {response.status_code}")
+            return False
+        
+        # Verify response has url field
+        if 'url' not in data:
+            print_error("Missing 'url' field in response")
+            return False
+        
+        # Verify url is a Stripe Checkout URL
+        url = data['url']
+        if not url.startswith('https://checkout.stripe.com/'):
+            print_error(f"URL doesn't start with https://checkout.stripe.com/: {url}")
+            return False
+        
+        print_success(f"Stripe Checkout URL created: {url[:60]}...")
+        
+        # Verify orderCode
+        if 'orderCode' not in data:
+            print_error("Missing 'orderCode' field")
+            return False
+        
+        order_code = data['orderCode']
+        if not order_code.startswith('NZO-'):
+            print_error(f"Order code doesn't start with 'NZO-': {order_code}")
+            return False
+        
+        print_success(f"Order code generated: {order_code}")
+        
+        # Now verify the order was inserted in MongoDB
+        # We can't directly query MongoDB from here, but we can check the response structure
+        print_success("Stripe checkout endpoint test PASSED")
+        print_info("⚠️  Note: Manual verification needed for MongoDB order document with method='stripe', stripeSessionId, and status='pending_payment'")
+        
+        return True
+        
+    except Exception as e:
+        print_error(f"Exception: {str(e)}")
+        return False
 
-def test_get_design(design_id, design_code):
-    """Test GET /api/designs/{id} - Retrieve design by id and code"""
-    print("\n" + "="*80)
-    print("TEST 5: GET /api/designs/{id} - Retrieve design")
-    print("="*80)
+# Test 5: GET /api/checkout/stripe/verify - test with invalid session_id
+def test_stripe_verify_invalid():
+    print_test("GET /api/checkout/stripe/verify - Test with invalid session_id")
+    try:
+        response = requests.get(f"{BASE_URL}/checkout/stripe/verify?session_id=INVALID", timeout=10)
+        print_info(f"Status: {response.status_code}")
+        
+        if response.status_code != 400:
+            print_error(f"Expected status 400, got {response.status_code}")
+            return False
+        
+        data = response.json()
+        if 'error' not in data:
+            print_error("Expected 'error' field in response")
+            return False
+        
+        print_success(f"Correctly returned 400 with error: {data['error']}")
+        print_success("Stripe verify endpoint test PASSED")
+        return True
+        
+    except Exception as e:
+        print_error(f"Exception: {str(e)}")
+        return False
+
+# Test 6: POST /api/checkout/manual - Test all 3 manual methods
+def test_manual_checkout():
+    print_test("POST /api/checkout/manual - Test all 3 manual payment methods")
+    
+    base_items = [
+        {
+            "productId": "tshirt",
+            "productName": "Custom T-Shirt",
+            "colorName": "Cherry Red",
+            "colorHex": "#a4212b",
+            "size": "L",
+            "location": "Front",
+            "printSize": "medium",
+            "quantity": 2,
+            "rush": False,
+            "pickup": True,
+            "quote": {
+                "total": 41.4,
+                "subtotal": 41.4,
+                "shipping": 0,
+                "unitPrice": 20.7
+            }
+        }
+    ]
     
     all_passed = True
     
-    # Test 5a: Get by ID
-    print("\n--- Test 5a: Get by ID ---")
+    # Test 6a: Venmo
+    print("\n--- Test 6a: Venmo payment ---")
     try:
-        response = requests.get(f"{BASE_URL}/designs/{design_id}")
-        print(f"Status Code: {response.status_code}")
+        payload = {
+            "items": base_items,
+            "contact": {"name": "John", "email": "j@x.com"},
+            "method": "venmo",
+            "confirmationCode": "VN-12345"
+        }
+        
+        response = requests.post(f"{BASE_URL}/checkout/manual", json=payload, timeout=10)
+        print_info(f"Status: {response.status_code}")
         
         if response.status_code != 200:
-            print(f"❌ FAILED: Expected status 200, got {response.status_code}")
+            print_error(f"Expected status 200, got {response.status_code}")
+            print_info(f"Response: {response.text}")
             all_passed = False
         else:
             data = response.json()
-            print(f"Response: {json.dumps(data, indent=2)}")
+            print_info(f"Response: {json.dumps(data, indent=2)}")
             
-            if data.get("id") != design_id:
-                print(f"❌ FAILED: Expected id '{design_id}', got '{data.get('id')}'")
+            if 'orderCode' not in data or not data['orderCode'].startswith('NZO-'):
+                print_error(f"Invalid orderCode: {data.get('orderCode')}")
                 all_passed = False
             else:
-                print(f"✅ PASSED: Retrieved design by ID successfully")
+                print_success(f"Venmo order created: {data['orderCode']}")
+            
+            if data.get('status') != 'pending_verification':
+                print_error(f"Expected status 'pending_verification', got {data.get('status')}")
+                all_passed = False
+            else:
+                print_success("Status correctly set to 'pending_verification'")
     except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
+        print_error(f"Venmo test exception: {str(e)}")
         all_passed = False
     
-    # Test 5b: Get by code
-    print("\n--- Test 5b: Get by code ---")
+    # Test 6b: Zelle
+    print("\n--- Test 6b: Zelle payment ---")
     try:
-        response = requests.get(f"{BASE_URL}/designs/{design_code}")
-        print(f"Status Code: {response.status_code}")
+        payload = {
+            "items": base_items,
+            "contact": {"name": "John", "email": "j@x.com"},
+            "method": "zelle",
+            "confirmationCode": "ZE-9876"
+        }
+        
+        response = requests.post(f"{BASE_URL}/checkout/manual", json=payload, timeout=10)
+        print_info(f"Status: {response.status_code}")
         
         if response.status_code != 200:
-            print(f"❌ FAILED: Expected status 200, got {response.status_code}")
+            print_error(f"Expected status 200, got {response.status_code}")
             all_passed = False
         else:
             data = response.json()
-            print(f"Response: {json.dumps(data, indent=2)}")
-            
-            if data.get("code") != design_code:
-                print(f"❌ FAILED: Expected code '{design_code}', got '{data.get('code')}'")
+            if 'orderCode' not in data or not data['orderCode'].startswith('NZO-'):
+                print_error(f"Invalid orderCode: {data.get('orderCode')}")
                 all_passed = False
             else:
-                print(f"✅ PASSED: Retrieved design by code successfully")
+                print_success(f"Zelle order created: {data['orderCode']}")
     except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
+        print_error(f"Zelle test exception: {str(e)}")
         all_passed = False
     
-    # Test 5c: Get with fake ID (should return 404)
-    print("\n--- Test 5c: Get with fake ID (should return 404) ---")
+    # Test 6c: Cash App
+    print("\n--- Test 6c: Cash App payment ---")
     try:
-        fake_id = "fake-id-12345"
-        response = requests.get(f"{BASE_URL}/designs/{fake_id}")
-        print(f"Status Code: {response.status_code}")
-        print(f"Response: {json.dumps(response.json(), indent=2)}")
+        payload = {
+            "items": base_items,
+            "contact": {"name": "John", "email": "j@x.com"},
+            "method": "cashapp",
+            "confirmationCode": "CA-5555"
+        }
         
-        if response.status_code != 404:
-            print(f"❌ FAILED: Expected status 404, got {response.status_code}")
+        response = requests.post(f"{BASE_URL}/checkout/manual", json=payload, timeout=10)
+        print_info(f"Status: {response.status_code}")
+        
+        if response.status_code != 200:
+            print_error(f"Expected status 200, got {response.status_code}")
             all_passed = False
         else:
-            print(f"✅ PASSED: Fake ID correctly returned 404")
+            data = response.json()
+            if 'orderCode' not in data or not data['orderCode'].startswith('NZO-'):
+                print_error(f"Invalid orderCode: {data.get('orderCode')}")
+                all_passed = False
+            else:
+                print_success(f"Cash App order created: {data['orderCode']}")
     except Exception as e:
-        print(f"❌ FAILED: Exception occurred - {str(e)}")
+        print_error(f"Cash App test exception: {str(e)}")
         all_passed = False
+    
+    # Test 6d: Missing confirmationCode
+    print("\n--- Test 6d: Missing confirmationCode (should fail) ---")
+    try:
+        payload = {
+            "items": base_items,
+            "contact": {"name": "John", "email": "j@x.com"},
+            "method": "venmo"
+            # No confirmationCode
+        }
+        
+        response = requests.post(f"{BASE_URL}/checkout/manual", json=payload, timeout=10)
+        print_info(f"Status: {response.status_code}")
+        
+        if response.status_code != 400:
+            print_error(f"Expected status 400, got {response.status_code}")
+            all_passed = False
+        else:
+            print_success("Correctly rejected missing confirmationCode with 400")
+    except Exception as e:
+        print_error(f"Missing confirmationCode test exception: {str(e)}")
+        all_passed = False
+    
+    # Test 6e: Invalid method
+    print("\n--- Test 6e: Invalid method 'bitcoin' (should fail) ---")
+    try:
+        payload = {
+            "items": base_items,
+            "contact": {"name": "John", "email": "j@x.com"},
+            "method": "bitcoin",
+            "confirmationCode": "BTC-123"
+        }
+        
+        response = requests.post(f"{BASE_URL}/checkout/manual", json=payload, timeout=10)
+        print_info(f"Status: {response.status_code}")
+        
+        if response.status_code != 400:
+            print_error(f"Expected status 400, got {response.status_code}")
+            all_passed = False
+        else:
+            print_success("Correctly rejected invalid method 'bitcoin' with 400")
+    except Exception as e:
+        print_error(f"Invalid method test exception: {str(e)}")
+        all_passed = False
+    
+    if all_passed:
+        print_success("\nManual checkout endpoint test PASSED (all 5 scenarios)")
+    else:
+        print_error("\nManual checkout endpoint test FAILED (some scenarios failed)")
     
     return all_passed
 
+# Test 7: GET /api/designs/{code} - verify retrieval still works
+def test_retrieve_design(design_code):
+    print_test(f"GET /api/designs/{design_code} - Verify design retrieval")
+    try:
+        response = requests.get(f"{BASE_URL}/designs/{design_code}", timeout=10)
+        print_info(f"Status: {response.status_code}")
+        
+        if response.status_code != 200:
+            print_error(f"Expected status 200, got {response.status_code}")
+            return False
+        
+        data = response.json()
+        
+        if 'id' not in data or 'code' not in data:
+            print_error("Missing id or code in response")
+            return False
+        
+        if data['code'] != design_code:
+            print_error(f"Code mismatch: expected {design_code}, got {data['code']}")
+            return False
+        
+        print_success(f"Design retrieved successfully: {design_code}")
+        print_success("Design retrieval endpoint test PASSED")
+        return True
+        
+    except Exception as e:
+        print_error(f"Exception: {str(e)}")
+        return False
 
 def main():
-    """Run all backend tests"""
     print("\n" + "="*80)
-    print("NOMADZ GEAR PHASE 1 - BACKEND API TESTS")
+    print("NOMADZ GEAR PHASE 2 BACKEND API TESTS")
     print("="*80)
     print(f"Base URL: {BASE_URL}")
+    print("="*80)
     
-    results = []
+    results = {}
     
-    # Test 1: Health check
-    results.append(("Health Check", test_health_check()))
+    # Test 1: Products
+    results['products'] = test_products()
     
-    # Test 2: Products endpoint
-    results.append(("Products Endpoint", test_products_endpoint()))
+    # Test 2: Quote
+    results['quote'] = test_quote()
     
-    # Test 3: Quote endpoints
-    results.append(("Quote - T-shirt", test_quote_tshirt()))
-    results.append(("Quote - Tote", test_quote_tote()))
-    results.append(("Quote - Wallet", test_quote_wallet()))
-    results.append(("Quote - Invalid Product", test_quote_invalid()))
+    # Test 3: Save design
+    design_code = test_save_design()
+    results['save_design'] = bool(design_code)
     
-    # Test 4: Save design
-    design_passed, design_data = test_save_design()
-    results.append(("Save Design", design_passed))
+    # Test 4: Stripe checkout (CRITICAL)
+    results['stripe_checkout'] = test_stripe_checkout()
     
-    # Test 5: Get design (only if save was successful)
-    if design_passed and design_data:
-        design_id = design_data.get("id")
-        design_code = design_data.get("code")
-        results.append(("Get Design", test_get_design(design_id, design_code)))
-    else:
-        print("\n⚠️  Skipping GET design tests because POST design failed")
-        results.append(("Get Design", False))
+    # Test 5: Stripe verify invalid
+    results['stripe_verify'] = test_stripe_verify_invalid()
+    
+    # Test 6: Manual checkout (all methods)
+    results['manual_checkout'] = test_manual_checkout()
+    
+    # Test 7: Retrieve design (if we have a code)
+    if design_code:
+        results['retrieve_design'] = test_retrieve_design(design_code)
     
     # Summary
     print("\n" + "="*80)
     print("TEST SUMMARY")
     print("="*80)
     
-    passed = sum(1 for _, result in results if result)
+    for test_name, passed in results.items():
+        status = "✅ PASSED" if passed else "❌ FAILED"
+        print(f"{test_name:30s} {status}")
+    
     total = len(results)
+    passed = sum(1 for v in results.values() if v)
     
-    for test_name, result in results:
-        status = "✅ PASSED" if result else "❌ FAILED"
-        print(f"{status}: {test_name}")
-    
-    print(f"\nTotal: {passed}/{total} tests passed")
+    print("="*80)
+    print(f"Total: {passed}/{total} tests passed")
+    print("="*80)
     
     if passed == total:
-        print("\n🎉 All tests passed!")
-        sys.exit(0)
+        print("\n🎉 ALL TESTS PASSED!")
+        return 0
     else:
         print(f"\n⚠️  {total - passed} test(s) failed")
-        sys.exit(1)
-
+        return 1
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

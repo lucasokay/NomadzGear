@@ -1,11 +1,11 @@
 import { MongoClient } from 'mongodb'
 import { v4 as uuidv4 } from 'uuid'
 import { NextResponse } from 'next/server'
+import Stripe from 'stripe'
 import { calcQuote, PRODUCTS, PRINT_SIZES } from '@/lib/pricing'
 
 let client
 let db
-
 async function connectToMongo() {
   if (!client) {
     client = new MongoClient(process.env.MONGO_URL)
@@ -15,17 +15,18 @@ async function connectToMongo() {
   return db
 }
 
+const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null
+
 function handleCORS(response) {
   response.headers.set('Access-Control-Allow-Origin', process.env.CORS_ORIGINS || '*')
   response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
   response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
-  response.headers.set('Access-Control-Allow-Credentials', 'true')
   return response
 }
+export async function OPTIONS() { return handleCORS(new NextResponse(null, { status: 200 })) }
 
-export async function OPTIONS() {
-  return handleCORS(new NextResponse(null, { status: 200 }))
-}
+function genOrderCode() { return 'NZO-' + Math.random().toString(36).slice(2, 8).toUpperCase() }
+function genQuoteCode() { return 'NZ-'  + Math.random().toString(36).slice(2, 8).toUpperCase() }
 
 async function handleRoute(request, { params }) {
   const { path = [] } = await params
@@ -39,12 +40,10 @@ async function handleRoute(request, { params }) {
       return handleCORS(NextResponse.json({ message: 'Nomadz Gear API', ok: true }))
     }
 
-    // Products metadata
     if (route === '/products' && method === 'GET') {
       return handleCORS(NextResponse.json({ products: PRODUCTS, printSizes: PRINT_SIZES }))
     }
 
-    // AI-style live quote (server-authoritative)
     if (route === '/quote' && method === 'POST') {
       const body = await request.json()
       const quote = calcQuote(body)
@@ -52,17 +51,15 @@ async function handleRoute(request, { params }) {
       return handleCORS(NextResponse.json(quote))
     }
 
-    // Save a design/quote request from the studio
+    // Save design / quote request
     if (route === '/designs' && method === 'POST') {
       const body = await request.json()
       const quote = calcQuote(body.config || {})
       const doc = {
         id: uuidv4(),
-        code: 'NZ-' + Math.random().toString(36).slice(2, 8).toUpperCase(),
+        code: genQuoteCode(),
         config: body.config || {},
-        artwork: body.artwork || null, // { name, dataUrl (small preview), width, height }
-        transform: body.transform || null, // { x, y, scale, rotation }
-        mockupPreview: body.mockupPreview || null,
+        layers: body.layers || [],
         contact: body.contact || null,
         quote,
         createdAt: new Date().toISOString(),
@@ -73,7 +70,6 @@ async function handleRoute(request, { params }) {
       return handleCORS(NextResponse.json(clean))
     }
 
-    // Fetch design by id
     const designMatch = route.match(/^\/designs\/([\w-]+)$/)
     if (designMatch && method === 'GET') {
       const id = designMatch[1]
@@ -81,6 +77,112 @@ async function handleRoute(request, { params }) {
       if (!doc) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
       const { _id, ...clean } = doc
       return handleCORS(NextResponse.json(clean))
+    }
+
+    // ----- Stripe checkout session -----
+    if (route === '/checkout/stripe' && method === 'POST') {
+      if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 500 }))
+      const body = await request.json()
+      const items = body.items || []
+      const contact = body.contact || {}
+      if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
+
+      // Recompute totals server-side
+      let subtotal = 0, shipping = 0, allPickup = true
+      const line_items = []
+      for (const it of items) {
+        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: 1, rush: it.rush, pickup: it.pickup })
+        if (q.error) return handleCORS(NextResponse.json({ error: q.error }, { status: 400 }))
+        subtotal += q.subtotal
+        if (!it.pickup) { shipping += q.shipping; allPickup = false }
+        line_items.push({
+          price_data: {
+            currency: 'usd',
+            product_data: {
+              name: `${it.productName} — ${it.colorName} · ${it.size} · ${it.location}${it.rush ? ' · RUSH' : ''}`,
+              description: `Print size: ${q.printSize}${it.pickup ? ' · Local pickup' : ' · Ship'}`,
+            },
+            unit_amount: Math.round(q.unitPrice * 100),
+          },
+          quantity: it.quantity,
+        })
+      }
+      if (shipping > 0) {
+        line_items.push({ price_data: { currency:'usd', product_data:{ name:'Shipping' }, unit_amount: Math.round(shipping*100) }, quantity: 1 })
+      }
+
+      const orderId = uuidv4()
+      const orderCode = genOrderCode()
+      const base = process.env.NEXT_PUBLIC_BASE_URL
+      let session
+      try {
+        session = await stripe.checkout.sessions.create({
+          mode: 'payment',
+          line_items,
+          customer_email: contact.email || undefined,
+          success_url: `${base}/order/success?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${base}/order/cancel`,
+          metadata: { orderId, orderCode, name: contact.name || '', phone: contact.phone || '' },
+        })
+      } catch (err) {
+        console.error('Stripe error:', err?.message)
+        return handleCORS(NextResponse.json({ error: 'Stripe rejected the request. Your key may be missing permissions for checkout.sessions:write. Please rotate the key with proper scopes or use an alternate payment method.', detail: err?.message }, { status: 400 }))
+      }
+
+      const order = {
+        id: orderId, code: orderCode, method: 'stripe',
+        items, contact,
+        totals: { subtotal:+subtotal.toFixed(2), shipping:+shipping.toFixed(2), total:+(subtotal+shipping).toFixed(2) },
+        stripeSessionId: session.id,
+        status: 'pending_payment',
+        createdAt: new Date().toISOString(),
+      }
+      await db.collection('orders').insertOne(order)
+      return handleCORS(NextResponse.json({ url: session.url, orderCode }))
+    }
+
+    // Verify Stripe session (used by success page)
+    if (route === '/checkout/stripe/verify' && method === 'GET') {
+      if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 500 }))
+      const url = new URL(request.url)
+      const sid = url.searchParams.get('session_id')
+      if (!sid) return handleCORS(NextResponse.json({ error: 'Missing session_id' }, { status: 400 }))
+      try {
+        const session = await stripe.checkout.sessions.retrieve(sid)
+        const order = await db.collection('orders').findOne({ stripeSessionId: sid })
+        if (order && session.payment_status === 'paid' && order.status !== 'paid') {
+          await db.collection('orders').updateOne({ id: order.id }, { $set: { status: 'paid', paidAt: new Date().toISOString(), stripePaymentIntent: session.payment_intent } })
+        }
+        return handleCORS(NextResponse.json({ orderCode: order?.code, total: order?.totals?.total, paid: session.payment_status === 'paid' }))
+      } catch (err) {
+        return handleCORS(NextResponse.json({ error: 'Session retrieval failed', detail: err?.message }, { status: 400 }))
+      }
+    }
+
+    // ----- Manual payment (Venmo / Zelle / Cash App) -----
+    if (route === '/checkout/manual' && method === 'POST') {
+      const body = await request.json()
+      const { items = [], contact = {}, method: pm, confirmationCode } = body
+      if (!['venmo','zelle','cashapp'].includes(pm)) return handleCORS(NextResponse.json({ error: 'Invalid payment method' }, { status: 400 }))
+      if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
+      if (!confirmationCode || !String(confirmationCode).trim()) return handleCORS(NextResponse.json({ error: 'Confirmation code required' }, { status: 400 }))
+
+      let subtotal = 0, shipping = 0
+      for (const it of items) {
+        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: 1, rush: it.rush, pickup: it.pickup })
+        subtotal += q.subtotal
+        if (!it.pickup) shipping += q.shipping
+      }
+      const orderCode = genOrderCode()
+      const doc = {
+        id: uuidv4(), code: orderCode, method: pm,
+        items, contact, confirmationCode: String(confirmationCode).trim(),
+        totals: { subtotal:+subtotal.toFixed(2), shipping:+shipping.toFixed(2), total:+(subtotal+shipping).toFixed(2) },
+        status: 'pending_verification',
+        createdAt: new Date().toISOString(),
+      }
+      await db.collection('orders').insertOne(doc)
+      return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total }))
     }
 
     return handleCORS(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))

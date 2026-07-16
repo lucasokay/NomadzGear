@@ -1,0 +1,227 @@
+'use client'
+import { useState } from 'react'
+import Link from 'next/link'
+import { motion, AnimatePresence } from 'framer-motion'
+import { CreditCard, ShoppingBag, Trash2, ArrowRight, ShieldCheck, Loader2, Check, Copy, Truck, MapPin, DollarSign } from 'lucide-react'
+import NzNav from '@/components/nz/nav'
+import ProductMockup from '@/components/nz/product-mockup'
+import { useCart } from '@/lib/cart'
+
+const METHODS = [
+  { id: 'stripe',  label: 'Card / Apple Pay / Google Pay', icon: CreditCard },
+  { id: 'venmo',   label: 'Venmo',   icon: DollarSign },
+  { id: 'cashapp', label: 'Cash App', icon: DollarSign },
+  { id: 'zelle',   label: 'Zelle',   icon: DollarSign },
+]
+
+function MiniPreview({ item }) {
+  const pa = { x: 165, y: 180, w: 170, h: 240 } // tshirt default (mini)
+  return (
+    <div className="w-24 h-24 rounded-xl bg-black/30 border border-white/10 overflow-hidden flex-shrink-0">
+      <ProductMockup productId={item.productId} color={item.colorHex} showPrintArea={false}>
+        {item.layers?.map(l => {
+          const maxDim = Math.min(200, 240) * l.scale
+          const aspect = l.width / l.height
+          const w = aspect >= 1 ? maxDim : maxDim * aspect
+          const h = aspect >= 1 ? maxDim / aspect : maxDim
+          const cx = 165 + 170 * l.x, cy = 180 + 240 * l.y
+          return (<image key={l.id} href={l.dataUrl} x={cx-w/2} y={cy-h/2} width={w} height={h} transform={`rotate(${l.rotation} ${cx} ${cy})`} preserveAspectRatio="xMidYMid meet"/>)
+        })}
+      </ProductMockup>
+    </div>
+  )
+}
+
+export default function CheckoutPage() {
+  const { items, remove, clear, subtotal, shipping, total } = useCart()
+  const [contact, setContact] = useState({ name: '', email: '', phone: '' })
+  const [method, setMethod] = useState('stripe')
+  const [manualCode, setManualCode] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [confirm, setConfirm] = useState(null) // manual payment confirmation
+  const [error, setError] = useState(null)
+
+  const canPay = items.length > 0 && contact.name && contact.email
+
+  const stripeCheckout = async () => {
+    setError(null); setLoading(true)
+    try {
+      const res = await fetch('/api/checkout/stripe', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ items, contact })
+      })
+      const j = await res.json()
+      if (j.url) { window.location.href = j.url; return }
+      setError(j.error || 'Payment could not be initiated. Please try Venmo / Zelle / Cash App as an alternative.')
+    } catch (e) { setError('Network error, please try again.') }
+    setLoading(false)
+  }
+
+  const manualSubmit = async () => {
+    if (!manualCode.trim()) { setError('Please enter your confirmation number.'); return }
+    setError(null); setLoading(true)
+    try {
+      const res = await fetch('/api/checkout/manual', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ items, contact, method, confirmationCode: manualCode })
+      })
+      const j = await res.json()
+      if (j.orderCode) { setConfirm(j); clear() }
+      else setError(j.error || 'Could not save your order.')
+    } catch (e) { setError('Network error, please try again.') }
+    setLoading(false)
+  }
+
+  const payTo = {
+    venmo: '@ashleyvvhite',
+    cashapp: '$techsnooty',
+    zelle: '714-914-1272',
+  }
+
+  return (
+    <div className="min-h-screen nz-ambient">
+      <NzNav />
+      <div className="pt-28 pb-16 max-w-6xl mx-auto px-5">
+        <div className="mb-8">
+          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Checkout</div>
+          <h1 className="mt-1 text-4xl md:text-5xl font-semibold nz-text-gradient">Almost yours.</h1>
+        </div>
+
+        {items.length === 0 && !confirm && (
+          <div className="nz-card p-10 text-center">
+            <ShoppingBag className="w-10 h-10 mx-auto text-white/40"/>
+            <div className="mt-3 text-lg font-medium">Your cart is empty.</div>
+            <div className="text-white/60 text-sm mt-1">Head to the studio to customize your first piece.</div>
+            <Link href="/studio" className="nz-orange-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm mt-5">Open Designer Studio <ArrowRight className="w-4 h-4"/></Link>
+          </div>
+        )}
+
+        {items.length > 0 && (
+          <div className="grid lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 space-y-4">
+              <div className="nz-card p-5">
+                <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Your Items ({items.length})</div>
+                <div className="space-y-3">
+                  {items.map(it => (
+                    <div key={it.id} className="flex gap-4 p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                      <MiniPreview item={it}/>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-medium truncate">{it.productName}</div>
+                            <div className="text-xs text-white/60 mt-0.5">{it.colorName} · {it.size} · {it.location} · Qty {it.quantity}</div>
+                            <div className="text-xs text-white/50 mt-0.5">{it.rush ? 'Rush' : 'Standard'} · {it.pickup ? 'Local pickup' : 'Ship'} · {it.layers?.length} design{it.layers?.length!==1?'s':''}</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="font-semibold nz-orange-text">${it.quote?.total?.toFixed(2)}</div>
+                            <button onClick={()=>remove(it.id)} className="text-white/40 hover:text-red-400 mt-1" aria-label="remove"><Trash2 className="w-4 h-4"/></button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Contact */}
+              <div className="nz-card p-5">
+                <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Contact info</div>
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <input placeholder="Full name" value={contact.name} onChange={e=>setContact({...contact, name:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+                  <input placeholder="Email" type="email" value={contact.email} onChange={e=>setContact({...contact, email:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+                  <input placeholder="Phone (optional)" value={contact.phone} onChange={e=>setContact({...contact, phone:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+                </div>
+              </div>
+
+              {/* Payment methods */}
+              <div className="nz-card p-5">
+                <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Payment method</div>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                  {METHODS.map(m => (
+                    <button key={m.id} onClick={()=>setMethod(m.id)} className={`nz-tab flex flex-col items-center gap-1 ${method===m.id ? 'active' : ''}`}>
+                      <m.icon className="w-4 h-4"/>
+                      <span className="text-[11px] leading-tight text-center">{m.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <AnimatePresence mode="wait">
+                {method === 'stripe' ? (
+                  <motion.div key="stripe" initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-white/10">
+                    <div className="flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="w-4 h-4 text-[#ff8b3d]"/> Secure checkout via Stripe. Apple Pay & Google Pay appear automatically on supported devices.</div>
+                    <button onClick={stripeCheckout} disabled={!canPay || loading} className="mt-4 nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
+                      {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Redirecting to Stripe…</>) : (<><CreditCard className="w-4 h-4"/>Pay ${total.toFixed(2)} securely</>)}
+                    </button>
+                  </motion.div>
+                ) : (
+                  <motion.div key={method} initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-white/10 space-y-4">
+                    <div className="space-y-1">
+                      <div className="text-sm font-medium">Step 1 — Send <span className="nz-orange-text">${total.toFixed(2)}</span></div>
+                      <div className="text-xs text-white/60">Transfer the exact total to the account below.</div>
+                    </div>
+                    <div className="rounded-xl bg-black/30 border border-white/10 p-4 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-[10px] uppercase tracking-widest text-white/50">{METHODS.find(m=>m.id===method).label}</div>
+                        <div className="text-xl font-semibold mt-1">{payTo[method]}</div>
+                      </div>
+                      <button onClick={()=>{ navigator.clipboard.writeText(payTo[method]); }} className="nz-ghost-btn px-3 py-2 rounded-full text-xs inline-flex items-center gap-1"><Copy className="w-3.5 h-3.5"/>Copy</button>
+                    </div>
+                    <div className="text-sm font-medium">Step 2 — Paste your confirmation number</div>
+                    <input value={manualCode} onChange={e=>setManualCode(e.target.value)} placeholder={`e.g. ${method==='venmo'?'#3412-...':method==='cashapp'?'CA-8Y5...':'Zelle confirmation #'}`} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+                    <button onClick={manualSubmit} disabled={!canPay || loading || !manualCode.trim()} className="nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
+                      {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Submitting…</>) : (<>Submit Order</>)}
+                    </button>
+                    <div className="text-[11px] text-white/45">We'll verify your transfer within 1 business hour and then start production.</div>
+                  </motion.div>
+                )}
+                </AnimatePresence>
+                {error && <div className="mt-3 text-sm text-red-400">{error}</div>}
+              </div>
+            </div>
+
+            <div className="lg:col-span-5">
+              <div className="nz-card p-5 sticky top-24 relative overflow-hidden">
+                <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+                <div className="relative">
+                  <div className="text-xs uppercase tracking-widest text-white/50">Order summary</div>
+                  <div className="mt-4 space-y-2 text-sm">
+                    <div className="flex justify-between text-white/70"><span>Subtotal</span><span>${subtotal.toFixed(2)}</span></div>
+                    <div className="flex justify-between text-white/70"><span>Shipping</span><span>{shipping === 0 ? 'Free (pickup)' : `$${shipping.toFixed(2)}`}</span></div>
+                    <div className="h-px bg-white/10 my-2"/>
+                    <div className="flex justify-between text-lg font-semibold"><span>Total</span><span className="nz-orange-text">${total.toFixed(2)}</span></div>
+                  </div>
+                  <div className="mt-5 grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><Truck className="w-3.5 h-3.5 text-[#ff8b3d]"/>5–7 day turnaround</div>
+                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5 text-[#ff8b3d]"/>Local pickup free</div>
+                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5 text-[#ff8b3d]"/>Secure payments</div>
+                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#ff8b3d]"/>Satisfaction guarantee</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <AnimatePresence>
+          {confirm && (
+            <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 bg-black/80 backdrop-blur-md z-[60] flex items-center justify-center p-5">
+              <motion.div initial={{scale:0.9, y:20, opacity:0}} animate={{scale:1, y:0, opacity:1}} className="nz-card max-w-md w-full p-8 text-center relative overflow-hidden">
+                <div className="nz-orb" style={{width:240,height:240,background:'#ff6b1a',opacity:0.35,top:-80,right:-60}}/>
+                <div className="relative">
+                  <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Check className="w-7 h-7 text-black"/></div>
+                  <div className="text-2xl font-semibold nz-text-gradient">Order received!</div>
+                  <div className="text-white/60 text-sm mt-2">We'll verify your {METHODS.find(m=>m.id===method)?.label} transfer within 1 business hour and email you.</div>
+                  <div className="mt-5 nz-glass rounded-xl p-4"><div className="text-xs uppercase tracking-widest text-white/50">Order number</div><div className="text-3xl font-semibold nz-orange-text mt-1">{confirm.orderCode}</div></div>
+                  <div className="mt-6 flex gap-2">
+                    <Link href="/" className="nz-orange-btn flex-1 py-2.5 rounded-full text-sm text-center">Back to home</Link>
+                    <Link href="/studio" className="nz-ghost-btn flex-1 py-2.5 rounded-full text-sm text-center">Design more</Link>
+                  </div>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+  )
+}
