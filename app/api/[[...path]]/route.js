@@ -513,13 +513,17 @@ async function handleRoute(request, { params }) {
         note: String(body.note || ''),
         imageDataUrl: String(body.imageDataUrl || ''),
         customerId: u?.cid || null,
-        customerEmail: (u?.email || body.email || '').toLowerCase() || null,
-        customerName: u?.name || body.name || null,
+        customerEmail: (u?.email || body.email || '').toLowerCase().trim() || null,
+        customerName: (u?.name || body.name || '').trim() || null,
+        customerPhone: String(body.phone || '').trim() || null,
         status: 'new',
+        quotedPrice: 0,
         createdAt: new Date().toISOString(),
       }
       if (!doc.imageDataUrl) return handleCORS(NextResponse.json({ error: 'Please upload a mockup image.' }, { status: 400 }))
-      if (!doc.customerEmail) return handleCORS(NextResponse.json({ error: 'Email required to submit a custom mockup.' }, { status: 400 }))
+      if (!doc.customerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(doc.customerEmail)) return handleCORS(NextResponse.json({ error: 'A valid email is required so we can send the payment link.' }, { status: 400 }))
+      if (!doc.customerName) return handleCORS(NextResponse.json({ error: 'Please enter your full name.' }, { status: 400 }))
+      if (!doc.customerPhone) return handleCORS(NextResponse.json({ error: 'Please enter your phone number.' }, { status: 400 }))
       await db.collection('custom_mockups').insertOne(doc)
       return handleCORS(NextResponse.json({ ok: true, id: doc.id, status: doc.status }))
     }
@@ -527,6 +531,63 @@ async function handleRoute(request, { params }) {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const raw = await db.collection('custom_mockups').find({}).sort({ createdAt: -1 }).limit(200).toArray()
       return handleCORS(NextResponse.json({ mockups: raw.map(({ _id, ...m }) => m) }))
+    }
+
+    // Admin: update custom mockup (approve, set price, notes)
+    const cmMatch = route.match(/^\/admin\/custom-mockups\/([\w-]+)$/)
+    if (cmMatch && method === 'PUT') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json()
+      const upd = { updatedAt: new Date().toISOString() }
+      if (body.status) upd.status = body.status // new | approved | rejected | paid
+      if (body.quotedPrice !== undefined) upd.quotedPrice = Math.max(0, Number(body.quotedPrice))
+      if (body.adminNotes !== undefined) upd.adminNotes = String(body.adminNotes || '')
+      await db.collection('custom_mockups').updateOne({ id: cmMatch[1] }, { $set: upd })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Admin: send payment link (Stripe) to the guest / customer email
+    const cmPayMatch = route.match(/^\/admin\/custom-mockups\/([\w-]+)\/send-payment-link$/)
+    if (cmPayMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 500 }))
+      const m = await db.collection('custom_mockups').findOne({ id: cmPayMatch[1] })
+      if (!m) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const price = Number(m.quotedPrice || 0)
+      if (!price || price <= 0) return handleCORS(NextResponse.json({ error: 'Set a quoted price first' }, { status: 400 }))
+      if (!m.customerEmail) return handleCORS(NextResponse.json({ error: 'No customer email on file' }, { status: 400 }))
+      const base = process.env.NEXT_PUBLIC_BASE_URL
+      try {
+        const session = await stripe.checkout.sessions.create({
+          mode: 'payment',
+          line_items: [{
+            price_data: {
+              currency: 'usd',
+              product_data: { name: `Nomadz Gear Custom Order (Mockup ${m.id.slice(0,8)})`, description: `${m.productId} · ${m.colorId} · qty ${m.quantity}` },
+              unit_amount: Math.round(price * 100),
+            },
+            quantity: 1,
+          }],
+          customer_email: m.customerEmail,
+          success_url: `${base}/order/success?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${base}/`,
+          metadata: { mockupId: m.id, kind: 'custom_mockup' },
+        })
+        // Email the payment link
+        const bodyHtml = `
+          <p>Hi ${(m.customerName || 'there').split(' ')[0]},</p>
+          <p>Great news — your custom Nomadz Gear order has been approved. Here's your secure payment link:</p>
+          <p><a href="${session.url}" target="_blank" rel="noopener" style="display:inline-block;padding:14px 26px;border-radius:999px;background:#ff6b1a;color:#0a0a0a;text-decoration:none;font-weight:700;">Pay $${price.toFixed(2)} securely</a></p>
+          <p style="word-break:break-all;font-size:12px;"><a href="${session.url}" target="_blank" style="color:#ff6b1a;">${session.url}</a></p>
+          ${m.adminNotes ? `<p style="border-left:3px solid #ff8b3d;padding:8px 12px;background:#fff7f0;margin-top:14px;"><em>${String(m.adminNotes).replace(/</g,'&lt;')}</em></p>` : ''}
+          <p>Reply to this email if you need anything.</p>`
+        const html = wrapHtmlEmail({ subject: 'Your Nomadz Gear payment link', bodyHtml })
+        const emailRes = await sendEmail({ to: m.customerEmail, subject: 'Your Nomadz Gear payment link', html })
+        await db.collection('custom_mockups').updateOne({ id: m.id }, { $set: { status: 'link_sent', stripeSessionId: session.id, paymentLink: session.url, linkSentAt: new Date().toISOString() } })
+        return handleCORS(NextResponse.json({ ok: true, url: session.url, email: emailRes }))
+      } catch (err) {
+        return handleCORS(NextResponse.json({ error: 'Stripe error', detail: err?.message }, { status: 400 }))
+      }
     }
 
     // ----- In-app notifications (admin broadcast / DM to specific customer) -----

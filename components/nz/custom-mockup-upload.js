@@ -15,6 +15,7 @@ export default function CustomMockupUpload() {
   const [note, setNote] = useState('')
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState(null)
 
@@ -34,7 +35,7 @@ export default function CustomMockupUpload() {
     try {
       const r = await fetch('/api/custom-mockups', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ productId, colorId, quantity, note, imageDataUrl: dataUrl, email: email || customer?.email, name: name || customer?.name })
+        body: JSON.stringify({ productId, colorId, quantity, note, imageDataUrl: dataUrl, email: email || customer?.email, name: name || customer?.name, phone: phone || customer?.phone })
       })
       const j = await r.json()
       if (r.ok) {
@@ -90,10 +91,13 @@ export default function CustomMockupUpload() {
         <input type="number" min="1" max="500" value={quantity} onChange={e=>setQuantity(Math.max(1, Math.min(500, parseInt(e.target.value)||1)))} className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
       </div>
       {!customer && (
-        <div className="grid grid-cols-2 gap-2 mb-2">
-          <input value={name} onChange={e=>setName(e.target.value)} placeholder="Your name" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
-          <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
-        </div>
+        <>
+          <div className="grid grid-cols-2 gap-2 mb-2">
+            <input required value={name} onChange={e=>setName(e.target.value)} placeholder="Full name *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
+            <input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
+          </div>
+          <input required type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone number * (for order updates)" className="w-full mb-2 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
+        </>
       )}
       <textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="Notes: size, placement, deadline…" rows={2} className="w-full mb-3 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
 

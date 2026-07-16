@@ -259,6 +259,30 @@ function Home() {
 
       <ReviewsSection/>
 
+      {/* Real product photos showcase */}
+      <section id="products-real" className="py-20 px-5 relative">
+        <div className="max-w-7xl mx-auto">
+          <div className="text-center mb-10">
+            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Available in</div>
+            <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">9 Premium colors</h2>
+            <p className="mt-3 text-white/60 text-sm max-w-xl mx-auto">100% ring-spun cotton. Real Bella+Canvas / Gildan bases — photographed as they arrive in-studio, ready for DTF.</p>
+          </div>
+          <div className="grid md:grid-cols-2 gap-6 items-center">
+            <div className="nz-card p-4 overflow-hidden">
+              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">T-Shirts · 9 colors</div>
+              <img src="/products/real/tshirts-grid.png" alt="Nomadz Gear T-Shirt color options" className="w-full h-auto rounded-xl"/>
+            </div>
+            <div className="nz-card p-4 overflow-hidden">
+              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Canvas Tote Bags · Natural &amp; White</div>
+              <img src="/products/real/totes.png" alt="Nomadz Gear Canvas Tote Bags" className="w-full h-auto rounded-xl"/>
+            </div>
+          </div>
+          <div className="text-center mt-8">
+            <Link href="/studio" className="nz-orange-btn inline-flex items-center gap-2 px-6 py-3 rounded-full">Start designing on real products <ArrowRight className="w-4 h-4"/></Link>
+          </div>
+        </div>
+      </section>
+
       <footer className="border-t border-white/5 py-10">
         <div className="max-w-7xl mx-auto px-5 flex flex-wrap items-center justify-between gap-4 text-sm text-white/50">
           <div className="flex items-center gap-2">

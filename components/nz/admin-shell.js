@@ -1,20 +1,21 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette } from 'lucide-react'
 import { useState } from 'react'
 
 const LINKS = [
-  { href: '/admin/dashboard', label: 'Dashboard',      icon: LayoutDashboard },
-  { href: '/admin/orders',    label: 'Orders',         icon: ShoppingCart },
-  { href: '/admin/customers', label: 'Customers',      icon: Users },
-  { href: '/admin/marketing', label: 'Marketing',      icon: Tag },
-  { href: '/admin/messages',  label: 'Messages Blast', icon: Send },
-  { href: '/admin/reviews',   label: 'Reviews',        icon: Star },
-  { href: '/admin/designs',   label: 'Quote Requests', icon: FileImage },
-  { href: '/admin/chat',      label: 'Live Chat',      icon: MessageCircle },
-  { href: '/admin/gallery',   label: 'Gallery',        icon: ImageIcon },
-  { href: '/admin/settings',  label: 'Settings',       icon: Settings },
+  { href: '/admin/dashboard',       label: 'Dashboard',           icon: LayoutDashboard },
+  { href: '/admin/orders',          label: 'Orders',              icon: ShoppingCart },
+  { href: '/admin/custom-mockups',  label: 'Custom Mockups',      icon: Palette },
+  { href: '/admin/customers',       label: 'Customers',           icon: Users },
+  { href: '/admin/marketing',       label: 'Marketing',           icon: Tag },
+  { href: '/admin/messages',        label: 'Messages Blast',      icon: Send },
+  { href: '/admin/reviews',         label: 'Reviews',             icon: Star },
+  { href: '/admin/designs',         label: 'Quote Requests',      icon: FileImage },
+  { href: '/admin/chat',            label: 'Live Chat',           icon: MessageCircle },
+  { href: '/admin/gallery',         label: 'Gallery',             icon: ImageIcon },
+  { href: '/admin/settings',        label: 'Settings',            icon: Settings },
 ]
 
 export default function AdminShell({ children, user }) {
