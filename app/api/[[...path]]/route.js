@@ -374,6 +374,57 @@ async function handleRoute(request, { params }) {
       return handleCORS(NextResponse.json({ ok: true }))
     }
 
+    // ----- Custom Checkout (PIN-gated) — admin-approved custom pricing -----
+    if (route === '/checkout/custom' && method === 'POST') {
+      const { items = [], contact = {}, customTotal, pin, notes } = await request.json()
+      if (pin !== '3401') return handleCORS(NextResponse.json({ error: 'Invalid PIN' }, { status: 403 }))
+      if (!customTotal || Number(customTotal) <= 0) return handleCORS(NextResponse.json({ error: 'Enter a positive amount' }, { status: 400 }))
+      if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
+      const orderCode = 'NZO-' + Math.random().toString(36).slice(2, 8).toUpperCase()
+      const doc = {
+        id: uuidv4(), code: orderCode, method: 'custom',
+        items, contact, notes: notes || '',
+        totals: { subtotal: Number(customTotal), shipping: 0, total: Number(customTotal) },
+        status: 'pending_admin_approval',
+        createdAt: new Date().toISOString(),
+      }
+      await db.collection('orders').insertOne(doc)
+      return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total }))
+    }
+
+    // ----- Public gallery (Recent Work) -----
+    if (route === '/gallery' && method === 'GET') {
+      const raw = await db.collection('gallery').find({ published: { $ne: false } }).sort({ createdAt: -1 }).limit(60).toArray()
+      return handleCORS(NextResponse.json({ items: raw.map(({ _id, ...g }) => g) }))
+    }
+
+    // ----- Admin gallery mgmt -----
+    if (route === '/admin/gallery' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('gallery').find({}).sort({ createdAt: -1 }).toArray()
+      return handleCORS(NextResponse.json({ items: raw.map(({ _id, ...g }) => g) }))
+    }
+    if (route === '/admin/gallery' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json()
+      const doc = { id: uuidv4(), imageUrl: body.imageUrl, caption: body.caption || '', productType: body.productType || 'tshirt', published: body.published !== false, createdAt: new Date().toISOString() }
+      await db.collection('gallery').insertOne(doc)
+      const { _id, ...clean } = doc
+      return handleCORS(NextResponse.json(clean))
+    }
+    const galDelMatch = route.match(/^\/admin\/gallery\/([\w-]+)$/)
+    if (galDelMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('gallery').deleteOne({ id: galDelMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (galDelMatch && method === 'PUT') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const patch = await request.json()
+      await db.collection('gallery').updateOne({ id: galDelMatch[1] }, { $set: patch })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
     return handleCORS(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))
   } catch (error) {
     console.error('API Error:', error)

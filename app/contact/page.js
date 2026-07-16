@@ -66,7 +66,7 @@ export default function ContactPage() {
             <div className="nz-card p-5">
               <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Reach us</div>
               <div className="space-y-2.5 text-sm">
-                <a href="mailto:hello@nomadzgear.com" className="flex items-center gap-2 hover:text-[#ff8b3d]"><Mail className="w-4 h-4 text-[#ff8b3d]"/>hello@nomadzgear.com</a>
+                <a href="mailto:ashley@nomadzgear.com" className="flex items-center gap-2 hover:text-[#ff8b3d]"><Mail className="w-4 h-4 text-[#ff8b3d]"/>ashley@nomadzgear.com</a>
                 <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 hover:text-[#ff8b3d]"><Instagram className="w-4 h-4 text-[#ff8b3d]"/>@stlmadeco</a>
                 <div className="flex items-center gap-2"><MessageCircle className="w-4 h-4 text-[#ff8b3d]"/>Live chat, bottom right</div>
               </div>

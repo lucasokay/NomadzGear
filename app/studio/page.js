@@ -29,10 +29,11 @@ export default function StudioPage() {
   const [colorId, setColorId] = useState(product.colors[0].id)
   const [size, setSize] = useState(product.sizes[0])
   const [location, setLocation] = useState(product.printLocations[0])
-  const [printSize, setPrintSize] = useState('medium')
+  const [printSize, setPrintSize] = useState('small')
   const [quantity, setQuantity] = useState(1)
   const [rush, setRush] = useState(false)
   const [pickup, setPickup] = useState(true)
+  const [locations, setLocations] = useState(1)  // number of print locations (+$2 each additional)
 
   // Multi-layer artwork
   const [layers, setLayers] = useState([]) // {id, name, dataUrl, natW, natH, x, y, scale, rotation}
@@ -58,7 +59,7 @@ export default function StudioPage() {
 
   const color = product.colors.find(c => c.id === colorId) || product.colors[0]
   const layout = MOCKUP_LAYOUT[productId]
-  const quote = useMemo(() => calcQuote({ productId, quantity, printSizeId: printSize, locations: 1, rush, pickup }), [productId, quantity, printSize, rush, pickup])
+  const quote = useMemo(() => calcQuote({ productId, quantity, printSizeId: printSize, locations, rush, pickup }), [productId, quantity, printSize, locations, rush, pickup])
 
   const fileRef = useRef(null)
   const onFile = (file) => {
@@ -184,7 +185,7 @@ export default function StudioPage() {
       const body = await buildSavePayload()
       const cartItem = {
         productId, productName: product.name, colorId, colorHex: color.hex, colorName: color.name,
-        size, location, printSize, quantity, rush, pickup,
+        size, location, printSize, quantity, rush, pickup, locations,
         layers: body.layers, quote,
       }
       addToCart(cartItem)
@@ -399,6 +400,14 @@ export default function StudioPage() {
 
             <div className="nz-card p-5 space-y-3">
               <label className="flex items-center justify-between cursor-pointer">
+                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Layers className="w-4 h-4 text-[#ff8b3d]"/>Print locations</div><div className="text-xs text-white/50">Each extra location +$2 (front + back etc.)</div></div>
+                <div className="flex items-center gap-2">
+                  <button onClick={()=>setLocations(l=>Math.max(1, l-1))} className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 text-sm">−</button>
+                  <span className="w-6 text-center font-semibold">{locations}</span>
+                  <button onClick={()=>setLocations(l=>Math.min(5, l+1))} className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 text-sm">+</button>
+                </div>
+              </label>
+              <label className="flex items-center justify-between cursor-pointer">
                 <div><div className="text-sm font-medium inline-flex items-center gap-2"><Zap className="w-4 h-4 text-[#ff8b3d]"/>Rush order</div><div className="text-xs text-white/50">2–3 business days · +30%</div></div>
                 <input type="checkbox" checked={rush} onChange={e=>setRush(e.target.checked)} className="w-9 h-5 accent-[#ff6b1a]"/>
               </label>
@@ -421,6 +430,14 @@ export default function StudioPage() {
                   <div>Shipping ${quote.shipping.toFixed(2)}</div>
                   {quote.discountPct > 0 && <div className="text-[#ff8b3d]">-{Math.round(quote.discountPct*100)}% qty discount</div>}
                 </div>
+              </div>
+              {/* Price breakdown */}
+              <div className="mt-3 pt-3 border-t border-white/5 text-[11px] text-white/50 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
+                <div>Base ({product.name.split(' ').slice(-1)[0]})</div><div className="text-right">${quote.basePrice.toFixed(2)}</div>
+                {quote.printFee > 0 && (<><div>{quote.printSize.split(' (')[0]} print size</div><div className="text-right">+${quote.printFee.toFixed(2)}</div></>)}
+                {quote.locFee > 0 && (<><div>{locations - 1} extra location{locations > 2 ? 's' : ''} × $2</div><div className="text-right">+${quote.locFee.toFixed(2)}</div></>)}
+                {rush && (<><div>Rush upcharge</div><div className="text-right">×1.30</div></>)}
+                {quote.discountPct > 0 && (<><div>Quantity discount</div><div className="text-right text-[#ff8b3d]">−{Math.round(quote.discountPct*100)}%</div></>)}
               </div>
               <div className="mt-5 flex gap-2">
                 <button onClick={handleAddToCart} disabled={saving} className="flex-1 nz-orange-btn py-3 rounded-full inline-flex items-center justify-center gap-2">

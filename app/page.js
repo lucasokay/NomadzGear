@@ -5,6 +5,7 @@ import { motion, useScroll, useTransform } from 'framer-motion'
 import { ArrowRight, Upload, Wand2, Zap, ShieldCheck, MapPin, Star, Truck, Package, PaintBucket, Clock, Sparkles } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import ProductMockup from '@/components/nz/product-mockup'
+import RecentWork from '@/components/nz/recent-work'
 import { PRODUCTS } from '@/lib/pricing'
 
 function FloatingProduct({ productId, color, className, delay = 0, rotate = 0 }) {
@@ -124,6 +125,8 @@ function Home() {
       </section>
 
       <ScrollProductRow />
+
+      <RecentWork />
 
       {/* Products */}
       <section id="products" className="relative py-24">
@@ -267,6 +270,7 @@ function Home() {
             <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#ff8b3d] hover:text-white">
               <span className="text-xs">@stlmadeco</span>
             </a>
+            <Link href="/admin/login" className="text-white/30 hover:text-white/60 text-xs">Admin</Link>
           </div>
         </div>
       </footer>

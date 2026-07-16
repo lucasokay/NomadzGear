@@ -12,6 +12,7 @@ const METHODS = [
   { id: 'venmo',   label: 'Venmo',   icon: DollarSign },
   { id: 'cashapp', label: 'Cash App', icon: DollarSign },
   { id: 'zelle',   label: 'Zelle',   icon: DollarSign },
+  { id: 'custom',  label: 'Custom Checkout', icon: ShieldCheck },
 ]
 
 function MiniPreview({ item }) {
@@ -41,6 +42,12 @@ export default function CheckoutPage() {
   const [confirm, setConfirm] = useState(null) // manual payment confirmation
   const [error, setError] = useState(null)
 
+  // Custom Checkout PIN gate
+  const [customUnlocked, setCustomUnlocked] = useState(false)
+  const [customPin, setCustomPin] = useState('')
+  const [customTotal, setCustomTotal] = useState('')
+  const [customNotes, setCustomNotes] = useState('')
+
   const canPay = items.length > 0 && contact.name && contact.email
 
   const stripeCheckout = async () => {
@@ -69,6 +76,25 @@ export default function CheckoutPage() {
       if (j.orderCode) { setConfirm(j); clear() }
       else setError(j.error || 'Could not save your order.')
     } catch (e) { setError('Network error, please try again.') }
+    setLoading(false)
+  }
+
+  const unlockCustom = () => {
+    if (customPin === '3401') { setCustomUnlocked(true); setError(null) }
+    else setError('Wrong PIN.')
+  }
+  const customSubmit = async () => {
+    if (!customTotal || Number(customTotal) <= 0) { setError('Enter a valid custom amount.'); return }
+    setError(null); setLoading(true)
+    try {
+      const res = await fetch('/api/checkout/custom', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ items, contact, customTotal: Number(customTotal), pin: '3401', notes: customNotes })
+      })
+      const j = await res.json()
+      if (j.orderCode) { setConfirm({ ...j, custom: true }); clear() }
+      else setError(j.error || 'Could not submit.')
+    } catch { setError('Network error') }
     setLoading(false)
   }
 
@@ -152,6 +178,40 @@ export default function CheckoutPage() {
                     <button onClick={stripeCheckout} disabled={!canPay || loading} className="mt-4 nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
                       {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Redirecting to Stripe…</>) : (<><CreditCard className="w-4 h-4"/>Pay ${total.toFixed(2)} securely</>)}
                     </button>
+                  </motion.div>
+                ) : method === 'custom' ? (
+                  <motion.div key="custom" initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-[#ff8b3d]/30 space-y-4">
+                    <div className="flex items-start gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#ff8b3d] mt-0.5 flex-shrink-0"/>
+                      <div className="text-xs text-white/70 leading-relaxed">Custom Checkout is a <b>PIN-gated</b> flow for pre-negotiated custom totals. Order goes to <b>Pending admin approval</b> — you'll be contacted once approved.</div>
+                    </div>
+                    {!customUnlocked ? (
+                      <div className="space-y-2">
+                        <div className="text-sm font-medium">Enter 4-digit PIN to unlock</div>
+                        <div className="flex gap-2">
+                          <input type="password" inputMode="numeric" maxLength={4} value={customPin} onChange={e=>setCustomPin(e.target.value.replace(/\D/g,''))} placeholder="PIN" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d] text-center tracking-widest text-lg"/>
+                          <button onClick={unlockCustom} className="nz-orange-btn px-5 py-2.5 rounded-full text-sm">Unlock</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="text-xs uppercase tracking-widest text-[#ff8b3d] inline-flex items-center gap-1"><Check className="w-3 h-3"/> Unlocked</div>
+                        <div>
+                          <label className="text-[11px] uppercase tracking-widest text-white/50">Custom total (USD)</label>
+                          <div className="mt-1 relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/60">$</span>
+                            <input type="number" step="0.01" min="0" value={customTotal} onChange={e=>setCustomTotal(e.target.value)} placeholder="e.g. 275.00" className="w-full pl-7 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-lg outline-none focus:border-[#ff8b3d]"/>
+                          </div>
+                        </div>
+                        <div>
+                          <label className="text-[11px] uppercase tracking-widest text-white/50">Notes (optional)</label>
+                          <textarea value={customNotes} onChange={e=>setCustomNotes(e.target.value)} rows={2} placeholder="Special instructions, invoice reference…" className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]"/>
+                        </div>
+                        <button onClick={customSubmit} disabled={!canPay || loading || !customTotal} className="nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
+                          {loading ? <><Loader2 className="w-4 h-4 animate-spin"/>Submitting…</> : <>Submit for admin approval</>}
+                        </button>
+                      </div>
+                    )}
                   </motion.div>
                 ) : (
                   <motion.div key={method} initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-white/10 space-y-4">
