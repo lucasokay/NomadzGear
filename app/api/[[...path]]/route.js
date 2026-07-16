@@ -4,7 +4,10 @@ import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { calcQuote, PRODUCTS, PRINT_SIZES } from '@/lib/pricing'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
+import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
+import { sendEmail, sendCustomerReply, smtpHealth, wrapHtmlEmail, textToHtml } from '@/lib/mailer'
+import bcrypt from 'bcryptjs'
 
 let client
 let db
@@ -12,8 +15,8 @@ async function connectToMongo() {
   if (!client) {
     client = new MongoClient(process.env.MONGO_URL)
     await client.connect()
-    db = client.db(process.env.DB_NAME || 'nomadz_gear')
   }
+  if (!db) db = client.db(process.env.DB_NAME || 'nomadz_gear')
   return db
 }
 
@@ -37,6 +40,12 @@ async function handleRoute(request, { params }) {
 
   try {
     const db = await connectToMongo()
+
+    // Helper: get current customer (available across all routes)
+    const getCustomer = () => {
+      const token = request.cookies.get(CUSTOMER_COOKIE)?.value
+      return verifyCustomerToken(token)
+    }
 
     if ((route === '/' || route === '/root') && method === 'GET') {
       return handleCORS(NextResponse.json({ message: 'Nomadz Gear API', ok: true }))
@@ -134,6 +143,8 @@ async function handleRoute(request, { params }) {
       const order = {
         id: orderId, code: orderCode, method: 'stripe',
         items, contact,
+        customerId: getCustomer()?.cid || null,
+        customerEmail: (getCustomer()?.email || contact.email || '').toLowerCase() || null,
         totals: { subtotal:+subtotal.toFixed(2), shipping:+shipping.toFixed(2), total:+(subtotal+shipping).toFixed(2) },
         stripeSessionId: session.id,
         status: 'pending_payment',
@@ -179,12 +190,72 @@ async function handleRoute(request, { params }) {
       const doc = {
         id: uuidv4(), code: orderCode, method: pm,
         items, contact, confirmationCode: String(confirmationCode).trim(),
+        customerId: getCustomer()?.cid || null,
+        customerEmail: (getCustomer()?.email || contact.email || '').toLowerCase() || null,
         totals: { subtotal:+subtotal.toFixed(2), shipping:+shipping.toFixed(2), total:+(subtotal+shipping).toFixed(2) },
         status: 'pending_verification',
         createdAt: new Date().toISOString(),
       }
       await db.collection('orders').insertOne(doc)
       return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total }))
+    }
+
+    // ----- Customer Auth (Email/Password) -----
+    if (route === '/auth/register' && method === 'POST') {
+      const body = await request.json()
+      const email = String(body.email || '').trim().toLowerCase()
+      const password = String(body.password || '')
+      const name = String(body.name || '').trim()
+      const phone = String(body.phone || '').trim()
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return handleCORS(NextResponse.json({ error: 'Valid email is required' }, { status: 400 }))
+      if (password.length < 6) return handleCORS(NextResponse.json({ error: 'Password must be at least 6 characters' }, { status: 400 }))
+      if (!name) return handleCORS(NextResponse.json({ error: 'Name is required' }, { status: 400 }))
+      const existing = await db.collection('customers').findOne({ email })
+      if (existing) return handleCORS(NextResponse.json({ error: 'An account with this email already exists' }, { status: 409 }))
+      const passwordHash = await bcrypt.hash(password, 10)
+      const doc = { id: uuidv4(), email, name, phone, passwordHash, createdAt: new Date().toISOString() }
+      await db.collection('customers').insertOne(doc)
+      const token = signCustomerToken({ cid: doc.id, email, name })
+      const res = NextResponse.json({ ok: true, customer: { id: doc.id, email, name, phone } })
+      res.cookies.set(CUSTOMER_COOKIE, token, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 60*60*24*30, path: '/' })
+      return handleCORS(res)
+    }
+
+    if (route === '/auth/login' && method === 'POST') {
+      const body = await request.json()
+      const email = String(body.email || '').trim().toLowerCase()
+      const password = String(body.password || '')
+      if (!email || !password) return handleCORS(NextResponse.json({ error: 'Email and password required' }, { status: 400 }))
+      const user = await db.collection('customers').findOne({ email })
+      if (!user) return handleCORS(NextResponse.json({ error: 'Invalid email or password' }, { status: 401 }))
+      const ok = await bcrypt.compare(password, user.passwordHash || '')
+      if (!ok) return handleCORS(NextResponse.json({ error: 'Invalid email or password' }, { status: 401 }))
+      const token = signCustomerToken({ cid: user.id, email: user.email, name: user.name })
+      const res = NextResponse.json({ ok: true, customer: { id: user.id, email: user.email, name: user.name, phone: user.phone || '' } })
+      res.cookies.set(CUSTOMER_COOKIE, token, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 60*60*24*30, path: '/' })
+      return handleCORS(res)
+    }
+
+    if (route === '/auth/logout' && method === 'POST') {
+      const res = NextResponse.json({ ok: true })
+      res.cookies.set(CUSTOMER_COOKIE, '', { httpOnly: true, secure: true, maxAge: 0, path: '/' })
+      return handleCORS(res)
+    }
+
+    if (route === '/auth/me' && method === 'GET') {
+      const u = getCustomer()
+      if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const user = await db.collection('customers').findOne({ id: u.cid })
+      if (!user) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      return handleCORS(NextResponse.json({ customer: { id: user.id, email: user.email, name: user.name, phone: user.phone || '' } }))
+    }
+
+    // Customer's orders (all) — used by /account
+    if (route === '/auth/orders' && method === 'GET') {
+      const u = getCustomer()
+      if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('orders').find({ $or: [{ customerId: u.cid }, { 'contact.email': u.email }] }).sort({ createdAt: -1 }).limit(100).toArray()
+      return handleCORS(NextResponse.json({ orders: raw.map(({ _id, ...o }) => o) }))
     }
 
     // ----- Admin endpoints -----
@@ -267,15 +338,33 @@ async function handleRoute(request, { params }) {
 
     // ----- Public chat with Gemini AI -----
     if (route === '/chat' && method === 'POST') {
-      const { sessionId, message, image } = await request.json()
+      const { sessionId, message, image, customerEmail, customerName } = await request.json()
       if (!sessionId) return handleCORS(NextResponse.json({ error: 'sessionId required' }, { status: 400 }))
       if (!message && !image) return handleCORS(NextResponse.json({ error: 'message or image required' }, { status: 400 }))
+
+      // Prefer logged-in customer email/name, else fall back to fields provided
+      const authed = getCustomer()
+      const finalEmail = (authed?.email || customerEmail || '').toLowerCase().trim() || null
+      const finalName = authed?.name || customerName || null
 
       // Load / create conversation
       let convo = await db.collection('conversations').findOne({ sessionId })
       if (!convo) {
-        convo = { id: uuidv4(), sessionId, messages: [], createdAt: new Date().toISOString(), status: 'ai', unreadForAdmin: 0 }
+        convo = {
+          id: uuidv4(), sessionId, messages: [],
+          customerId: authed?.cid || null,
+          customerEmail: finalEmail,
+          customerName: finalName,
+          createdAt: new Date().toISOString(), status: 'ai', unreadForAdmin: 0
+        }
         await db.collection('conversations').insertOne(convo)
+      } else if ((finalEmail && !convo.customerEmail) || (finalName && !convo.customerName) || (authed?.cid && !convo.customerId)) {
+        // Backfill contact info as it becomes available
+        const patch = {}
+        if (finalEmail && !convo.customerEmail) patch.customerEmail = finalEmail
+        if (finalName && !convo.customerName) patch.customerName = finalName
+        if (authed?.cid && !convo.customerId) patch.customerId = authed.cid
+        if (Object.keys(patch).length) await db.collection('conversations').updateOne({ sessionId }, { $set: patch })
       }
 
       const userMsg = { role: 'user', content: message || '(image only)', image: image || null, ts: new Date().toISOString() }
@@ -350,19 +439,69 @@ async function handleRoute(request, { params }) {
       return handleCORS(NextResponse.json({ conversations: raw.map(({ _id, ...c }) => c) }))
     }
 
-    // Admin reply as human
+    // Admin reply as human — ALSO sends an email if customer email known
     const convReplyMatch = route.match(/^\/admin\/conversations\/([\w-]+)\/reply$/)
     if (convReplyMatch && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const sid = convReplyMatch[1]
-      const { content } = await request.json()
+      const { content, sendEmailToo = true } = await request.json()
       if (!content?.trim()) return handleCORS(NextResponse.json({ error: 'content required' }, { status: 400 }))
       const msg = { role: 'assistant', content: content.trim(), ts: new Date().toISOString(), fromHuman: true }
+      const convo = await db.collection('conversations').findOne({ sessionId: sid })
+      const setPatch = { status: 'human', lastAt: new Date().toISOString(), unreadForAdmin: 0 }
+      let emailInfo = null
+      const recipient = convo?.customerEmail
+      if (sendEmailToo && recipient) {
+        // Pull most recent user message as "original context"
+        const lastUserMsg = [...(convo.messages || [])].reverse().find(m => m.role === 'user')
+        const originalMessage = lastUserMsg?.content || ''
+        const r = await sendCustomerReply({
+          to: recipient,
+          customerName: convo?.customerName || null,
+          replyText: content.trim(),
+          originalMessage,
+        })
+        emailInfo = r
+        // Annotate the message with delivery status for admin view
+        msg.emailSent = !!r.ok
+        if (!r.ok) msg.emailError = r.error
+      }
       await db.collection('conversations').updateOne(
         { sessionId: sid },
-        { $push: { messages: msg }, $set: { status: 'human', lastAt: new Date().toISOString(), unreadForAdmin: 0 } }
+        { $push: { messages: msg }, $set: setPatch }
       )
+      return handleCORS(NextResponse.json({ ok: true, email: emailInfo }))
+    }
+
+    // Admin set/update customer contact on a conversation
+    const convContactMatch = route.match(/^\/admin\/conversations\/([\w-]+)\/contact$/)
+    if (convContactMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const sid = convContactMatch[1]
+      const { email, name } = await request.json()
+      const patch = {}
+      if (email !== undefined) patch.customerEmail = String(email || '').trim().toLowerCase() || null
+      if (name !== undefined) patch.customerName = String(name || '').trim() || null
+      if (!Object.keys(patch).length) return handleCORS(NextResponse.json({ error: 'nothing to update' }, { status: 400 }))
+      await db.collection('conversations').updateOne({ sessionId: sid }, { $set: patch })
       return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Generic email send by admin (used by order details "Email customer")
+    if (route === '/admin/email/send' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const { to, subject, body, orderCode } = await request.json()
+      if (!to || !subject || !body) return handleCORS(NextResponse.json({ error: 'to, subject and body are required' }, { status: 400 }))
+      const html = wrapHtmlEmail({ subject, bodyHtml: textToHtml(body) + (orderCode ? `<p style="margin-top:14px;font-size:12px;color:#888;">Reference: ${orderCode}</p>` : '') })
+      const r = await sendEmail({ to, subject, html })
+      return handleCORS(NextResponse.json(r, { status: r.ok ? 200 : 500 }))
+    }
+
+    // SMTP health check (admin only)
+    if (route === '/admin/email/health' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const r = await smtpHealth()
+      return handleCORS(NextResponse.json(r))
     }
 
     // Admin mark conversation read
@@ -380,16 +519,63 @@ async function handleRoute(request, { params }) {
       if (pin !== '3401') return handleCORS(NextResponse.json({ error: 'Invalid PIN' }, { status: 403 }))
       if (!customTotal || Number(customTotal) <= 0) return handleCORS(NextResponse.json({ error: 'Enter a positive amount' }, { status: 400 }))
       if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
+      const u = getCustomer()
       const orderCode = 'NZO-' + Math.random().toString(36).slice(2, 8).toUpperCase()
       const doc = {
         id: uuidv4(), code: orderCode, method: 'custom',
         items, contact, notes: notes || '',
+        customerId: u?.cid || null,
+        customerEmail: (u?.email || contact.email || '').toLowerCase() || null,
         totals: { subtotal: Number(customTotal), shipping: 0, total: Number(customTotal) },
         status: 'pending_admin_approval',
         createdAt: new Date().toISOString(),
       }
       await db.collection('orders').insertOne(doc)
       return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total }))
+    }
+
+    // Customer pays for an admin-approved custom order (via Stripe or manual)
+    if (route === '/checkout/custom/pay' && method === 'POST') {
+      const u = getCustomer()
+      if (!u) return handleCORS(NextResponse.json({ error: 'Please sign in to pay' }, { status: 401 }))
+      const { orderId, method: pm, confirmationCode } = await request.json()
+      const order = await db.collection('orders').findOne({ id: orderId, $or: [{ customerId: u.cid }, { customerEmail: u.email }] })
+      if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
+      if (order.status !== 'approved_awaiting_payment') return handleCORS(NextResponse.json({ error: 'Order is not ready for payment' }, { status: 400 }))
+
+      if (pm === 'stripe') {
+        if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 500 }))
+        const base = process.env.NEXT_PUBLIC_BASE_URL
+        try {
+          const session = await stripe.checkout.sessions.create({
+            mode: 'payment',
+            line_items: [{
+              price_data: {
+                currency: 'usd',
+                product_data: { name: `Nomadz Gear Custom Order ${order.code}`, description: 'Admin-approved custom checkout' },
+                unit_amount: Math.round(Number(order.totals.total) * 100),
+              },
+              quantity: 1,
+            }],
+            customer_email: u.email,
+            success_url: `${base}/order/success?session_id={CHECKOUT_SESSION_ID}`,
+            cancel_url: `${base}/account`,
+            metadata: { orderId: order.id, orderCode: order.code, custom: 'true' },
+          })
+          await db.collection('orders').updateOne({ id: order.id }, { $set: { stripeSessionId: session.id, status: 'pending_payment', updatedAt: new Date().toISOString() } })
+          return handleCORS(NextResponse.json({ url: session.url }))
+        } catch (err) {
+          return handleCORS(NextResponse.json({ error: 'Stripe error', detail: err?.message }, { status: 400 }))
+        }
+      }
+
+      if (['venmo','zelle','cashapp'].includes(pm)) {
+        if (!confirmationCode || !String(confirmationCode).trim()) return handleCORS(NextResponse.json({ error: 'Confirmation code required' }, { status: 400 }))
+        await db.collection('orders').updateOne({ id: order.id }, { $set: { method: pm, confirmationCode: String(confirmationCode).trim(), status: 'pending_verification', updatedAt: new Date().toISOString() } })
+        return handleCORS(NextResponse.json({ ok: true, orderCode: order.code, status: 'pending_verification' }))
+      }
+
+      return handleCORS(NextResponse.json({ error: 'Invalid payment method' }, { status: 400 }))
     }
 
     // ----- Public gallery (Recent Work) -----

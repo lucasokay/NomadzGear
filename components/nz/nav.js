@@ -1,13 +1,15 @@
 'use client'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { Menu, X, ShoppingBag, Instagram } from 'lucide-react'
+import { Menu, X, ShoppingBag, Instagram, User, LogIn } from 'lucide-react'
 import { useCart } from '@/lib/cart'
+import { useCustomer } from '@/lib/customer'
 
 export default function NzNav() {
   const [scrolled, setScrolled] = useState(false)
   const [open, setOpen] = useState(false)
   const { count } = useCart()
+  const { customer } = useCustomer()
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20)
     window.addEventListener('scroll', onScroll); onScroll()
@@ -36,6 +38,17 @@ export default function NzNav() {
             <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" aria-label="Instagram" className="nz-ghost-btn rounded-full p-2 hidden sm:inline-flex">
               <Instagram className="w-4 h-4"/>
             </a>
+            {customer ? (
+              <Link href="/account" className="nz-ghost-btn rounded-full px-3 py-2 text-xs inline-flex items-center gap-1.5" title={customer.email}>
+                <User className="w-3.5 h-3.5"/>
+                <span className="hidden sm:inline max-w-[80px] truncate">{customer.name?.split(' ')[0] || 'Account'}</span>
+              </Link>
+            ) : (
+              <Link href="/login" className="nz-ghost-btn rounded-full px-3 py-2 text-xs inline-flex items-center gap-1.5">
+                <LogIn className="w-3.5 h-3.5"/>
+                <span className="hidden sm:inline">Sign in</span>
+              </Link>
+            )}
             <Link href="/checkout" className="relative nz-ghost-btn rounded-full p-2" aria-label="cart">
               <ShoppingBag className="w-4 h-4"/>
               {count > 0 && (<span className="absolute -top-1 -right-1 bg-[#ff6b1a] text-black text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{count}</span>)}
@@ -49,6 +62,11 @@ export default function NzNav() {
         {open && (
           <div className="md:hidden mt-2 nz-glass rounded-2xl p-4 space-y-3">
             {links.map(l => (<Link key={l.href} href={l.href} onClick={()=>setOpen(false)} className="block text-white/80">{l.label}</Link>))}
+            {customer ? (
+              <Link href="/account" onClick={()=>setOpen(false)} className="block text-white/80 inline-flex items-center gap-1"><User className="w-3.5 h-3.5"/>{customer.name || 'My account'}</Link>
+            ) : (
+              <Link href="/login" onClick={()=>setOpen(false)} className="block text-white/80 inline-flex items-center gap-1"><LogIn className="w-3.5 h-3.5"/>Sign in / Create account</Link>
+            )}
             <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="block text-white/80 inline-flex items-center gap-1"><Instagram className="w-3.5 h-3.5"/>@stlmadeco</a>
             <Link href="/studio" onClick={()=>setOpen(false)} className="nz-orange-btn inline-block px-4 py-2 rounded-full text-sm">Start Designing</Link>
           </div>

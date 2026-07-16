@@ -2,12 +2,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Search, Filter, X, User, Mail, Phone, CreditCard, DollarSign, Package, ChevronRight, Copy, ExternalLink, Loader2 } from 'lucide-react'
+import { Search, Filter, X, User, Mail, Phone, CreditCard, DollarSign, Package, ChevronRight, Copy, ExternalLink, Loader2, Check } from 'lucide-react'
 import ProductMockup from '@/components/nz/product-mockup'
 
 const STATUS_STYLES = {
-  pending_payment:      'text-yellow-300 bg-yellow-500/10 border-yellow-500/30',
-  pending_verification: 'text-orange-300 bg-orange-500/10 border-orange-500/30',
+  pending_payment:          'text-yellow-300 bg-yellow-500/10 border-yellow-500/30',
+  pending_verification:     'text-orange-300 bg-orange-500/10 border-orange-500/30',
+  pending_admin_approval:   'text-fuchsia-300 bg-fuchsia-500/10 border-fuchsia-500/30',
+  approved_awaiting_payment:'text-teal-300 bg-teal-500/10 border-teal-500/30',
   paid:                 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
   in_production:        'text-blue-300 bg-blue-500/10 border-blue-500/30',
   ready_for_pickup:     'text-purple-300 bg-purple-500/10 border-purple-500/30',
@@ -16,7 +18,7 @@ const STATUS_STYLES = {
   cancelled:            'text-red-300 bg-red-500/10 border-red-500/30',
   refunded:             'text-pink-300 bg-pink-500/10 border-pink-500/30',
 }
-const STATUSES = ['pending_payment','pending_verification','paid','in_production','ready_for_pickup','shipped','completed','cancelled','refunded']
+const STATUSES = ['pending_payment','pending_verification','pending_admin_approval','approved_awaiting_payment','paid','in_production','ready_for_pickup','shipped','completed','cancelled','refunded']
 
 function OrderPreview({ item }) {
   return (
@@ -121,6 +123,33 @@ export default function OrdersClient({ initialOrders }) {
                 <button onClick={()=>setOpenId(null)}><X className="w-5 h-5"/></button>
               </div>
               <div className="p-6 space-y-6">
+                {/* Custom Checkout Approval CTA */}
+                {open.method === 'custom' && open.status === 'pending_admin_approval' && (
+                  <div className="rounded-2xl p-5 border border-[#ff8b3d]/40 relative overflow-hidden" style={{background:'linear-gradient(135deg,rgba(255,107,26,0.15),rgba(255,139,61,0.05))'}}>
+                    <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+                    <div className="relative">
+                      <div className="text-xs uppercase tracking-widest text-[#ff8b3d]">Custom Offer · Waiting on you</div>
+                      <div className="mt-1 text-lg font-semibold">Customer proposed <span className="nz-orange-text">${(open.totals?.total||0).toFixed(2)}</span></div>
+                      {open.notes && <div className="mt-1 text-sm text-white/70 italic">“{open.notes}”</div>}
+                      <div className="mt-1 text-xs text-white/60">{open.customerEmail || open.contact?.email || '—'}</div>
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <button onClick={()=>setStatus(open.id, 'approved_awaiting_payment')} className="nz-orange-btn px-5 py-2.5 rounded-full text-sm inline-flex items-center gap-1.5">
+                          <Check className="w-4 h-4"/> Approve — Send to customer
+                        </button>
+                        <button onClick={()=>setStatus(open.id, 'cancelled')} className="nz-ghost-btn px-5 py-2.5 rounded-full text-sm inline-flex items-center gap-1.5 border border-red-500/30 text-red-300 hover:bg-red-500/10">
+                          <X className="w-4 h-4"/> Reject
+                        </button>
+                      </div>
+                      <div className="mt-2 text-[11px] text-white/50">Once approved, customer will see it under their account and can pay via Stripe / Venmo / Cash App / Zelle.</div>
+                    </div>
+                  </div>
+                )}
+                {open.method === 'custom' && open.status === 'approved_awaiting_payment' && (
+                  <div className="rounded-2xl p-4 border border-teal-500/30 bg-teal-500/5 text-sm">
+                    <div className="font-medium text-teal-300">Approved · Waiting on customer payment</div>
+                    <div className="text-xs text-white/60 mt-1">Customer can log in at /account and complete payment for ${(open.totals?.total||0).toFixed(2)}.</div>
+                  </div>
+                )}
                 {/* Status changer */}
                 <div>
                   <div className="text-xs uppercase tracking-widest text-white/50 mb-2">Status</div>

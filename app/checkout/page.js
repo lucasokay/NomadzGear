@@ -1,11 +1,12 @@
 'use client'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
-import { CreditCard, ShoppingBag, Trash2, ArrowRight, ShieldCheck, Loader2, Check, Copy, Truck, MapPin, DollarSign } from 'lucide-react'
+import { CreditCard, ShoppingBag, Trash2, ArrowRight, ShieldCheck, Loader2, Check, Copy, Truck, MapPin, DollarSign, LogIn, User } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import ProductMockup from '@/components/nz/product-mockup'
 import { useCart } from '@/lib/cart'
+import { useCustomer } from '@/lib/customer'
 
 const METHODS = [
   { id: 'stripe',  label: 'Card / Apple Pay / Google Pay', icon: CreditCard },
@@ -35,12 +36,24 @@ function MiniPreview({ item }) {
 
 export default function CheckoutPage() {
   const { items, remove, clear, subtotal, shipping, total } = useCart()
+  const { customer } = useCustomer()
   const [contact, setContact] = useState({ name: '', email: '', phone: '' })
   const [method, setMethod] = useState('stripe')
   const [manualCode, setManualCode] = useState('')
   const [loading, setLoading] = useState(false)
   const [confirm, setConfirm] = useState(null) // manual payment confirmation
   const [error, setError] = useState(null)
+
+  // Prefill contact from signed-in customer
+  useEffect(() => {
+    if (customer) {
+      setContact(prev => ({
+        name: prev.name || customer.name || '',
+        email: prev.email || customer.email || '',
+        phone: prev.phone || customer.phone || '',
+      }))
+    }
+  }, [customer])
 
   // Custom Checkout PIN gate
   const [customUnlocked, setCustomUnlocked] = useState(false)
@@ -125,6 +138,27 @@ export default function CheckoutPage() {
         {items.length > 0 && (
           <div className="grid lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 space-y-4">
+              {!customer && (
+                <div className="nz-card p-4 flex flex-wrap items-center justify-between gap-3 border-[#ff8b3d]/30">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><User className="w-4 h-4 text-black"/></div>
+                    <div>
+                      <div className="text-sm font-medium">Sign in for faster checkout & Custom Offers.</div>
+                      <div className="text-xs text-white/60">Save this cart, track orders, and pay approved custom offers.</div>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <Link href={`/login?next=${encodeURIComponent('/checkout')}`} className="nz-orange-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1"><LogIn className="w-3.5 h-3.5"/>Sign in</Link>
+                    <Link href={`/register?next=${encodeURIComponent('/checkout')}`} className="nz-ghost-btn px-4 py-2 rounded-full text-xs">Create account</Link>
+                  </div>
+                </div>
+              )}
+              {customer && (
+                <div className="nz-card p-3 flex items-center gap-3 border-teal-500/30 bg-teal-500/[0.03]">
+                  <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-teal-500/15"><Check className="w-4 h-4 text-teal-300"/></div>
+                  <div className="text-sm">Signed in as <span className="font-medium">{customer.email}</span></div>
+                </div>
+              )}
               <div className="nz-card p-5">
                 <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Your Items ({items.length})</div>
                 <div className="space-y-3">
@@ -183,8 +217,14 @@ export default function CheckoutPage() {
                   <motion.div key="custom" initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-[#ff8b3d]/30 space-y-4">
                     <div className="flex items-start gap-2">
                       <ShieldCheck className="w-4 h-4 text-[#ff8b3d] mt-0.5 flex-shrink-0"/>
-                      <div className="text-xs text-white/70 leading-relaxed">Custom Checkout is a <b>PIN-gated</b> flow for pre-negotiated custom totals. Order goes to <b>Pending admin approval</b> — you'll be contacted once approved.</div>
+                      <div className="text-xs text-white/70 leading-relaxed">Custom Checkout is a <b>PIN-gated</b> flow for pre-negotiated custom totals. Once you submit, admin reviews & approves — you’ll be able to pay from your <Link href="/account" className="text-[#ff8b3d] underline">account</Link>.</div>
                     </div>
+                    {!customer && (
+                      <div className="rounded-lg p-3 bg-yellow-500/10 border border-yellow-500/30 text-xs text-yellow-200">
+                        <b>Sign in required</b> to track & pay approved custom offers.{' '}
+                        <Link href={`/login?next=${encodeURIComponent('/checkout')}`} className="underline">Sign in</Link> or <Link href={`/register?next=${encodeURIComponent('/checkout')}`} className="underline">create account</Link>.
+                      </div>
+                    )}
                     {!customUnlocked ? (
                       <div className="space-y-2">
                         <div className="text-sm font-medium">Enter 4-digit PIN to unlock</div>
@@ -231,7 +271,7 @@ export default function CheckoutPage() {
                     <button onClick={manualSubmit} disabled={!canPay || loading || !manualCode.trim()} className="nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
                       {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Submitting…</>) : (<>Submit Order</>)}
                     </button>
-                    <div className="text-[11px] text-white/45">We'll verify your transfer within 1 business hour and then start production.</div>
+                    <div className="text-[11px] text-white/45">We’ll verify your transfer within 1 business hour and then start production.</div>
                   </motion.div>
                 )}
                 </AnimatePresence>
@@ -269,11 +309,19 @@ export default function CheckoutPage() {
                 <div className="nz-orb" style={{width:240,height:240,background:'#ff6b1a',opacity:0.35,top:-80,right:-60}}/>
                 <div className="relative">
                   <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Check className="w-7 h-7 text-black"/></div>
-                  <div className="text-2xl font-semibold nz-text-gradient">Order received!</div>
-                  <div className="text-white/60 text-sm mt-2">We'll verify your {METHODS.find(m=>m.id===method)?.label} transfer within 1 business hour and email you.</div>
+                  <div className="text-2xl font-semibold nz-text-gradient">{confirm.custom ? 'Custom offer submitted!' : 'Order received!'}</div>
+                  <div className="text-white/60 text-sm mt-2">
+                    {confirm.custom
+                      ? <>We’re reviewing your custom offer. Once approved, you can pay it from your <Link href="/account" className="text-[#ff8b3d] underline">account</Link>.</>
+                      : <>We’ll verify your {METHODS.find(m=>m.id===method)?.label} transfer within 1 business hour and email you.</>
+                    }
+                  </div>
                   <div className="mt-5 nz-glass rounded-xl p-4"><div className="text-xs uppercase tracking-widest text-white/50">Order number</div><div className="text-3xl font-semibold nz-orange-text mt-1">{confirm.orderCode}</div></div>
                   <div className="mt-6 flex gap-2">
-                    <Link href="/" className="nz-orange-btn flex-1 py-2.5 rounded-full text-sm text-center">Back to home</Link>
+                    {confirm.custom
+                      ? <Link href="/account" className="nz-orange-btn flex-1 py-2.5 rounded-full text-sm text-center">Go to my account</Link>
+                      : <Link href="/" className="nz-orange-btn flex-1 py-2.5 rounded-full text-sm text-center">Back to home</Link>
+                    }
                     <Link href="/studio" className="nz-ghost-btn flex-1 py-2.5 rounded-full text-sm text-center">Design more</Link>
                   </div>
                 </div>

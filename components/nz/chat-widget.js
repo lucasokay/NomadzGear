@@ -1,8 +1,9 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { MessageCircle, X, Send, Loader2, Sparkles, Image as ImageIcon, User } from 'lucide-react'
+import { MessageCircle, X, Send, Loader2, Sparkles, Image as ImageIcon, User, Mail, Check } from 'lucide-react'
 import { v4 as uuidv4 } from 'uuid'
+import { useCustomer } from '@/lib/customer'
 
 function ensureSessionId() {
   if (typeof window === 'undefined') return null
@@ -12,27 +13,53 @@ function ensureSessionId() {
 }
 
 export default function ChatWidget() {
+  const { customer } = useCustomer()
   const [open, setOpen] = useState(false)
   const [sessionId, setSessionId] = useState(null)
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [pendingImage, setPendingImage] = useState(null) // { dataUrl, name }
+  const [contact, setContact] = useState({ email: '', name: '' })
+  const [contactSaved, setContactSaved] = useState(false)
   const fileRef = useRef(null)
   const listRef = useRef(null)
 
   useEffect(() => { setSessionId(ensureSessionId()) }, [])
 
+  // Load stored contact locally
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      const raw = localStorage.getItem('nz_chat_contact')
+      if (raw) { const c = JSON.parse(raw); setContact({ email: c.email || '', name: c.name || '' }); if (c.email) setContactSaved(true) }
+    } catch { /* ignore parse errors */ }
+  }, [])
+
+  // If customer is logged in, use their info
+  useEffect(() => {
+    if (customer?.email) {
+      setContact({ email: customer.email, name: customer.name || '' })
+      setContactSaved(true)
+    }
+  }, [customer])
+
   // Load history when opening
   useEffect(() => {
     if (!open || !sessionId) return
     fetch(`/api/chat/${sessionId}`).then(r => r.ok ? r.json() : null).then(j => {
-      if (j?.messages) setMessages(j.messages)
+      if (j?.messages && j.messages.length) setMessages(j.messages)
       else if (messages.length === 0) setMessages([{ role: 'assistant', content: "Hey! \ud83d\udc4b I'm the Nomadz Gear assistant. Ask me about turnaround, pricing, DTF printing — or just say hi.", ts: Date.now() }])
     })
   }, [open, sessionId]) // eslint-disable-line
 
   useEffect(() => { listRef.current?.scrollTo({ top: 999999, behavior: 'smooth' }) }, [messages, open])
+
+  const saveContact = () => {
+    if (!contact.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)) return
+    localStorage.setItem('nz_chat_contact', JSON.stringify(contact))
+    setContactSaved(true)
+  }
 
   const send = async () => {
     if (!input.trim() && !pendingImage) return
@@ -44,7 +71,13 @@ export default function ChatWidget() {
     try {
       const r = await fetch('/api/chat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, message: capturedInput, image: capturedImage?.dataUrl || null }),
+        body: JSON.stringify({
+          sessionId,
+          message: capturedInput,
+          image: capturedImage?.dataUrl || null,
+          customerEmail: contact.email || undefined,
+          customerName: contact.name || undefined,
+        }),
       })
       const j = await r.json()
       if (r.ok && j.reply) setMessages(m => [...m, { role: 'assistant', content: j.reply, ts: Date.now() }])
@@ -75,11 +108,29 @@ export default function ChatWidget() {
                 <img src="/brand/nomadz-logo.png" alt="" className="h-7 w-7"/>
                 <div>
                   <div className="text-sm font-semibold leading-tight">Nomadz Support</div>
-                  <div className="text-[10px] text-[#ff8b3d] uppercase tracking-widest inline-flex items-center gap-1"><Sparkles className="w-2.5 h-2.5"/> AI-powered</div>
+                  <div className="text-[10px] text-[#ff8b3d] uppercase tracking-widest inline-flex items-center gap-1"><Sparkles className="w-2.5 h-2.5"/> AI-powered · Human backup</div>
                 </div>
               </div>
               <button onClick={() => setOpen(false)} className="text-white/60 hover:text-white"><X className="w-4 h-4"/></button>
             </div>
+            {!contactSaved && (
+              <div className="px-4 pt-3 pb-1">
+                <div className="rounded-xl p-3 border border-[#ff8b3d]/30 bg-[#ff6b1a]/10">
+                  <div className="text-xs text-white/80 mb-2">Drop your email so our team can follow up if the AI can’t answer.</div>
+                  <div className="flex gap-1.5">
+                    <input type="email" value={contact.email} onChange={e=>setContact({...contact, email:e.target.value})} placeholder="you@example.com" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[#ff8b3d]"/>
+                    <button onClick={saveContact} disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)} className="nz-orange-btn text-xs rounded-lg px-3 py-1.5 disabled:opacity-40">Save</button>
+                  </div>
+                </div>
+              </div>
+            )}
+            {contactSaved && contact.email && (
+              <div className="px-4 pt-2">
+                <div className="inline-flex items-center gap-1.5 text-[10px] text-teal-300 bg-teal-500/10 border border-teal-500/30 rounded-full px-2 py-0.5">
+                  <Check className="w-2.5 h-2.5"/> {contact.email}
+                </div>
+              </div>
+            )}
             <div ref={listRef} className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.map((m, i) => (
                 <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>

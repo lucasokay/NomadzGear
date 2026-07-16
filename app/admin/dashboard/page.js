@@ -46,6 +46,8 @@ function StatCard({ icon: Icon, label, value, sub, accent }) {
 const STATUS_STYLES = {
   pending_payment:      'text-yellow-300 bg-yellow-500/10 border-yellow-500/30',
   pending_verification: 'text-orange-300 bg-orange-500/10 border-orange-500/30',
+  pending_admin_approval:   'text-fuchsia-300 bg-fuchsia-500/10 border-fuchsia-500/30',
+  approved_awaiting_payment:'text-teal-300 bg-teal-500/10 border-teal-500/30',
   paid:                 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
   in_production:        'text-blue-300 bg-blue-500/10 border-blue-500/30',
   ready_for_pickup:     'text-purple-300 bg-purple-500/10 border-purple-500/30',
