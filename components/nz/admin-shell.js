@@ -1,0 +1,78 @@
+'use client'
+import Link from 'next/link'
+import { usePathname, useRouter } from 'next/navigation'
+import { LayoutDashboard, ShoppingCart, FileImage, Settings, LogOut, ExternalLink, Menu, X } from 'lucide-react'
+import { useState } from 'react'
+
+const LINKS = [
+  { href: '/admin/dashboard', label: 'Dashboard',      icon: LayoutDashboard },
+  { href: '/admin/orders',    label: 'Orders',         icon: ShoppingCart },
+  { href: '/admin/designs',   label: 'Quote Requests', icon: FileImage },
+  { href: '/admin/settings',  label: 'Settings',       icon: Settings },
+]
+
+export default function AdminShell({ children, user }) {
+  const pathname = usePathname()
+  const router = useRouter()
+  const [open, setOpen] = useState(false)
+
+  const logout = async () => {
+    await fetch('/api/admin/logout', { method: 'POST' })
+    router.replace('/admin/login')
+    router.refresh()
+  }
+
+  return (
+    <div className="min-h-screen nz-ambient text-white">
+      {/* Mobile top bar */}
+      <div className="md:hidden fixed top-0 inset-x-0 z-50 nz-glass flex items-center justify-between px-4 py-3">
+        <div className="flex items-center gap-2">
+          <img src="/brand/nomadz-logo.png" alt="" className="h-7 w-7"/>
+          <span className="font-semibold">Admin</span>
+        </div>
+        <button onClick={() => setOpen(!open)}>{open ? <X className="w-5 h-5"/> : <Menu className="w-5 h-5"/>}</button>
+      </div>
+
+      <div className="flex">
+        {/* Sidebar */}
+        <aside className={`fixed md:sticky top-0 left-0 h-screen w-64 nz-glass border-r border-white/5 flex-shrink-0 flex flex-col z-40 transition-transform ${open ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
+          <div className="p-5 border-b border-white/5">
+            <div className="flex items-center gap-2">
+              <img src="/brand/nomadz-logo.png" alt="" className="h-9 w-9" style={{filter:'drop-shadow(0 4px 12px rgba(255,107,26,0.5))'}}/>
+              <div>
+                <div className="font-semibold text-sm leading-tight">Nomadz Gear</div>
+                <div className="text-[10px] uppercase tracking-widest text-[#ff8b3d]">Admin</div>
+              </div>
+            </div>
+          </div>
+          <nav className="flex-1 p-3 space-y-1">
+            {LINKS.map(l => {
+              const active = pathname?.startsWith(l.href)
+              return (
+                <Link key={l.href} href={l.href} onClick={()=>setOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition ${active ? 'bg-[#ff6b1a]/15 text-white border border-[#ff8b3d]/30' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}`}>
+                  <l.icon className="w-4 h-4"/> {l.label}
+                </Link>
+              )
+            })}
+          </nav>
+          <div className="p-3 border-t border-white/5 space-y-1">
+            <Link href="/" target="_blank" className="flex items-center gap-3 px-3 py-2 rounded-lg text-xs text-white/50 hover:text-white hover:bg-white/5">
+              <ExternalLink className="w-3.5 h-3.5"/> View storefront
+            </Link>
+            <button onClick={logout} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs text-white/70 hover:text-red-300 hover:bg-red-500/10">
+              <LogOut className="w-3.5 h-3.5"/> Sign out
+            </button>
+            {user && <div className="px-3 py-2 text-[10px] text-white/40 uppercase tracking-widest">Signed in as {user.u}</div>}
+          </div>
+        </aside>
+
+        {/* Content */}
+        <main className="flex-1 min-w-0 pt-16 md:pt-0">
+          <div className="p-6 md:p-10 max-w-7xl mx-auto">
+            {children}
+          </div>
+        </main>
+      </div>
+    </div>
+  )
+}

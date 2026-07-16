@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { calcQuote, PRODUCTS, PRINT_SIZES } from '@/lib/pricing'
+import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 
 let client
 let db
@@ -183,6 +184,84 @@ async function handleRoute(request, { params }) {
       }
       await db.collection('orders').insertOne(doc)
       return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total }))
+    }
+
+    // ----- Admin endpoints -----
+    // Helper: require admin from cookie
+    const getAdminUser = () => {
+      const token = request.cookies.get(ADMIN_COOKIE)?.value
+      return verifyToken(token)
+    }
+
+    if (route === '/admin/login' && method === 'POST') {
+      const { username, password } = await request.json()
+      if (username !== process.env.ADMIN_USERNAME || password !== process.env.ADMIN_PASSWORD) {
+        return handleCORS(NextResponse.json({ error: 'Invalid credentials' }, { status: 401 }))
+      }
+      const token = signToken({ u: username, role: 'admin' })
+      const res = NextResponse.json({ ok: true, user: { u: username, role: 'admin' } })
+      res.cookies.set(ADMIN_COOKIE, token, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 60*60*24*7, path: '/' })
+      return handleCORS(res)
+    }
+
+    if (route === '/admin/logout' && method === 'POST') {
+      const res = NextResponse.json({ ok: true })
+      res.cookies.set(ADMIN_COOKIE, '', { httpOnly: true, secure: true, maxAge: 0, path: '/' })
+      return handleCORS(res)
+    }
+
+    if (route === '/admin/me' && method === 'GET') {
+      const u = getAdminUser()
+      if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      return handleCORS(NextResponse.json({ user: u }))
+    }
+
+    if (route === '/admin/stats' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const orders = await db.collection('orders').find({}).toArray()
+      const designs = await db.collection('designs').countDocuments()
+      const revPaid = orders.filter(o=>o.status==='paid').reduce((s,o)=>s+(o.totals?.total||0),0)
+      return handleCORS(NextResponse.json({ ordersCount: orders.length, revPaid, designsCount: designs }))
+    }
+
+    // Orders update status
+    const ordMatch = route.match(/^\/admin\/orders\/([\w-]+)$/)
+    if (ordMatch && method === 'PUT') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const id = ordMatch[1]
+      const body = await request.json()
+      const upd = {}
+      if (body.status) upd.status = body.status
+      if (body.internalNotes !== undefined) upd.internalNotes = body.internalNotes
+      if (body.trackingNumber !== undefined) upd.trackingNumber = body.trackingNumber
+      upd.updatedAt = new Date().toISOString()
+      const r = await db.collection('orders').updateOne({ id }, { $set: upd })
+      if (r.matchedCount === 0) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      return handleCORS(NextResponse.json({ ok: true, ...upd }))
+    }
+
+    // Settings
+    if (route === '/admin/settings' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const s = await db.collection('settings').findOne({ id: 'main' })
+      const { _id, ...clean } = s || {}
+      return handleCORS(NextResponse.json(clean))
+    }
+    if (route === '/admin/settings' && method === 'PUT') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json()
+      await db.collection('settings').updateOne({ id: 'main' }, { $set: { id: 'main', ...body, updatedAt: new Date().toISOString() } }, { upsert: true })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Public settings (payment recipients) - used by checkout page
+    if (route === '/settings/public' && method === 'GET') {
+      const s = await db.collection('settings').findOne({ id: 'main' })
+      return handleCORS(NextResponse.json({
+        venmo: s?.venmo || process.env.PAYMENT_VENMO || '@ashleyvvhite',
+        cashapp: s?.cashapp || process.env.PAYMENT_CASHAPP || '$techsnooty',
+        zelle: s?.zelle || process.env.PAYMENT_ZELLE || '714-914-1272',
+      }))
     }
 
     return handleCORS(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))
