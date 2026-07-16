@@ -3,7 +3,7 @@ import { useState, Suspense } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { Mail, Lock, Loader2, ArrowRight, LogIn } from 'lucide-react'
+import { Mail, Lock, Loader2, ArrowRight, LogIn, Eye, EyeOff } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 
 function LoginForm() {
@@ -12,6 +12,7 @@ function LoginForm() {
   const next = params.get('next') || '/account'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPw, setShowPw] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
@@ -51,7 +52,13 @@ function LoginForm() {
               </div>
               <div className="relative">
                 <Lock className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
-                <input type="password" required autoComplete="current-password" minLength={6} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password" className="w-full pl-10 bg-white/5 border border-white/10 rounded-lg px-3 py-3 text-sm outline-none focus:border-[#ff8b3d]"/>
+                <input type={showPw ? 'text' : 'password'} required autoComplete="current-password" minLength={6} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password" className="w-full pl-10 pr-10 bg-white/5 border border-white/10 rounded-lg px-3 py-3 text-sm outline-none focus:border-[#ff8b3d]"/>
+                <button type="button" onClick={()=>setShowPw(s=>!s)} className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 hover:text-white" aria-label={showPw ? 'Hide password' : 'Show password'}>
+                  {showPw ? <EyeOff className="w-4 h-4"/> : <Eye className="w-4 h-4"/>}
+                </button>
+              </div>
+              <div className="flex justify-end -mt-1">
+                <Link href="/forgot-password" className="text-xs text-[#ff8b3d] hover:underline">Forgot password?</Link>
               </div>
               {error && <div className="text-sm text-red-400">{error}</div>}
               <button type="submit" disabled={loading} className="nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2 text-sm font-medium">

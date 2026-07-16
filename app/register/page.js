@@ -3,7 +3,7 @@ import { useState, Suspense } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { Mail, Lock, User, Loader2, ArrowRight, UserPlus } from 'lucide-react'
+import { Mail, Lock, User, Loader2, ArrowRight, UserPlus, Eye, EyeOff, Gift } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 
 function RegisterForm() {
@@ -11,6 +11,7 @@ function RegisterForm() {
   const params = useSearchParams()
   const next = params.get('next') || '/account'
   const [form, setForm] = useState({ name: '', email: '', password: '', phone: '' })
+  const [showPw, setShowPw] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
@@ -44,7 +45,12 @@ function RegisterForm() {
             <h1 className="mt-1 text-3xl font-semibold nz-text-gradient text-center">Create account</h1>
             <p className="text-white/60 text-sm mt-2 text-center">Save designs, track orders, and get custom quotes.</p>
 
-            <form onSubmit={submit} className="mt-7 space-y-3">
+            <div className="mt-5 rounded-xl p-3 border border-[#ff8b3d]/30 bg-[#ff6b1a]/5 flex items-center gap-2">
+              <Gift className="w-4 h-4 text-[#ff8b3d]"/>
+              <div className="text-xs text-white/80">Sign up now and get <b className="nz-orange-text">10% off</b> your first order.</div>
+            </div>
+
+            <form onSubmit={submit} className="mt-5 space-y-3">
               <div className="relative">
                 <User className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
                 <input required autoComplete="name" value={form.name} onChange={e=>setForm({...form, name:e.target.value})} placeholder="Full name" className="w-full pl-10 bg-white/5 border border-white/10 rounded-lg px-3 py-3 text-sm outline-none focus:border-[#ff8b3d]"/>
@@ -55,10 +61,24 @@ function RegisterForm() {
               </div>
               <div className="relative">
                 <Lock className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
-                <input type="password" required autoComplete="new-password" minLength={6} value={form.password} onChange={e=>setForm({...form, password:e.target.value})} placeholder="Password (min 6 chars)" className="w-full pl-10 bg-white/5 border border-white/10 rounded-lg px-3 py-3 text-sm outline-none focus:border-[#ff8b3d]"/>
+                <input type={showPw ? 'text' : 'password'} required autoComplete="new-password" minLength={6} value={form.password} onChange={e=>setForm({...form, password:e.target.value})} placeholder="Password (min 6 chars)" className="w-full pl-10 pr-10 bg-white/5 border border-white/10 rounded-lg px-3 py-3 text-sm outline-none focus:border-[#ff8b3d]"/>
+                <button type="button" onClick={()=>setShowPw(s=>!s)} className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 hover:text-white" aria-label={showPw ? 'Hide password' : 'Show password'}>
+                  {showPw ? <EyeOff className="w-4 h-4"/> : <Eye className="w-4 h-4"/>}
+                </button>
               </div>
               <input type="tel" autoComplete="tel" value={form.phone} onChange={e=>setForm({...form, phone:e.target.value})} placeholder="Phone (optional)" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-3 text-sm outline-none focus:border-[#ff8b3d]"/>
-              {error && <div className="text-sm text-red-400">{error}</div>}
+              {error && (
+                <div className="text-sm text-red-400">
+                  {error}
+                  {error.toLowerCase().includes('already registered') && (
+                    <div className="text-xs mt-1">
+                      <Link href="/login" className="text-[#ff8b3d] underline">Sign in</Link>
+                      {' '}or{' '}
+                      <Link href="/forgot-password" className="text-[#ff8b3d] underline">reset password</Link>.
+                    </div>
+                  )}
+                </div>
+              )}
               <button type="submit" disabled={loading} className="nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2 text-sm font-medium">
                 {loading ? <><Loader2 className="w-4 h-4 animate-spin"/>Creating…</> : <>Create account <ArrowRight className="w-4 h-4"/></>}
               </button>

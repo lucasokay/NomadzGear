@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
-import { CreditCard, ShoppingBag, Trash2, ArrowRight, ShieldCheck, Loader2, Check, Copy, Truck, MapPin, DollarSign, LogIn, User } from 'lucide-react'
+import { CreditCard, ShoppingBag, Trash2, ArrowRight, ShieldCheck, Loader2, Check, Copy, Truck, MapPin, DollarSign, LogIn, User, Tag, X as XIcon } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import ProductMockup from '@/components/nz/product-mockup'
 import { useCart } from '@/lib/cart'
@@ -55,6 +55,40 @@ export default function CheckoutPage() {
     }
   }, [customer])
 
+  // Promo code
+  const [promoCode, setPromoCode] = useState('')
+  const [applied, setApplied] = useState(null) // { code, discountPct, discount, description }
+  const [promoError, setPromoError] = useState(null)
+  const [promoBusy, setPromoBusy] = useState(false)
+
+  const applyPromo = async () => {
+    setPromoError(null)
+    if (!promoCode.trim()) return
+    setPromoBusy(true)
+    try {
+      const r = await fetch('/api/coupons/validate', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ code: promoCode.trim().toUpperCase(), subtotal })
+      })
+      const j = await r.json()
+      if (j.valid) { setApplied(j); setPromoError(null) }
+      else { setApplied(null); setPromoError(j.error || 'Invalid code') }
+    } catch { setPromoError('Network error') }
+    setPromoBusy(false)
+  }
+  const clearPromo = () => { setApplied(null); setPromoCode(''); setPromoError(null) }
+
+  // Re-validate promo when subtotal changes
+  useEffect(() => {
+    if (applied && subtotal > 0) {
+      const discount = +(subtotal * applied.discountPct).toFixed(2)
+      setApplied(prev => prev ? { ...prev, discount } : null)
+    }
+  }, [subtotal]) // eslint-disable-line
+
+  const discount = applied?.discount || 0
+  const grandTotal = Math.max(0, +(subtotal - discount + shipping).toFixed(2))
+
   // Custom Checkout PIN gate
   const [customUnlocked, setCustomUnlocked] = useState(false)
   const [customPin, setCustomPin] = useState('')
@@ -68,7 +102,7 @@ export default function CheckoutPage() {
     try {
       const res = await fetch('/api/checkout/stripe', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ items, contact })
+        body: JSON.stringify({ items, contact, couponCode: applied?.code || null })
       })
       const j = await res.json()
       if (j.url) { window.location.href = j.url; return }
@@ -83,7 +117,7 @@ export default function CheckoutPage() {
     try {
       const res = await fetch('/api/checkout/manual', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ items, contact, method, confirmationCode: manualCode })
+        body: JSON.stringify({ items, contact, method, confirmationCode: manualCode, couponCode: applied?.code || null })
       })
       const j = await res.json()
       if (j.orderCode) { setConfirm(j); clear() }
@@ -210,7 +244,7 @@ export default function CheckoutPage() {
                   <motion.div key="stripe" initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-white/10">
                     <div className="flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="w-4 h-4 text-[#ff8b3d]"/> Secure checkout via Stripe. Apple Pay & Google Pay appear automatically on supported devices.</div>
                     <button onClick={stripeCheckout} disabled={!canPay || loading} className="mt-4 nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
-                      {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Redirecting to Stripe…</>) : (<><CreditCard className="w-4 h-4"/>Pay ${total.toFixed(2)} securely</>)}
+                      {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Redirecting to Stripe…</>) : (<><CreditCard className="w-4 h-4"/>Pay ${grandTotal.toFixed(2)} securely</>)}
                     </button>
                   </motion.div>
                 ) : method === 'custom' ? (
@@ -256,7 +290,7 @@ export default function CheckoutPage() {
                 ) : (
                   <motion.div key={method} initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-white/10 space-y-4">
                     <div className="space-y-1">
-                      <div className="text-sm font-medium">Step 1 — Send <span className="nz-orange-text">${total.toFixed(2)}</span></div>
+                      <div className="text-sm font-medium">Step 1 — Send <span className="nz-orange-text">${grandTotal.toFixed(2)}</span></div>
                       <div className="text-xs text-white/60">Transfer the exact total to the account below.</div>
                     </div>
                     <div className="rounded-xl bg-black/30 border border-white/10 p-4 flex items-center justify-between gap-3">
@@ -286,9 +320,40 @@ export default function CheckoutPage() {
                   <div className="text-xs uppercase tracking-widest text-white/50">Order summary</div>
                   <div className="mt-4 space-y-2 text-sm">
                     <div className="flex justify-between text-white/70"><span>Subtotal</span><span>${subtotal.toFixed(2)}</span></div>
+                    {applied && (
+                      <div className="flex justify-between text-teal-300"><span>{applied.code} · −{Math.round(applied.discountPct*100)}%</span><span>−${discount.toFixed(2)}</span></div>
+                    )}
                     <div className="flex justify-between text-white/70"><span>Shipping</span><span>{shipping === 0 ? 'Free (pickup)' : `$${shipping.toFixed(2)}`}</span></div>
                     <div className="h-px bg-white/10 my-2"/>
-                    <div className="flex justify-between text-lg font-semibold"><span>Total</span><span className="nz-orange-text">${total.toFixed(2)}</span></div>
+                    <div className="flex justify-between text-lg font-semibold"><span>Total</span><span className="nz-orange-text">${grandTotal.toFixed(2)}</span></div>
+                  </div>
+
+                  {/* Promo code */}
+                  <div className="mt-5">
+                    <div className="text-[11px] uppercase tracking-widest text-white/50 mb-2 inline-flex items-center gap-1"><Tag className="w-3 h-3"/>Promo code</div>
+                    {!applied ? (
+                      <div className="flex gap-2">
+                        <input value={promoCode} onChange={e=>setPromoCode(e.target.value.toUpperCase())} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault(); applyPromo()}}} placeholder="e.g. WELCOME10" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d] uppercase tracking-widest"/>
+                        <button onClick={applyPromo} disabled={promoBusy || !promoCode.trim()} className="nz-ghost-btn px-4 py-2 rounded-lg text-xs inline-flex items-center gap-1">
+                          {promoBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : 'Apply'}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between rounded-lg p-3 border border-teal-500/30 bg-teal-500/[0.06]">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-teal-500/20 flex-shrink-0"><Check className="w-4 h-4 text-teal-300"/></div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold truncate">{applied.code}</div>
+                            <div className="text-[11px] text-white/60 truncate">{applied.description}</div>
+                          </div>
+                        </div>
+                        <button onClick={clearPromo} className="text-white/50 hover:text-red-400" aria-label="remove promo"><XIcon className="w-4 h-4"/></button>
+                      </div>
+                    )}
+                    {promoError && <div className="mt-1.5 text-xs text-red-400">{promoError}</div>}
+                    {!applied && !promoError && !customer && (
+                      <div className="mt-1.5 text-[10px] text-white/40">Some codes (like WELCOME10) require sign in.</div>
+                    )}
                   </div>
                   <div className="mt-5 grid grid-cols-2 gap-2 text-[11px]">
                     <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><Truck className="w-3.5 h-3.5 text-[#ff8b3d]"/>5–7 day turnaround</div>

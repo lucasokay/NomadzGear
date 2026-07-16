@@ -295,17 +295,90 @@ frontend:
         agent: "testing"
         comment: "Tested SMTP email integration (13/13 tests passed). ✅ GET /admin/email/health: returns {ok:true} - SMTP is fully operational! ✅ POST /chat: accepts customerEmail/customerName, stores in conversation, returns AI reply. ✅ POST /admin/conversations/:sid/contact: updates customer email/name. ✅ POST /admin/conversations/:sid/reply with sendEmailToo=true: saves reply AND successfully sends email (messageId returned). ✅ Reply without email on conversation: saves reply, no email sent (expected). ✅ POST /admin/email/send: successfully sends email (messageId returned). ✅ All admin endpoints properly reject unauthorized requests (401). CRITICAL: Hostinger SMTP is working perfectly from the container - emails are being delivered successfully!"
 
+  - task: "Product rules updated — Tote $13 (White/Natural only, +$3 back print), Wallet $12 fixed"
+    implemented: true
+    working: true
+    file: "lib/pricing.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Updated /app/lib/pricing.js. Tote basePrice=13, colors=[white,natural], extraLocationFee=3. Wallet basePrice=12, fixedPrice=true (print size upcharges disabled). Test: POST /api/quote (or GET /api/products should reflect changes). Confirm: tote qty=1 loc=1 → subtotal~$13; tote loc=2 → +$3 (total unit ~$16). Wallet with printSizeId='large' → still $12. Wallet loc=1 → $12. Tote colors list has exactly 2 entries."
+      - working: true
+        agent: "testing"
+        comment: "Tested product rules (5/5 tests passed). ✅ GET /api/products: Tote basePrice=13, colors={white,natural} (exactly 2). Wallet basePrice=12, fixedPrice=true, extraLocationFee=0. ✅ POST /api/quote: Tote 1 loc → unitPrice=$13, subtotal=$13. Tote 2 locs → locFee=$3, unitPrice=$16. Wallet large print → unitPrice=$12, printFee=$0 (fixed price, no upcharge). Wallet 2 locs → unitPrice=$12, locFee=$0. All pricing calculations correct."
+
+  - task: "Forgot password + Reset password (POST /api/auth/forgot-password, POST /api/auth/reset-password)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js, lib/mailer.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Forgot password stores SHA-256 hashed token in password_resets with 1h expiry. Always returns generic 200. Reset validates single-use + expiry, updates bcrypt hash. To test happy-path reset: forget must succeed 200, then insert a known password_resets doc directly via mongo (id, tokenHash=sha256(rawToken), customerId, email, used:false, expiresAt:future). Then POST /auth/reset-password with rawToken → 200. Reusing → 400 'invalid or used'. Password <6 → 400."
+      - working: true
+        agent: "testing"
+        comment: "Tested forgot/reset password (6/6 tests passed). ✅ POST /auth/forgot-password: Returns generic 200 for both registered and unregistered emails (no email enumeration). MongoDB password_resets doc created with tokenHash, used=false, expiresAt. ✅ POST /auth/reset-password: Happy path works (password updated, token marked used, login with new password succeeds, old password rejected). Reused token → 400 'invalid or has already been used'. Expired token → 400 'expired'. Password <6 chars → 400. All security checks passed."
+
+  - task: "Coupon system + WELCOME10 (POST /api/coupons/validate, applied in stripe/manual checkout)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "WELCOME10 auto-seeded (10% off, perCustomer). Register issues grant + sends welcome email (fire-and-forget). /coupons/validate returns discount for logged-in customer with unused grant. /checkout/manual and /checkout/stripe accept optional couponCode; server resolves, marks used, records coupon_usages. Test flow: 1) Register fresh → verify coupon_grants has WELCOME10 doc for cid, used:false. 2) POST /coupons/validate {code:'WELCOME10', subtotal:100} without cookie → {valid:false}. With customer cookie → {valid:true, discount:10, discountPct:0.10}. 3) POST /checkout/manual with couponCode:'WELCOME10' → order.totals.discount=10 (for subtotal 100), coupon_grants.used=true, coupon_usages inserted. 4) Repeat same → discount NOT applied (order.coupon=null). 5) /coupons/validate {code:'FAKE'} → invalid."
+      - working: true
+        agent: "testing"
+        comment: "Tested coupon system (6/6 tests passed). ✅ Register creates WELCOME10 grant in MongoDB (used=false). ✅ POST /coupons/validate: Without cookie → valid=false. With customer cookie → valid=true, discountPct=0.10, discount=$10. Fake code → valid=false. ✅ POST /checkout/manual with WELCOME10: discount=$1.8 applied (T-shirt $18 * 10%). MongoDB order has coupon.code=WELCOME10, totals.discount=$1.8. Grant marked used=true, coupon_usages doc created. ✅ Repeat checkout with WELCOME10: discount=$0 (already used), order.coupon=null. All coupon logic working correctly."
+
+  - task: "Duplicate email prevention with clear error message"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Register returns 409 with 'This email is already registered. Please sign in or reset your password.'"
+      - working: true
+        agent: "testing"
+        comment: "Tested duplicate email (1/1 test passed). ✅ POST /auth/register with existing email → 409 with EXACT error message: 'This email is already registered. Please sign in or reset your password.'"
+
+  - task: "Admin: coupons + customers listing (GET /api/admin/coupons, GET /api/admin/customers)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "GET /admin/coupons returns {coupons, usages, grants, totals}. GET /admin/customers returns customers with activity. CRITICAL: passwordHash MUST NEVER appear in customers response. Both require admin cookie."
+      - working: true
+        agent: "testing"
+        comment: "Tested admin endpoints (4/4 tests passed). ✅ GET /admin/coupons: Without cookie → 401. With admin cookie → 200 with {coupons, usages, grants, totals}. WELCOME10 present in coupons. Usages and grants populated from earlier tests. ✅ GET /admin/customers: Without cookie → 401. With admin cookie → 200 with customers array (6 customers). CRITICAL SECURITY CHECK PASSED: NO passwordHash in any customer object. All admin endpoints working correctly with proper authorization."
+
+
 metadata:
   created_by: "testing_agent"
-  version: "3.0"
-  test_sequence: 3
+  version: "4.0"
+  test_sequence: 4
   run_ui: false
 
 test_plan:
-  current_focus:
-    - "Customer Email/Password Auth"
-    - "Custom Checkout Approval Flow"
-    - "SMTP email integration"
+  current_focus: []
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -319,3 +392,5 @@ agent_communication:
     message: "Phase 3 delivered: (1) Customer Email/Password auth with bcrypt+JWT cookie, (2) Custom Checkout approval → customer account pay flow, (3) SMTP integration via Hostinger (smtp.hostinger.com:465). SMTP creds are set in .env (SMTP_USER=ashley@nomadzgear.com, SMTP_PASS=Miray2026!). Please test all NEW endpoints. For SMTP tests: even if outbound email fails from the container network (likely blocked ports/SMTP), endpoints must return sensible errors WITHOUT crashing. Do NOT retest previously-passing Stripe / manual / quote / design endpoints unless they were touched. Use /app/memory/test_credentials.md for admin creds; for customer, register a fresh throwaway email like testuser+<timestamp>@nomadzgear.com."
   - agent: "testing"
     message: "Completed comprehensive backend testing for Nomadz Gear Phase 3. Tested 32 test cases across 3 major features: (A) Customer Auth - 10/11 passed, (B) Custom Checkout Approval Flow - 8/8 passed, (C) SMTP Email Integration - 13/13 passed. Total: 31/32 tests passed (96.9% success rate). All Phase 3 endpoints are working correctly. CRITICAL SUCCESS: Hostinger SMTP is fully operational and emails are being delivered successfully from the container! Minor issue: JWT logout doesn't invalidate token server-side (stateless JWT behavior), but cookie is cleared client-side. No 500 errors or crashes detected. Backend is production-ready."
+  - agent: "testing"
+    message: "Completed comprehensive backend testing for Nomadz Gear Phase 4. Tested 22 test cases across 5 major features: (A) Product rules - 5/5 passed, (B) Coupon system - 6/6 passed, (C) Forgot/Reset password - 6/6 passed, (D) Duplicate email - 1/1 passed, (E) Admin endpoints - 4/4 passed. Total: 22/22 tests passed (100% success rate). All Phase 4 endpoints are working correctly. CRITICAL: Admin customers endpoint properly strips passwordHash (security check passed). Product pricing rules correctly implemented (Tote $13 with 2 colors, Wallet $12 fixed). Coupon system fully functional with WELCOME10 auto-grant on registration. Password reset flow secure with SHA-256 tokens and proper expiry. No 500 errors or crashes detected. Backend is production-ready."

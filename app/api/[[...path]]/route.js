@@ -6,8 +6,9 @@ import { calcQuote, PRODUCTS, PRINT_SIZES } from '@/lib/pricing'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
-import { sendEmail, sendCustomerReply, smtpHealth, wrapHtmlEmail, textToHtml } from '@/lib/mailer'
+import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, smtpHealth, wrapHtmlEmail, textToHtml } from '@/lib/mailer'
 import bcrypt from 'bcryptjs'
+import crypto from 'crypto'
 
 let client
 let db
@@ -18,6 +19,26 @@ async function connectToMongo() {
   }
   if (!db) db = client.db(process.env.DB_NAME || 'nomadz_gear')
   return db
+}
+
+let couponsSeeded = false
+async function ensureDefaultCoupons(db) {
+  if (couponsSeeded) return
+  try {
+    const existing = await db.collection('coupons').findOne({ code: 'WELCOME10' })
+    if (!existing) {
+      await db.collection('coupons').insertOne({
+        id: 'coupon_welcome10',
+        code: 'WELCOME10',
+        discountPct: 0.10,
+        description: '10% off · Welcome gift for new members',
+        perCustomer: true,
+        active: true,
+        createdAt: new Date().toISOString(),
+      })
+    }
+    couponsSeeded = true
+  } catch (e) { /* non-blocking */ }
 }
 
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null
@@ -45,6 +66,46 @@ async function handleRoute(request, { params }) {
     const getCustomer = () => {
       const token = request.cookies.get(CUSTOMER_COOKIE)?.value
       return verifyCustomerToken(token)
+    }
+
+    // Ensure default coupons exist (lazy, idempotent)
+    await ensureDefaultCoupons(db)
+
+    // Helper: validate + resolve a coupon code for a specific subtotal & customer.
+    // Returns { code, discountPct, discount, description, grant } on success, or null.
+    const resolveCoupon = async (rawCode, subtotal) => {
+      const code = String(rawCode || '').trim().toUpperCase()
+      if (!code) return null
+      const coupon = await db.collection('coupons').findOne({ code, active: { $ne: false } })
+      if (!coupon) return null
+      const u = getCustomer()
+      let grant = null
+      if (coupon.perCustomer) {
+        if (!u) return null
+        grant = await db.collection('coupon_grants').findOne({ code, customerId: u.cid })
+        if (!grant || grant.used) return null
+      }
+      const pct = Number(coupon.discountPct || 0)
+      const discount = subtotal > 0 ? +(subtotal * pct).toFixed(2) : 0
+      return { code, discountPct: pct, discount, description: coupon.description || `${Math.round(pct*100)}% off`, grant, customerId: u?.cid || null, customerEmail: u?.email || null }
+    }
+
+    // Helper: mark grant used + write coupon_usages
+    const consumeCoupon = async (resolvedCoupon, orderId) => {
+      if (!resolvedCoupon) return
+      await db.collection('coupon_usages').insertOne({
+        id: uuidv4(),
+        code: resolvedCoupon.code,
+        customerId: resolvedCoupon.customerId,
+        customerEmail: resolvedCoupon.customerEmail,
+        orderId,
+        discountAmount: resolvedCoupon.discount,
+        discountPct: resolvedCoupon.discountPct,
+        usedAt: new Date().toISOString(),
+      })
+      if (resolvedCoupon.grant) {
+        await db.collection('coupon_grants').updateOne({ id: resolvedCoupon.grant.id }, { $set: { used: true, usedAt: new Date().toISOString(), orderId } })
+      }
     }
 
     if ((route === '/' || route === '/root') && method === 'GET') {
@@ -96,13 +157,14 @@ async function handleRoute(request, { params }) {
       const body = await request.json()
       const items = body.items || []
       const contact = body.contact || {}
+      const couponCode = body.couponCode || null
       if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
 
       // Recompute totals server-side
       let subtotal = 0, shipping = 0, allPickup = true
       const line_items = []
       for (const it of items) {
-        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: 1, rush: it.rush, pickup: it.pickup })
+        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: it.locations || 1, rush: it.rush, pickup: it.pickup })
         if (q.error) return handleCORS(NextResponse.json({ error: q.error }, { status: 400 }))
         subtotal += q.subtotal
         if (!it.pickup) { shipping += q.shipping; allPickup = false }
@@ -118,6 +180,24 @@ async function handleRoute(request, { params }) {
           quantity: it.quantity,
         })
       }
+
+      // Resolve coupon → build discount stripe line item (negative not allowed; use Stripe coupon)
+      let resolvedCoupon = null
+      let stripeDiscounts = undefined
+      if (couponCode) {
+        resolvedCoupon = await resolveCoupon(couponCode, subtotal)
+        if (resolvedCoupon) {
+          try {
+            const stripeCoupon = await stripe.coupons.create({
+              percent_off: Math.round(resolvedCoupon.discountPct * 100),
+              duration: 'once',
+              name: `${resolvedCoupon.code} — ${resolvedCoupon.description}`,
+            })
+            stripeDiscounts = [{ coupon: stripeCoupon.id }]
+          } catch (e) { /* if Stripe coupon fails, silently skip discount to not break checkout */ }
+        }
+      }
+
       if (shipping > 0) {
         line_items.push({ price_data: { currency:'usd', product_data:{ name:'Shipping' }, unit_amount: Math.round(shipping*100) }, quantity: 1 })
       }
@@ -130,27 +210,32 @@ async function handleRoute(request, { params }) {
         session = await stripe.checkout.sessions.create({
           mode: 'payment',
           line_items,
+          discounts: stripeDiscounts,
           customer_email: contact.email || undefined,
           success_url: `${base}/order/success?session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${base}/order/cancel`,
-          metadata: { orderId, orderCode, name: contact.name || '', phone: contact.phone || '' },
+          metadata: { orderId, orderCode, name: contact.name || '', phone: contact.phone || '', couponCode: resolvedCoupon?.code || '' },
         })
       } catch (err) {
         console.error('Stripe error:', err?.message)
         return handleCORS(NextResponse.json({ error: 'Stripe rejected the request. Your key may be missing permissions for checkout.sessions:write. Please rotate the key with proper scopes or use an alternate payment method.', detail: err?.message }, { status: 400 }))
       }
 
+      const discount = resolvedCoupon?.discount || 0
+      const total = +(subtotal - discount + shipping).toFixed(2)
       const order = {
         id: orderId, code: orderCode, method: 'stripe',
         items, contact,
         customerId: getCustomer()?.cid || null,
         customerEmail: (getCustomer()?.email || contact.email || '').toLowerCase() || null,
-        totals: { subtotal:+subtotal.toFixed(2), shipping:+shipping.toFixed(2), total:+(subtotal+shipping).toFixed(2) },
+        coupon: resolvedCoupon ? { code: resolvedCoupon.code, discountPct: resolvedCoupon.discountPct, discount } : null,
+        totals: { subtotal:+subtotal.toFixed(2), discount, shipping:+shipping.toFixed(2), total },
         stripeSessionId: session.id,
         status: 'pending_payment',
         createdAt: new Date().toISOString(),
       }
       await db.collection('orders').insertOne(order)
+      if (resolvedCoupon) await consumeCoupon(resolvedCoupon, orderId)
       return handleCORS(NextResponse.json({ url: session.url, orderCode }))
     }
 
@@ -175,29 +260,37 @@ async function handleRoute(request, { params }) {
     // ----- Manual payment (Venmo / Zelle / Cash App) -----
     if (route === '/checkout/manual' && method === 'POST') {
       const body = await request.json()
-      const { items = [], contact = {}, method: pm, confirmationCode } = body
+      const { items = [], contact = {}, method: pm, confirmationCode, couponCode } = body
       if (!['venmo','zelle','cashapp'].includes(pm)) return handleCORS(NextResponse.json({ error: 'Invalid payment method' }, { status: 400 }))
       if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
       if (!confirmationCode || !String(confirmationCode).trim()) return handleCORS(NextResponse.json({ error: 'Confirmation code required' }, { status: 400 }))
 
       let subtotal = 0, shipping = 0
       for (const it of items) {
-        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: 1, rush: it.rush, pickup: it.pickup })
+        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: it.locations || 1, rush: it.rush, pickup: it.pickup })
         subtotal += q.subtotal
         if (!it.pickup) shipping += q.shipping
       }
+
+      const resolvedCoupon = couponCode ? await resolveCoupon(couponCode, subtotal) : null
+      const discount = resolvedCoupon?.discount || 0
+      const total = +(subtotal - discount + shipping).toFixed(2)
+
       const orderCode = genOrderCode()
+      const orderId = uuidv4()
       const doc = {
-        id: uuidv4(), code: orderCode, method: pm,
+        id: orderId, code: orderCode, method: pm,
         items, contact, confirmationCode: String(confirmationCode).trim(),
         customerId: getCustomer()?.cid || null,
         customerEmail: (getCustomer()?.email || contact.email || '').toLowerCase() || null,
-        totals: { subtotal:+subtotal.toFixed(2), shipping:+shipping.toFixed(2), total:+(subtotal+shipping).toFixed(2) },
+        coupon: resolvedCoupon ? { code: resolvedCoupon.code, discountPct: resolvedCoupon.discountPct, discount } : null,
+        totals: { subtotal:+subtotal.toFixed(2), discount, shipping:+shipping.toFixed(2), total },
         status: 'pending_verification',
         createdAt: new Date().toISOString(),
       }
       await db.collection('orders').insertOne(doc)
-      return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total }))
+      if (resolvedCoupon) await consumeCoupon(resolvedCoupon, orderId)
+      return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total, discount }))
     }
 
     // ----- Customer Auth (Email/Password) -----
@@ -207,18 +300,102 @@ async function handleRoute(request, { params }) {
       const password = String(body.password || '')
       const name = String(body.name || '').trim()
       const phone = String(body.phone || '').trim()
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return handleCORS(NextResponse.json({ error: 'Valid email is required' }, { status: 400 }))
-      if (password.length < 6) return handleCORS(NextResponse.json({ error: 'Password must be at least 6 characters' }, { status: 400 }))
-      if (!name) return handleCORS(NextResponse.json({ error: 'Name is required' }, { status: 400 }))
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return handleCORS(NextResponse.json({ error: 'Please enter a valid email address.' }, { status: 400 }))
+      if (password.length < 6) return handleCORS(NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 }))
+      if (!name) return handleCORS(NextResponse.json({ error: 'Name is required.' }, { status: 400 }))
       const existing = await db.collection('customers').findOne({ email })
-      if (existing) return handleCORS(NextResponse.json({ error: 'An account with this email already exists' }, { status: 409 }))
+      if (existing) return handleCORS(NextResponse.json({ error: 'This email is already registered. Please sign in or reset your password.' }, { status: 409 }))
       const passwordHash = await bcrypt.hash(password, 10)
       const doc = { id: uuidv4(), email, name, phone, passwordHash, createdAt: new Date().toISOString() }
       await db.collection('customers').insertOne(doc)
+
+      // Issue a personal WELCOME10 grant (one-time use per customer)
+      try {
+        await db.collection('coupon_grants').insertOne({
+          id: uuidv4(),
+          code: 'WELCOME10',
+          customerId: doc.id,
+          customerEmail: email,
+          used: false,
+          issuedAt: new Date().toISOString(),
+        })
+      } catch (e) { /* non-blocking */ }
+
+      // Fire-and-forget welcome email (do not block signup on SMTP)
+      sendWelcomeEmail({ to: email, customerName: name, couponCode: 'WELCOME10' })
+        .then(r => { if (!r.ok) console.warn('welcome email failed:', r.error) })
+        .catch(err => console.warn('welcome email error:', err?.message))
+
       const token = signCustomerToken({ cid: doc.id, email, name })
       const res = NextResponse.json({ ok: true, customer: { id: doc.id, email, name, phone } })
       res.cookies.set(CUSTOMER_COOKIE, token, { httpOnly: true, secure: true, sameSite: 'lax', maxAge: 60*60*24*30, path: '/' })
       return handleCORS(res)
+    }
+
+    // Forgot password — always returns 200 to avoid email enumeration.
+    if (route === '/auth/forgot-password' && method === 'POST') {
+      const body = await request.json()
+      const email = String(body.email || '').trim().toLowerCase()
+      const generic = { ok: true, message: 'If an account with that email exists, we sent a reset link.' }
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return handleCORS(NextResponse.json(generic))
+      const user = await db.collection('customers').findOne({ email })
+      if (!user) return handleCORS(NextResponse.json(generic))
+      // Invalidate previous unused tokens for this user
+      try { await db.collection('password_resets').updateMany({ customerId: user.id, used: false }, { $set: { used: true, invalidated: true } }) } catch {}
+      const rawToken = crypto.randomBytes(32).toString('base64url')
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex')
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString() // 1 hour
+      await db.collection('password_resets').insertOne({
+        id: uuidv4(), tokenHash, customerId: user.id, email: user.email,
+        used: false, expiresAt, createdAt: new Date().toISOString()
+      })
+      const base = process.env.NEXT_PUBLIC_BASE_URL || ''
+      const link = `${base.replace(/\/$/, '')}/reset-password/${rawToken}`
+      // Fire and forget
+      sendPasswordResetEmail({ to: user.email, customerName: user.name, resetLink: link })
+        .then(r => { if (!r.ok) console.warn('reset email failed:', r.error) })
+        .catch(err => console.warn('reset email error:', err?.message))
+      return handleCORS(NextResponse.json(generic))
+    }
+
+    if (route === '/auth/reset-password' && method === 'POST') {
+      const body = await request.json()
+      const rawToken = String(body.token || '').trim()
+      const newPassword = String(body.password || '')
+      if (!rawToken) return handleCORS(NextResponse.json({ error: 'Missing token' }, { status: 400 }))
+      if (newPassword.length < 6) return handleCORS(NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 }))
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex')
+      const tokenDoc = await db.collection('password_resets').findOne({ tokenHash, used: false })
+      if (!tokenDoc) return handleCORS(NextResponse.json({ error: 'This reset link is invalid or has already been used.' }, { status: 400 }))
+      if (new Date(tokenDoc.expiresAt).getTime() < Date.now()) return handleCORS(NextResponse.json({ error: 'This reset link has expired. Please request a new one.' }, { status: 400 }))
+      const passwordHash = await bcrypt.hash(newPassword, 10)
+      await db.collection('customers').updateOne({ id: tokenDoc.customerId }, { $set: { passwordHash, passwordUpdatedAt: new Date().toISOString() } })
+      await db.collection('password_resets').updateOne({ id: tokenDoc.id }, { $set: { used: true, usedAt: new Date().toISOString() } })
+      return handleCORS(NextResponse.json({ ok: true, message: 'Your password has been reset. You can now sign in.' }))
+    }
+
+    // Validate a coupon (used at checkout). Optional customerId/email for per-customer rules.
+    if (route === '/coupons/validate' && method === 'POST') {
+      const body = await request.json()
+      const code = String(body.code || '').trim().toUpperCase()
+      const subtotal = Number(body.subtotal || 0)
+      if (!code) return handleCORS(NextResponse.json({ valid: false, error: 'Enter a promo code.' }))
+      const coupon = await db.collection('coupons').findOne({ code, active: { $ne: false } })
+      if (!coupon) return handleCORS(NextResponse.json({ valid: false, error: 'This code isn’t valid.' }))
+      const u = getCustomer()
+      // WELCOME10 (and other perCustomer=true coupons) require a matching one-time grant per customer
+      if (coupon.perCustomer) {
+        if (!u) return handleCORS(NextResponse.json({ valid: false, error: 'Please sign in to use this code.' }))
+        const grant = await db.collection('coupon_grants').findOne({ code, customerId: u.cid })
+        if (!grant) return handleCORS(NextResponse.json({ valid: false, error: 'This code isn’t available for your account.' }))
+        if (grant.used) return handleCORS(NextResponse.json({ valid: false, error: 'You’ve already used this code.' }))
+      }
+      const discountPct = Number(coupon.discountPct || 0)
+      const discount = subtotal > 0 ? +(subtotal * discountPct).toFixed(2) : 0
+      return handleCORS(NextResponse.json({
+        valid: true, code, discountPct, discount,
+        description: coupon.description || `${Math.round(discountPct*100)}% off`,
+      }))
     }
 
     if (route === '/auth/login' && method === 'POST') {
@@ -502,6 +679,45 @@ async function handleRoute(request, { params }) {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const r = await smtpHealth()
       return handleCORS(NextResponse.json(r))
+    }
+
+    // Admin: coupons (list + usages)
+    if (route === '/admin/coupons' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const coupons = await db.collection('coupons').find({}).toArray()
+      const usages = await db.collection('coupon_usages').find({}).sort({ usedAt: -1 }).limit(500).toArray()
+      const grants = await db.collection('coupon_grants').find({}).sort({ issuedAt: -1 }).limit(500).toArray()
+      return handleCORS(NextResponse.json({
+        coupons: coupons.map(({ _id, ...c }) => c),
+        usages: usages.map(({ _id, ...u }) => u),
+        grants: grants.map(({ _id, ...g }) => g),
+        totals: {
+          activeCoupons: coupons.filter(c => c.active !== false).length,
+          usageCount: usages.length,
+          totalDiscount: +usages.reduce((s, u) => s + (u.discountAmount || 0), 0).toFixed(2),
+        }
+      }))
+    }
+
+    // Admin: customer list (safe — no passwordHash exposed)
+    if (route === '/admin/customers' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('customers').find({}).sort({ createdAt: -1 }).limit(500).toArray()
+      // Strip passwordHash — never expose
+      const customers = raw.map(({ _id, passwordHash, ...c }) => c)
+      // For each customer, compute basic activity: order count + latest order at
+      const emails = customers.map(c => c.email).filter(Boolean)
+      const ids = customers.map(c => c.id).filter(Boolean)
+      const orderStats = await db.collection('orders').aggregate([
+        { $match: { $or: [{ customerId: { $in: ids } }, { customerEmail: { $in: emails } }] } },
+        { $group: { _id: { $ifNull: ['$customerId', '$customerEmail'] }, orders: { $sum: 1 }, lastAt: { $max: '$createdAt' }, totalSpent: { $sum: '$totals.total' } } }
+      ]).toArray()
+      const stats = Object.fromEntries(orderStats.map(s => [s._id, s]))
+      const enriched = customers.map(c => ({
+        ...c,
+        activity: stats[c.id] || stats[c.email] || { orders: 0, lastAt: null, totalSpent: 0 }
+      }))
+      return handleCORS(NextResponse.json({ customers: enriched }))
     }
 
     // Admin mark conversation read
