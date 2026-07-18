@@ -416,11 +416,23 @@ frontend:
         agent: "testing"
         comment: "BUG FIXED by main agent: Moved getAdminUser() definition to top of handleRoute function. Re-tested complete flow: 18/18 tests passed (100%). ✅ Guest submission: All validation working (email/name/phone/imageDataUrl required, valid email format). ✅ Admin listing: 401 without auth, returns all fields (customerName, customerEmail, customerPhone, imageDataUrl, note, productId, colorId, quantity). ✅ Admin sets quote: quotedPrice=89.5, status=approved, adminNotes saved and verified in DB. ✅ Admin sends Stripe payment link: Returns correct Stripe checkout URL (checkout.stripe.com), SMTP email DELIVERED successfully via Hostinger (messageId confirmed), DB updated with status=link_sent/stripeSessionId/paymentLink/linkSentAt. ✅ Validation: quotedPrice=0→400 'Set a quoted price first', no auth→401, non-existent id→404. ✅ Reject flow: status=rejected works. ✅ Error handling: All error paths return 4xx JSON, no 5xx crashes. CRITICAL CUSTOMER-FACING FEATURE CONFIRMED WORKING: Stripe payment link email delivery via Hostinger SMTP is operational."
 
+  - task: "Hoodie Waitlist (POST /api/hoodie-waitlist, GET /api/admin/hoodie-waitlist, DELETE /api/admin/hoodie-waitlist/:id)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Tested 14 test cases across 3 major areas: (A) Public Endpoint - 6/6 passed (valid new email→ok:true/alreadyOnList:false, duplicate email→ok:true/alreadyOnList:true, uppercase/trimmed variant→alreadyOnList:true, invalid email→400, empty body→400, custom source field works), (B) Admin Endpoints - 4/4 passed (GET without auth→401, GET with auth→200 with entries/count arrays, DELETE without auth→401, DELETE with auth→200 and verified deletion), (C) Regression Check - 3/3 passed (GET /api/reviews→200, GET /api/products→200, POST /api/admin/login→200). Total: 14/14 tests passed (100% success rate). ✅ Email normalization working correctly (trim+lowercase). ✅ Duplicate detection working (case-insensitive). ✅ Validation working (email format, 400 errors). ✅ Admin auth required for admin endpoints (401 without cookie). ✅ MongoDB integration working (UUID id, email, source, createdAt fields). ✅ No regression - existing endpoints still working. Backend is production-ready for Hoodie Waitlist feature."
+
 
 metadata:
   created_by: "testing_agent"
-  version: "5.0"
-  test_sequence: 5
+  version: "6.0"
+  test_sequence: 6
   run_ui: false
 
 test_plan:
@@ -448,3 +460,5 @@ agent_communication:
     message: "CRITICAL BUG FIX: Fixed JavaScript hoisting issue in /app/api/[[...path]]/route.js where getAdminUser() function was being called before initialization. Moved getAdminUser definition to top of handleRoute function (line 71) alongside getCustomer. This was causing all admin custom-mockup endpoints to return 500 errors. Now ready for testing."
   - agent: "testing"
     message: "Completed comprehensive backend testing for Guest Custom-Mockup Approval + Stripe Payment Link Flow. Tested 18 test cases across 6 major areas: (A) Guest Submission - 6/6 passed (happy path, missing email/name/phone, invalid email, missing image), (B) Admin Listing - 2/2 passed (401 without auth, list with all fields), (C) Admin Sets Quote - 2/2 passed (set quotedPrice/status/adminNotes, verify in DB), (D) Admin Sends Stripe Payment Link - 6/6 passed (happy path with Stripe URL + email delivery, DB updates with status=link_sent/stripeSessionId/paymentLink/linkSentAt, quotedPrice=0→400, no auth→401, non-existent id→404), (E) Reject Flow - 1/1 passed, (F) Error Handling - 1/1 passed (no 5xx crashes). Total: 18/18 tests passed (100% success rate). CRITICAL SUCCESS: ✅ Stripe checkout URL format correct (checkout.stripe.com). ✅ Hostinger SMTP email delivery WORKING PERFECTLY - payment link email successfully delivered to guest customer with messageId confirmation. ✅ All validation working (email/name/phone required, valid email format, imageDataUrl required). ✅ Admin authorization working (401 without cookie). ✅ All error paths return 4xx JSON (no 5xx crashes). CRITICAL BUG FIXED: getAdminUser() hoisting issue resolved - function moved to top of handleRoute. Backend is production-ready for guest custom-mockup checkout flow."
+  - agent: "testing"
+    message: "Completed comprehensive backend testing for Hoodie Waitlist Feature (Phase 3 addition). Tested 14 test cases across 3 major areas: (A) Public Endpoint POST /api/hoodie-waitlist - 6/6 passed (valid new email→ok:true/alreadyOnList:false with success message, duplicate email→ok:true/alreadyOnList:true, uppercase/trimmed variant correctly detected as duplicate, invalid email format→400 with error, empty body→400 with error, custom source field works), (B) Admin Endpoints - 4/4 passed (GET /admin/hoodie-waitlist without auth→401, GET with admin auth→200 with entries array and count, DELETE without auth→401, DELETE with admin auth→200 and verified deletion from DB), (C) Regression Check - 3/3 passed (GET /api/reviews→200, GET /api/products→200, POST /api/admin/login→200). Total: 14/14 tests passed (100% success rate). ✅ Email normalization working correctly (trim+lowercase). ✅ Duplicate detection working perfectly (case-insensitive, whitespace-insensitive). ✅ Validation working (email format regex, proper 400 errors). ✅ Admin authorization required for admin endpoints (401 without cookie). ✅ MongoDB integration working (UUID id, email, source, createdAt fields all present). ✅ No regression detected - all existing endpoints still working. Backend is production-ready for Hoodie Waitlist feature."

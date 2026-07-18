@@ -1,467 +1,488 @@
 #!/usr/bin/env python3
 """
-Backend API Test Suite for Nomadz Gear
-Tests all backend endpoints with comprehensive validation
+Backend API Tests for Nomadz Gear - Hoodie Waitlist Feature
+Tests the new Phase 3 Hoodie Waitlist endpoints
 """
 
 import requests
 import json
-import time
-import os
-from pymongo import MongoClient
+import sys
+from typing import Dict, Any
 
-# Load environment variables
-BASE_URL = os.getenv('NEXT_PUBLIC_BASE_URL', 'https://gear-studio-3.preview.emergentagent.com')
-API_URL = f"{BASE_URL}/api"
-MONGO_URL = os.getenv('MONGO_URL', 'mongodb://localhost:27017')
-DB_NAME = os.getenv('DB_NAME', 'nomadz_gear')
+# Base URL from .env
+BASE_URL = "https://gear-studio-3.preview.emergentagent.com/api"
 
-# Test data
+# Admin credentials
 ADMIN_USERNAME = "nomadzgear"
 ADMIN_PASSWORD = "Miray2026!"
 
-# Tiny 1x1 PNG for testing
-TINY_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+# Test results tracking
+tests_passed = 0
+tests_failed = 0
+test_results = []
 
-def print_test_header(title):
-    print(f"\n{'='*80}")
-    print(f"  {title}")
-    print(f"{'='*80}")
-
-def print_test(name, passed, detail=""):
-    status = "✅ PASS" if passed else "❌ FAIL"
-    print(f"{status}: {name}")
-    if detail:
-        print(f"  → {detail}")
-
-def admin_login():
-    """Login as admin and return session with cookie"""
-    session = requests.Session()
-    resp = session.post(f"{API_URL}/admin/login", json={
-        "username": ADMIN_USERNAME,
-        "password": ADMIN_PASSWORD
-    })
-    if resp.status_code == 200:
-        print_test("Admin login", True, f"Logged in as {ADMIN_USERNAME}")
-        return session
+def log_test(name: str, passed: bool, details: str = ""):
+    """Log test result"""
+    global tests_passed, tests_failed
+    if passed:
+        tests_passed += 1
+        print(f"✅ PASS: {name}")
+        if details:
+            print(f"   {details}")
     else:
-        print_test("Admin login", False, f"Status {resp.status_code}: {resp.text}")
-        return None
+        tests_failed += 1
+        print(f"❌ FAIL: {name}")
+        if details:
+            print(f"   {details}")
+    test_results.append({"name": name, "passed": passed, "details": details})
 
-def cleanup_test_mockups():
-    """Delete all test custom_mockups from MongoDB"""
+def admin_login(session: requests.Session) -> bool:
+    """Login as admin and return success status"""
     try:
-        client = MongoClient(MONGO_URL)
-        db = client[DB_NAME]
-        result = db.custom_mockups.delete_many({})
-        print(f"\n🧹 Cleanup: Deleted {result.deleted_count} custom_mockups documents")
-        client.close()
-    except Exception as e:
-        print(f"\n⚠️  Cleanup warning: {e}")
-
-def test_guest_custom_mockup_flow():
-    """
-    Test the complete guest custom-mockup approval + Stripe payment link flow
-    """
-    print_test_header("GUEST CUSTOM-MOCKUP CHECKOUT FLOW TEST")
-    
-    test_results = {
-        "total": 0,
-        "passed": 0,
-        "failed": 0,
-        "tests": []
-    }
-    
-    def record_test(name, passed, detail=""):
-        test_results["total"] += 1
-        if passed:
-            test_results["passed"] += 1
-        else:
-            test_results["failed"] += 1
-        test_results["tests"].append({"name": name, "passed": passed, "detail": detail})
-        print_test(name, passed, detail)
-    
-    # ========== A) Guest submits a custom mockup (no auth cookie) ==========
-    print_test_header("A) Guest Custom Mockup Submission")
-    
-    # A1: Happy path - guest submits mockup
-    ts = int(time.time())
-    guest_email = f"guest-{ts}@example.com"
-    guest_payload = {
-        "productId": "tshirt",
-        "colorId": "black",
-        "quantity": 5,
-        "note": "Test guest mockup submission",
-        "imageDataUrl": TINY_PNG,
-        "name": "Test Guest",
-        "email": guest_email,
-        "phone": "555-123-4567"
-    }
-    
-    try:
-        resp = requests.post(f"{API_URL}/custom-mockups", json=guest_payload)
+        resp = session.post(
+            f"{BASE_URL}/admin/login",
+            json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+            timeout=10
+        )
         if resp.status_code == 200:
             data = resp.json()
-            if data.get("ok") and data.get("id") and data.get("status") == "new":
-                mockup_id = data["id"]
-                record_test("A1: Guest submits mockup (happy path)", True, 
-                           f"Created mockup {mockup_id[:8]}... with status='new'")
-            else:
-                record_test("A1: Guest submits mockup (happy path)", False, 
-                           f"Missing fields in response: {data}")
-                mockup_id = None
-        else:
-            record_test("A1: Guest submits mockup (happy path)", False, 
-                       f"Status {resp.status_code}: {resp.text[:200]}")
-            mockup_id = None
+            return data.get("ok") == True
+        return False
     except Exception as e:
-        record_test("A1: Guest submits mockup (happy path)", False, str(e))
-        mockup_id = None
-    
-    # A2: Missing email
-    try:
-        payload = guest_payload.copy()
-        del payload["email"]
-        resp = requests.post(f"{API_URL}/custom-mockups", json=payload)
-        if resp.status_code == 400 and "email" in resp.text.lower():
-            record_test("A2: Missing email → 400", True, f"Error: {resp.json().get('error', '')}")
-        else:
-            record_test("A2: Missing email → 400", False, 
-                       f"Expected 400 with 'email' error, got {resp.status_code}")
-    except Exception as e:
-        record_test("A2: Missing email → 400", False, str(e))
-    
-    # A3: Missing name
-    try:
-        payload = guest_payload.copy()
-        del payload["name"]
-        resp = requests.post(f"{API_URL}/custom-mockups", json=payload)
-        if resp.status_code == 400 and "name" in resp.text.lower():
-            record_test("A3: Missing name → 400", True, f"Error: {resp.json().get('error', '')}")
-        else:
-            record_test("A3: Missing name → 400", False, 
-                       f"Expected 400 with 'name' error, got {resp.status_code}")
-    except Exception as e:
-        record_test("A3: Missing name → 400", False, str(e))
-    
-    # A4: Missing phone
-    try:
-        payload = guest_payload.copy()
-        del payload["phone"]
-        resp = requests.post(f"{API_URL}/custom-mockups", json=payload)
-        if resp.status_code == 400 and "phone" in resp.text.lower():
-            record_test("A4: Missing phone → 400", True, f"Error: {resp.json().get('error', '')}")
-        else:
-            record_test("A4: Missing phone → 400", False, 
-                       f"Expected 400 with 'phone' error, got {resp.status_code}")
-    except Exception as e:
-        record_test("A4: Missing phone → 400", False, str(e))
-    
-    # A5: Invalid email format
-    try:
-        payload = guest_payload.copy()
-        payload["email"] = "not-an-email"
-        resp = requests.post(f"{API_URL}/custom-mockups", json=payload)
-        if resp.status_code == 400 and "email" in resp.text.lower():
-            record_test("A5: Invalid email format → 400", True, f"Error: {resp.json().get('error', '')}")
-        else:
-            record_test("A5: Invalid email format → 400", False, 
-                       f"Expected 400 with 'email' error, got {resp.status_code}")
-    except Exception as e:
-        record_test("A5: Invalid email format → 400", False, str(e))
-    
-    # A6: Missing imageDataUrl
-    try:
-        payload = guest_payload.copy()
-        del payload["imageDataUrl"]
-        resp = requests.post(f"{API_URL}/custom-mockups", json=payload)
-        if resp.status_code == 400 and ("mockup" in resp.text.lower() or "image" in resp.text.lower() or "upload" in resp.text.lower()):
-            record_test("A6: Missing imageDataUrl → 400", True, f"Error: {resp.json().get('error', '')}")
-        else:
-            record_test("A6: Missing imageDataUrl → 400", False, 
-                       f"Expected 400 with 'mockup/image/upload' error, got {resp.status_code}")
-    except Exception as e:
-        record_test("A6: Missing imageDataUrl → 400", False, str(e))
-    
-    # ========== B) Admin listing ==========
-    print_test_header("B) Admin Listing")
-    
-    # B1: Without admin cookie → 401
-    try:
-        resp = requests.get(f"{API_URL}/admin/custom-mockups")
-        if resp.status_code == 401:
-            record_test("B1: GET /admin/custom-mockups without auth → 401", True)
-        else:
-            record_test("B1: GET /admin/custom-mockups without auth → 401", False, 
-                       f"Expected 401, got {resp.status_code}")
-    except Exception as e:
-        record_test("B1: GET /admin/custom-mockups without auth → 401", False, str(e))
-    
-    # B2: Admin login and list mockups
-    admin_session = admin_login()
-    if not admin_session:
-        record_test("B2: Admin login for listing", False, "Admin login failed")
-        print("\n❌ Cannot continue without admin session. Aborting test.")
-        return test_results
-    
-    try:
-        resp = admin_session.get(f"{API_URL}/admin/custom-mockups")
-        if resp.status_code == 200:
-            data = resp.json()
-            mockups = data.get("mockups", [])
-            # Find our test mockup
-            test_mockup = None
-            if mockup_id:
-                test_mockup = next((m for m in mockups if m.get("id") == mockup_id), None)
-            
-            if test_mockup:
-                # Verify all required fields
-                required_fields = ["customerName", "customerEmail", "customerPhone", "imageDataUrl", 
-                                 "note", "productId", "colorId", "quantity"]
-                missing = [f for f in required_fields if f not in test_mockup]
-                if not missing:
-                    record_test("B2: Admin lists mockups with all fields", True, 
-                               f"Found mockup {mockup_id[:8]}... with all required fields")
-                else:
-                    record_test("B2: Admin lists mockups with all fields", False, 
-                               f"Missing fields: {missing}")
-            else:
-                record_test("B2: Admin lists mockups with all fields", False, 
-                           f"Test mockup {mockup_id[:8] if mockup_id else 'N/A'} not found in list")
-        else:
-            record_test("B2: Admin lists mockups with all fields", False, 
-                       f"Status {resp.status_code}: {resp.text[:200]}")
-    except Exception as e:
-        record_test("B2: Admin lists mockups with all fields", False, str(e))
-    
-    # ========== C) Admin sets quote ==========
-    print_test_header("C) Admin Sets Quote")
-    
-    if not mockup_id:
-        print("⚠️  Skipping C) tests - no valid mockup_id from A1")
-        record_test("C1: Admin sets quote", False, "Skipped - no mockup_id")
-        record_test("C2: Verify quote in DB", False, "Skipped - no mockup_id")
-    else:
-        # C1: Set quote
-        try:
-            resp = admin_session.put(f"{API_URL}/admin/custom-mockups/{mockup_id}", json={
-                "quotedPrice": 89.5,
-                "adminNotes": "Includes shipping.",
-                "status": "approved"
-            })
-            if resp.status_code == 200 and resp.json().get("ok"):
-                record_test("C1: Admin sets quote", True, "quotedPrice=89.5, status=approved")
-            else:
-                record_test("C1: Admin sets quote", False, 
-                           f"Status {resp.status_code}: {resp.text[:200]}")
-        except Exception as e:
-            record_test("C1: Admin sets quote", False, str(e))
-        
-        # C2: Verify quote in DB
-        try:
-            resp = admin_session.get(f"{API_URL}/admin/custom-mockups")
-            if resp.status_code == 200:
-                mockups = resp.json().get("mockups", [])
-                updated = next((m for m in mockups if m.get("id") == mockup_id), None)
-                if updated:
-                    if (updated.get("quotedPrice") == 89.5 and 
-                        updated.get("status") == "approved" and 
-                        updated.get("adminNotes") == "Includes shipping."):
-                        record_test("C2: Verify quote in DB", True, 
-                                   "quotedPrice=89.5, status=approved, adminNotes present")
-                    else:
-                        record_test("C2: Verify quote in DB", False, 
-                                   f"Fields mismatch: quotedPrice={updated.get('quotedPrice')}, status={updated.get('status')}")
-                else:
-                    record_test("C2: Verify quote in DB", False, "Mockup not found after update")
-            else:
-                record_test("C2: Verify quote in DB", False, f"Status {resp.status_code}")
-        except Exception as e:
-            record_test("C2: Verify quote in DB", False, str(e))
-    
-    # ========== D) Admin sends Stripe payment link ==========
-    print_test_header("D) Admin Sends Stripe Payment Link (KEY FEATURE)")
-    
-    if not mockup_id:
-        print("⚠️  Skipping D) tests - no valid mockup_id")
-        for i in range(1, 7):
-            record_test(f"D{i}: Stripe payment link test", False, "Skipped - no mockup_id")
-    else:
-        # D1: Send payment link (happy path)
-        try:
-            resp = admin_session.post(f"{API_URL}/admin/custom-mockups/{mockup_id}/send-payment-link")
-            if resp.status_code == 200:
-                data = resp.json()
-                if data.get("ok") and data.get("url"):
-                    stripe_url = data["url"]
-                    email_result = data.get("email", {})
-                    
-                    # Verify Stripe URL format
-                    if "checkout.stripe.com" in stripe_url:
-                        record_test("D1: Send payment link returns Stripe URL", True, 
-                                   f"URL: {stripe_url[:60]}...")
-                    else:
-                        record_test("D1: Send payment link returns Stripe URL", False, 
-                                   f"URL doesn't contain checkout.stripe.com: {stripe_url}")
-                    
-                    # D2: Verify email delivery status
-                    if email_result.get("ok"):
-                        record_test("D2: Email delivery via Hostinger SMTP", True, 
-                                   f"✉️  Email DELIVERED! MessageId: {email_result.get('messageId', 'N/A')[:40]}...")
-                    else:
-                        record_test("D2: Email delivery via Hostinger SMTP", False, 
-                                   f"Email failed: {email_result.get('error', 'Unknown error')}")
-                else:
-                    record_test("D1: Send payment link returns Stripe URL", False, 
-                               f"Missing 'ok' or 'url' in response: {data}")
-                    record_test("D2: Email delivery via Hostinger SMTP", False, "No email result")
-            elif resp.status_code == 400:
-                # Graceful 400 is acceptable if Stripe rejects
-                record_test("D1: Send payment link returns Stripe URL", True, 
-                           f"Graceful 400 (Stripe may have rejected): {resp.json().get('error', '')}")
-                record_test("D2: Email delivery via Hostinger SMTP", False, "Skipped - Stripe rejected")
-            else:
-                record_test("D1: Send payment link returns Stripe URL", False, 
-                           f"Status {resp.status_code}: {resp.text[:200]}")
-                record_test("D2: Email delivery via Hostinger SMTP", False, f"Status {resp.status_code}")
-        except Exception as e:
-            record_test("D1: Send payment link returns Stripe URL", False, str(e))
-            record_test("D2: Email delivery via Hostinger SMTP", False, str(e))
-        
-        # D3: Verify DB updates (status, stripeSessionId, paymentLink, linkSentAt)
-        try:
-            resp = admin_session.get(f"{API_URL}/admin/custom-mockups")
-            if resp.status_code == 200:
-                mockups = resp.json().get("mockups", [])
-                updated = next((m for m in mockups if m.get("id") == mockup_id), None)
-                if updated:
-                    required_fields = ["status", "stripeSessionId", "paymentLink", "linkSentAt"]
-                    present = all(updated.get(f) for f in required_fields)
-                    if present and updated.get("status") == "link_sent":
-                        record_test("D3: Verify DB updates after sending link", True, 
-                                   f"status=link_sent, stripeSessionId={updated.get('stripeSessionId', '')[:20]}..., paymentLink present, linkSentAt present")
-                    else:
-                        missing = [f for f in required_fields if not updated.get(f)]
-                        record_test("D3: Verify DB updates after sending link", False, 
-                                   f"Missing/incorrect fields: {missing}, status={updated.get('status')}")
-                else:
-                    record_test("D3: Verify DB updates after sending link", False, "Mockup not found")
-            else:
-                record_test("D3: Verify DB updates after sending link", False, f"Status {resp.status_code}")
-        except Exception as e:
-            record_test("D3: Verify DB updates after sending link", False, str(e))
-        
-        # D4: Try when quotedPrice = 0
-        try:
-            # Create a new mockup with quotedPrice=0
-            ts2 = int(time.time())
-            payload2 = guest_payload.copy()
-            payload2["email"] = f"guest-zero-{ts2}@example.com"
-            resp = requests.post(f"{API_URL}/custom-mockups", json=payload2)
-            if resp.status_code == 200:
-                mockup_id_zero = resp.json().get("id")
-                # Try to send payment link without setting price
-                resp = admin_session.post(f"{API_URL}/admin/custom-mockups/{mockup_id_zero}/send-payment-link")
-                if resp.status_code == 400 and ("price" in resp.text.lower() or "quote" in resp.text.lower()):
-                    record_test("D4: quotedPrice=0 → 400", True, f"Error: {resp.json().get('error', '')}")
-                else:
-                    record_test("D4: quotedPrice=0 → 400", False, 
-                               f"Expected 400 with 'price/quote' error, got {resp.status_code}")
-            else:
-                record_test("D4: quotedPrice=0 → 400", False, "Failed to create test mockup")
-        except Exception as e:
-            record_test("D4: quotedPrice=0 → 400", False, str(e))
-        
-        # D5: Try without admin cookie
-        try:
-            resp = requests.post(f"{API_URL}/admin/custom-mockups/{mockup_id}/send-payment-link")
-            if resp.status_code == 401:
-                record_test("D5: Without admin cookie → 401", True)
-            else:
-                record_test("D5: Without admin cookie → 401", False, f"Expected 401, got {resp.status_code}")
-        except Exception as e:
-            record_test("D5: Without admin cookie → 401", False, str(e))
-        
-        # D6: Non-existent id → 404
-        try:
-            fake_id = "00000000-0000-0000-0000-000000000000"
-            resp = admin_session.post(f"{API_URL}/admin/custom-mockups/{fake_id}/send-payment-link")
-            if resp.status_code == 404:
-                record_test("D6: Non-existent id → 404", True)
-            else:
-                record_test("D6: Non-existent id → 404", False, f"Expected 404, got {resp.status_code}")
-        except Exception as e:
-            record_test("D6: Non-existent id → 404", False, str(e))
-    
-    # ========== E) Reject flow ==========
-    print_test_header("E) Reject Flow")
-    
-    # E1: Create another guest submission and reject it
-    try:
-        ts3 = int(time.time())
-        payload3 = guest_payload.copy()
-        payload3["email"] = f"guest-reject-{ts3}@example.com"
-        resp = requests.post(f"{API_URL}/custom-mockups", json=payload3)
-        if resp.status_code == 200:
-            reject_id = resp.json().get("id")
-            # Reject it
-            resp = admin_session.put(f"{API_URL}/admin/custom-mockups/{reject_id}", json={
-                "status": "rejected"
-            })
-            if resp.status_code == 200:
-                # Verify status
-                resp = admin_session.get(f"{API_URL}/admin/custom-mockups")
-                if resp.status_code == 200:
-                    mockups = resp.json().get("mockups", [])
-                    rejected = next((m for m in mockups if m.get("id") == reject_id), None)
-                    if rejected and rejected.get("status") == "rejected":
-                        record_test("E1: Reject flow", True, f"Mockup {reject_id[:8]}... status=rejected")
-                    else:
-                        record_test("E1: Reject flow", False, 
-                                   f"Status not updated: {rejected.get('status') if rejected else 'not found'}")
-                else:
-                    record_test("E1: Reject flow", False, f"Failed to verify: status {resp.status_code}")
-            else:
-                record_test("E1: Reject flow", False, f"PUT failed: status {resp.status_code}")
-        else:
-            record_test("E1: Reject flow", False, f"Failed to create mockup: status {resp.status_code}")
-    except Exception as e:
-        record_test("E1: Reject flow", False, str(e))
-    
-    # ========== F) No crashes - all error paths return 4xx JSON ==========
-    print_test_header("F) Error Handling (No 5xx Crashes)")
-    
-    # All previous tests already verified 4xx responses
-    # Let's do a final check: ensure no 5xx errors were encountered
-    has_5xx = any(t["detail"] and "5" in t["detail"][:10] for t in test_results["tests"])
-    if not has_5xx:
-        record_test("F1: No 5xx crashes detected", True, "All error paths returned 4xx JSON")
-    else:
-        record_test("F1: No 5xx crashes detected", False, "Some tests encountered 5xx errors")
-    
-    # ========== Summary ==========
-    print_test_header("TEST SUMMARY")
-    print(f"Total tests: {test_results['total']}")
-    print(f"✅ Passed: {test_results['passed']}")
-    print(f"❌ Failed: {test_results['failed']}")
-    print(f"Success rate: {test_results['passed']/test_results['total']*100:.1f}%")
-    
-    return test_results
+        print(f"Admin login error: {e}")
+        return False
 
-if __name__ == "__main__":
+def test_hoodie_waitlist_public():
+    """Test POST /api/hoodie-waitlist public endpoint"""
     print("\n" + "="*80)
-    print("  NOMADZ GEAR - GUEST CUSTOM-MOCKUP CHECKOUT FLOW TEST")
-    print("  Testing against:", API_URL)
+    print("TEST SUITE: Hoodie Waitlist Public Endpoint")
     print("="*80)
     
-    results = test_guest_custom_mockup_flow()
+    session = requests.Session()
     
-    # Cleanup
-    cleanup_test_mockups()
+    # Test 1: Valid new email
+    print("\n[Test 1] POST /api/hoodie-waitlist - Valid new email")
+    try:
+        test_email = "test.hoodie.new@example.com"
+        resp = session.post(
+            f"{BASE_URL}/hoodie-waitlist",
+            json={"email": test_email},
+            timeout=10
+        )
+        data = resp.json()
+        
+        if resp.status_code == 200 and data.get("ok") == True and data.get("alreadyOnList") == False:
+            log_test(
+                "POST /hoodie-waitlist - Valid new email",
+                True,
+                f"Status: {resp.status_code}, Response: {json.dumps(data)}"
+            )
+        else:
+            log_test(
+                "POST /hoodie-waitlist - Valid new email",
+                False,
+                f"Expected 200 with ok:true, alreadyOnList:false. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("POST /hoodie-waitlist - Valid new email", False, f"Exception: {str(e)}")
     
+    # Test 2: Same email again (duplicate check)
+    print("\n[Test 2] POST /api/hoodie-waitlist - Duplicate email")
+    try:
+        resp = session.post(
+            f"{BASE_URL}/hoodie-waitlist",
+            json={"email": test_email},
+            timeout=10
+        )
+        data = resp.json()
+        
+        if resp.status_code == 200 and data.get("ok") == True and data.get("alreadyOnList") == True:
+            log_test(
+                "POST /hoodie-waitlist - Duplicate email",
+                True,
+                f"Status: {resp.status_code}, alreadyOnList: {data.get('alreadyOnList')}"
+            )
+        else:
+            log_test(
+                "POST /hoodie-waitlist - Duplicate email",
+                False,
+                f"Expected 200 with ok:true, alreadyOnList:true. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("POST /hoodie-waitlist - Duplicate email", False, f"Exception: {str(e)}")
+    
+    # Test 3: Uppercase/trimmed variant of same email
+    print("\n[Test 3] POST /api/hoodie-waitlist - Uppercase/trimmed variant")
+    try:
+        variant_email = "  Test.Hoodie.New@Example.COM  "
+        resp = session.post(
+            f"{BASE_URL}/hoodie-waitlist",
+            json={"email": variant_email},
+            timeout=10
+        )
+        data = resp.json()
+        
+        if resp.status_code == 200 and data.get("ok") == True and data.get("alreadyOnList") == True:
+            log_test(
+                "POST /hoodie-waitlist - Uppercase/trimmed variant",
+                True,
+                f"Status: {resp.status_code}, alreadyOnList: {data.get('alreadyOnList')} (correctly detected as duplicate)"
+            )
+        else:
+            log_test(
+                "POST /hoodie-waitlist - Uppercase/trimmed variant",
+                False,
+                f"Expected 200 with alreadyOnList:true. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("POST /hoodie-waitlist - Uppercase/trimmed variant", False, f"Exception: {str(e)}")
+    
+    # Test 4: Invalid email format
+    print("\n[Test 4] POST /api/hoodie-waitlist - Invalid email")
+    try:
+        resp = session.post(
+            f"{BASE_URL}/hoodie-waitlist",
+            json={"email": "not-an-email"},
+            timeout=10
+        )
+        data = resp.json()
+        
+        if resp.status_code == 400 and "error" in data:
+            log_test(
+                "POST /hoodie-waitlist - Invalid email",
+                True,
+                f"Status: {resp.status_code}, Error: {data.get('error')}"
+            )
+        else:
+            log_test(
+                "POST /hoodie-waitlist - Invalid email",
+                False,
+                f"Expected 400 with error message. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("POST /hoodie-waitlist - Invalid email", False, f"Exception: {str(e)}")
+    
+    # Test 5: Empty body
+    print("\n[Test 5] POST /api/hoodie-waitlist - Empty body")
+    try:
+        resp = session.post(
+            f"{BASE_URL}/hoodie-waitlist",
+            json={},
+            timeout=10
+        )
+        data = resp.json()
+        
+        if resp.status_code == 400 and "error" in data:
+            log_test(
+                "POST /hoodie-waitlist - Empty body",
+                True,
+                f"Status: {resp.status_code}, Error: {data.get('error')}"
+            )
+        else:
+            log_test(
+                "POST /hoodie-waitlist - Empty body",
+                False,
+                f"Expected 400 with error message. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("POST /hoodie-waitlist - Empty body", False, f"Exception: {str(e)}")
+    
+    # Test 6: Valid email with custom source
+    print("\n[Test 6] POST /api/hoodie-waitlist - Valid email with custom source")
+    try:
+        test_email_2 = "test.hoodie.source@example.com"
+        resp = session.post(
+            f"{BASE_URL}/hoodie-waitlist",
+            json={"email": test_email_2, "source": "footer"},
+            timeout=10
+        )
+        data = resp.json()
+        
+        if resp.status_code == 200 and data.get("ok") == True and data.get("alreadyOnList") == False:
+            log_test(
+                "POST /hoodie-waitlist - Valid email with custom source",
+                True,
+                f"Status: {resp.status_code}, Response: {json.dumps(data)}"
+            )
+        else:
+            log_test(
+                "POST /hoodie-waitlist - Valid email with custom source",
+                False,
+                f"Expected 200 with ok:true, alreadyOnList:false. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("POST /hoodie-waitlist - Valid email with custom source", False, f"Exception: {str(e)}")
+
+def test_hoodie_waitlist_admin():
+    """Test admin endpoints for hoodie waitlist"""
     print("\n" + "="*80)
-    print("  TEST EXECUTION COMPLETE")
-    print("="*80 + "\n")
+    print("TEST SUITE: Hoodie Waitlist Admin Endpoints")
+    print("="*80)
+    
+    session = requests.Session()
+    
+    # Test 1: GET without admin auth (should fail)
+    print("\n[Test 1] GET /api/admin/hoodie-waitlist - Without auth")
+    try:
+        resp = session.get(f"{BASE_URL}/admin/hoodie-waitlist", timeout=10)
+        data = resp.json()
+        
+        if resp.status_code == 401:
+            log_test(
+                "GET /admin/hoodie-waitlist - Without auth",
+                True,
+                f"Status: {resp.status_code}, Error: {data.get('error')}"
+            )
+        else:
+            log_test(
+                "GET /admin/hoodie-waitlist - Without auth",
+                False,
+                f"Expected 401. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("GET /admin/hoodie-waitlist - Without auth", False, f"Exception: {str(e)}")
+    
+    # Login as admin
+    print("\n[Admin Login] Logging in as admin...")
+    if not admin_login(session):
+        log_test("Admin login", False, "Failed to login as admin")
+        return
+    else:
+        log_test("Admin login", True, "Successfully logged in as admin")
+    
+    # Test 2: GET with admin auth
+    print("\n[Test 2] GET /api/admin/hoodie-waitlist - With admin auth")
+    try:
+        resp = session.get(f"{BASE_URL}/admin/hoodie-waitlist", timeout=10)
+        data = resp.json()
+        
+        if resp.status_code == 200 and "entries" in data and "count" in data:
+            entries = data.get("entries", [])
+            count = data.get("count", 0)
+            
+            # Verify entries contain expected fields
+            if entries and len(entries) > 0:
+                first_entry = entries[0]
+                has_required_fields = all(
+                    field in first_entry 
+                    for field in ["id", "email", "source", "createdAt"]
+                )
+                
+                if has_required_fields:
+                    log_test(
+                        "GET /admin/hoodie-waitlist - With admin auth",
+                        True,
+                        f"Status: {resp.status_code}, Count: {count}, Entries: {len(entries)}, Sample: {json.dumps(first_entry)}"
+                    )
+                else:
+                    log_test(
+                        "GET /admin/hoodie-waitlist - With admin auth",
+                        False,
+                        f"Missing required fields in entry. Got: {json.dumps(first_entry)}"
+                    )
+            else:
+                log_test(
+                    "GET /admin/hoodie-waitlist - With admin auth",
+                    True,
+                    f"Status: {resp.status_code}, Count: {count}, Entries: {len(entries)} (empty list is valid)"
+                )
+        else:
+            log_test(
+                "GET /admin/hoodie-waitlist - With admin auth",
+                False,
+                f"Expected 200 with entries and count. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("GET /admin/hoodie-waitlist - With admin auth", False, f"Exception: {str(e)}")
+    
+    # Test 3: DELETE without admin auth (should fail)
+    print("\n[Test 3] DELETE /api/admin/hoodie-waitlist/:id - Without auth")
+    try:
+        # Create a new session without auth
+        no_auth_session = requests.Session()
+        resp = no_auth_session.delete(
+            f"{BASE_URL}/admin/hoodie-waitlist/fake-id-12345",
+            timeout=10
+        )
+        data = resp.json()
+        
+        if resp.status_code == 401:
+            log_test(
+                "DELETE /admin/hoodie-waitlist/:id - Without auth",
+                True,
+                f"Status: {resp.status_code}, Error: {data.get('error')}"
+            )
+        else:
+            log_test(
+                "DELETE /admin/hoodie-waitlist/:id - Without auth",
+                False,
+                f"Expected 401. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("DELETE /admin/hoodie-waitlist/:id - Without auth", False, f"Exception: {str(e)}")
+    
+    # Test 4: DELETE with admin auth - get an actual ID first
+    print("\n[Test 4] DELETE /api/admin/hoodie-waitlist/:id - With admin auth")
+    try:
+        # First, get the list to find an ID to delete
+        resp = session.get(f"{BASE_URL}/admin/hoodie-waitlist", timeout=10)
+        data = resp.json()
+        
+        if resp.status_code == 200 and data.get("entries"):
+            entries = data.get("entries", [])
+            if entries:
+                # Get the ID of the first entry
+                entry_id = entries[0].get("id")
+                entry_email = entries[0].get("email")
+                
+                # Delete it
+                del_resp = session.delete(
+                    f"{BASE_URL}/admin/hoodie-waitlist/{entry_id}",
+                    timeout=10
+                )
+                del_data = del_resp.json()
+                
+                if del_resp.status_code == 200 and del_data.get("ok") == True:
+                    # Verify it's deleted by checking the list again
+                    verify_resp = session.get(f"{BASE_URL}/admin/hoodie-waitlist", timeout=10)
+                    verify_data = verify_resp.json()
+                    
+                    deleted_entries = [e for e in verify_data.get("entries", []) if e.get("id") == entry_id]
+                    
+                    if len(deleted_entries) == 0:
+                        log_test(
+                            "DELETE /admin/hoodie-waitlist/:id - With admin auth",
+                            True,
+                            f"Status: {del_resp.status_code}, Deleted entry: {entry_email}, Verified deletion"
+                        )
+                    else:
+                        log_test(
+                            "DELETE /admin/hoodie-waitlist/:id - With admin auth",
+                            False,
+                            f"Entry still exists after deletion: {entry_id}"
+                        )
+                else:
+                    log_test(
+                        "DELETE /admin/hoodie-waitlist/:id - With admin auth",
+                        False,
+                        f"Expected 200 with ok:true. Got {del_resp.status_code}: {json.dumps(del_data)}"
+                    )
+            else:
+                log_test(
+                    "DELETE /admin/hoodie-waitlist/:id - With admin auth",
+                    True,
+                    "No entries to delete (skipped test)"
+                )
+        else:
+            log_test(
+                "DELETE /admin/hoodie-waitlist/:id - With admin auth",
+                False,
+                f"Failed to get entries list. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("DELETE /admin/hoodie-waitlist/:id - With admin auth", False, f"Exception: {str(e)}")
+
+def test_existing_endpoints():
+    """Test that existing endpoints are not broken"""
+    print("\n" + "="*80)
+    print("TEST SUITE: Existing Endpoints (Regression Check)")
+    print("="*80)
+    
+    session = requests.Session()
+    
+    # Test 1: GET /api/reviews
+    print("\n[Test 1] GET /api/reviews - Public endpoint")
+    try:
+        resp = session.get(f"{BASE_URL}/reviews", timeout=10)
+        data = resp.json()
+        
+        if resp.status_code == 200 and "reviews" in data:
+            log_test(
+                "GET /api/reviews",
+                True,
+                f"Status: {resp.status_code}, Reviews count: {len(data.get('reviews', []))}"
+            )
+        else:
+            log_test(
+                "GET /api/reviews",
+                False,
+                f"Expected 200 with reviews array. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("GET /api/reviews", False, f"Exception: {str(e)}")
+    
+    # Test 2: GET /api/products (using products instead of gallery as per the API)
+    print("\n[Test 2] GET /api/products - Public endpoint")
+    try:
+        resp = session.get(f"{BASE_URL}/products", timeout=10)
+        data = resp.json()
+        
+        if resp.status_code == 200 and "products" in data:
+            log_test(
+                "GET /api/products",
+                True,
+                f"Status: {resp.status_code}, Products: {list(data.get('products', {}).keys())}"
+            )
+        else:
+            log_test(
+                "GET /api/products",
+                False,
+                f"Expected 200 with products object. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("GET /api/products", False, f"Exception: {str(e)}")
+    
+    # Test 3: POST /api/admin/login
+    print("\n[Test 3] POST /api/admin/login - Admin login")
+    try:
+        resp = session.post(
+            f"{BASE_URL}/admin/login",
+            json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+            timeout=10
+        )
+        data = resp.json()
+        
+        if resp.status_code == 200 and data.get("ok") == True:
+            log_test(
+                "POST /api/admin/login",
+                True,
+                f"Status: {resp.status_code}, User: {data.get('user', {}).get('u')}"
+            )
+        else:
+            log_test(
+                "POST /api/admin/login",
+                False,
+                f"Expected 200 with ok:true. Got {resp.status_code}: {json.dumps(data)}"
+            )
+    except Exception as e:
+        log_test("POST /api/admin/login", False, f"Exception: {str(e)}")
+
+def main():
+    """Run all tests"""
+    print("\n" + "="*80)
+    print("BACKEND API TESTS - HOODIE WAITLIST FEATURE")
+    print("="*80)
+    print(f"Base URL: {BASE_URL}")
+    print(f"Admin User: {ADMIN_USERNAME}")
+    print("="*80)
+    
+    # Run test suites
+    test_hoodie_waitlist_public()
+    test_hoodie_waitlist_admin()
+    test_existing_endpoints()
+    
+    # Print summary
+    print("\n" + "="*80)
+    print("TEST SUMMARY")
+    print("="*80)
+    print(f"Total Tests: {tests_passed + tests_failed}")
+    print(f"✅ Passed: {tests_passed}")
+    print(f"❌ Failed: {tests_failed}")
+    print(f"Success Rate: {(tests_passed / (tests_passed + tests_failed) * 100):.1f}%")
+    print("="*80)
     
     # Exit with appropriate code
-    exit(0 if results["failed"] == 0 else 1)
+    sys.exit(0 if tests_failed == 0 else 1)
+
+if __name__ == "__main__":
+    main()

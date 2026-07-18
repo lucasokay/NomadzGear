@@ -12,8 +12,26 @@ import { PRODUCTS } from '@/lib/pricing'
 
 // Maroon particle haze behind the hero product — dense cinematic powder explosion
 function ParticleHaze() {
-  const particles = Array.from({ length: 60 })
-  const bigDust = Array.from({ length: 18 })
+  // Generate particles only on client to avoid SSR/CSR hydration mismatch (Math.random differs)
+  const [particles, setParticles] = useState([])
+  const [bigDust, setBigDust] = useState([])
+  useEffect(() => {
+    const p = Array.from({ length: 60 }, () => ({
+      cx: 120 + Math.random() * 700,
+      cy: 100 + Math.random() * 700,
+      r: 0.8 + Math.random() * 2.4,
+      d: 3 + Math.random() * 5,
+      op: 0.45 + Math.random() * 0.5,
+    }))
+    const b = Array.from({ length: 18 }, () => ({
+      cx: 200 + Math.random() * 550,
+      cy: 150 + Math.random() * 550,
+      r: 12 + Math.random() * 30,
+      d: 6 + Math.random() * 6,
+      op: 0.15 + Math.random() * 0.25,
+    }))
+    setParticles(p); setBigDust(b)
+  }, [])
   return (
     <>
       {/* Multi-layer radial maroon glow — strong core, soft halo */}
@@ -22,7 +40,7 @@ function ParticleHaze() {
       <div className="absolute inset-0 pointer-events-none mix-blend-screen"
         style={{ background: 'radial-gradient(circle at 60% 42%, rgba(194,69,96,0.35) 0%, transparent 40%)' }}/>
       {/* Powder-like SVG dust with dense particles + smoke */}
-      <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 900 900" preserveAspectRatio="xMidYMid slice">
+      <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 900 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <defs>
           <radialGradient id="smoke1" cx="50%" cy="50%" r="50%">
             <stop offset="0%"   stopColor="#A52443" stopOpacity="0.75"/>
@@ -36,36 +54,24 @@ function ParticleHaze() {
           </radialGradient>
           <filter id="blur1"><feGaussianBlur stdDeviation="6"/></filter>
         </defs>
-        {/* Two overlapping smoke plumes */}
+        {/* Two overlapping smoke plumes — static gradients only */}
         <ellipse cx="480" cy="440" rx="420" ry="330" fill="url(#smoke1)"/>
         <ellipse cx="560" cy="380" rx="260" ry="180" fill="url(#smoke2)" filter="url(#blur1)"/>
         <ellipse cx="330" cy="500" rx="200" ry="150" fill="url(#smoke2)" opacity="0.7"/>
-        {/* Big soft dust puffs */}
-        {bigDust.map((_, i) => {
-          const cx = 200 + Math.random() * 550
-          const cy = 150 + Math.random() * 550
-          const r = 12 + Math.random() * 30
-          const dur = 6 + Math.random() * 6
-          return (
-            <circle key={`b${i}`} cx={cx} cy={cy} r={r} fill="#7A1028" opacity={0.15 + Math.random() * 0.25} filter="url(#blur1)">
-              <animate attributeName="opacity" values="0.08;0.35;0.08" dur={`${dur}s`} repeatCount="indefinite"/>
-              <animate attributeName="cy" values={`${cy};${cy - 30};${cy}`} dur={`${dur}s`} repeatCount="indefinite"/>
-            </circle>
-          )
-        })}
-        {/* Small bright particles */}
-        {particles.map((_, i) => {
-          const cx = 120 + Math.random() * 700
-          const cy = 100 + Math.random() * 700
-          const r = 0.8 + Math.random() * 2.4
-          const d = 3 + Math.random() * 5
-          return (
-            <circle key={i} cx={cx} cy={cy} r={r} fill="#E85D7C" opacity={0.45 + Math.random() * 0.5}>
-              <animate attributeName="opacity" values="0.2;1;0.2" dur={`${d}s`} repeatCount="indefinite"/>
-              <animate attributeName="cy" values={`${cy};${cy - 25};${cy}`} dur={`${d}s`} repeatCount="indefinite"/>
-            </circle>
-          )
-        })}
+        {/* Client-only big dust puffs */}
+        {bigDust.map((p, i) => (
+          <circle key={`b${i}`} cx={p.cx} cy={p.cy} r={p.r} fill="#7A1028" opacity={p.op} filter="url(#blur1)">
+            <animate attributeName="opacity" values="0.08;0.35;0.08" dur={`${p.d}s`} repeatCount="indefinite"/>
+            <animate attributeName="cy" values={`${p.cy};${p.cy - 30};${p.cy}`} dur={`${p.d}s`} repeatCount="indefinite"/>
+          </circle>
+        ))}
+        {/* Client-only small bright particles */}
+        {particles.map((p, i) => (
+          <circle key={i} cx={p.cx} cy={p.cy} r={p.r} fill="#E85D7C" opacity={p.op}>
+            <animate attributeName="opacity" values="0.2;1;0.2" dur={`${p.d}s`} repeatCount="indefinite"/>
+            <animate attributeName="cy" values={`${p.cy};${p.cy - 25};${p.cy}`} dur={`${p.d}s`} repeatCount="indefinite"/>
+          </circle>
+        ))}
       </svg>
       {/* Rim light on the right */}
       <div className="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-[70%] pointer-events-none"
@@ -74,42 +80,46 @@ function ParticleHaze() {
   )
 }
 
-// Homepage-only hero t-shirt: transparent PNG with cinematic multi-axis float animation
+// Homepage-only hero t-shirt: transparent PNG with natural cinematic float
 function HeroTshirt({ mouse }) {
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.9, y: 20 }}
+      initial={{ opacity: 0, scale: 0.94, y: 20 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      transition={{ duration: 1.2, ease: [0.16, 1, 0.3, 1] }}
-      style={{ transform: `translate3d(${mouse.x * 22}px, ${mouse.y * 14}px, 0)` }}
+      transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
+      style={{ transform: `translate3d(${mouse.x * 18}px, ${mouse.y * 10}px, 0)` }}
       className="absolute inset-0 flex items-center justify-center transition-transform duration-500 ease-out will-change-transform"
     >
-      {/* Outer motion loop: subtle sway + float */}
+      {/* Outer motion loop: gentle float + subtle sway. Amplitudes are tiny so nothing feels rubber-like. */}
       <motion.div
         animate={{
-          y:      [0, -14, 0, 12, 0],
-          x:      [0, 6, 0, -6, 0],
-          rotate: [-1.2, 0.6, 1.2, 0.4, -1.2],
+          y:      [0, -10, 0, 8, 0],
+          x:      [0, 4, 0, -4, 0],
+          rotate: [-0.6, 0.3, 0.6, 0.2, -0.6],
         }}
-        transition={{ duration: 12, ease: 'easeInOut', repeat: Infinity }}
-        className="relative w-[135%] max-w-none aspect-square motion-reduce:animate-none"
-        style={{ filter: 'drop-shadow(0 60px 100px rgba(122,16,40,0.75)) drop-shadow(0 30px 60px rgba(0,0,0,0.8))' }}
+        transition={{ duration: 14, ease: 'easeInOut', repeat: Infinity }}
+        className="relative w-full max-w-[720px] aspect-square motion-reduce:animate-none"
+        style={{ filter: 'drop-shadow(0 55px 90px rgba(122,16,40,0.65)) drop-shadow(0 25px 45px rgba(0,0,0,0.75))' }}
       >
-        {/* Inner motion loop: soft cloth-wave illusion via skew + scale */}
+        {/* Inner cloth-wave loop: micro-scale + micro-skew (no distortion of logo since axis is centered) */}
         <motion.div
           animate={{
-            scaleY: [1, 1.014, 1, 0.988, 1],
-            skewX:  [0, 0.5, 0, -0.5, 0],
+            scaleY: [1, 1.004, 1, 0.997, 1],
+            skewX:  [0, 0.15, 0, -0.15, 0],
           }}
-          transition={{ duration: 8, ease: 'easeInOut', repeat: Infinity }}
+          transition={{ duration: 10, ease: 'easeInOut', repeat: Infinity }}
           className="w-full h-full motion-reduce:animate-none"
-          style={{ transformOrigin: '50% 40%' }}
+          style={{ transformOrigin: '50% 45%' }}
         >
           <img
             src="/hero-tshirt.png"
             alt="Nomadz Gear premium 2-tone t-shirt"
+            width={1254}
+            height={1254}
             className="w-full h-full object-contain select-none pointer-events-none"
             draggable="false"
+            fetchPriority="high"
+            decoding="async"
           />
         </motion.div>
       </motion.div>
@@ -183,7 +193,7 @@ function Home() {
           </div>
 
           {/* Right: Cinematic hero t-shirt */}
-          <div className="relative h-[440px] sm:h-[540px] md:h-[620px] lg:h-[720px] lg:-mr-16">
+          <div className="relative h-[420px] sm:h-[520px] md:h-[600px] lg:h-[700px] overflow-hidden">
             <ParticleHaze/>
             <HeroTshirt mouse={mouse}/>
           </div>
