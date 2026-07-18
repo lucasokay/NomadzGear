@@ -20,8 +20,16 @@ function useSearchProduct() {
   return [pid, setPid]
 }
 
-function newLayer(base) {
-  return { id: crypto.randomUUID(), x: 0.5, y: 0.5, scale: 0.55, rotation: 0, ...base }
+// Stagger positions so multiple uploaded designs don't overlap.
+// Offsets are in normalized placement-area coordinates (0..1 clamped later, unclamped here).
+// Pattern: center → left → right → up → down → up-left → up-right → down-left → down-right, then repeats.
+const LAYER_OFFSETS = [
+  [0.00, 0.00], [-0.18, 0.00], [0.18, 0.00], [0.00, -0.18], [0.00, 0.18],
+  [-0.14, -0.14], [0.14, -0.14], [-0.14, 0.14], [0.14, 0.14],
+]
+function newLayer(base, index = 0) {
+  const [ox, oy] = LAYER_OFFSETS[index % LAYER_OFFSETS.length]
+  return { id: crypto.randomUUID(), x: 0.5 + ox, y: 0.5 + oy, scale: 0.55, rotation: 0, ...base }
 }
 
 export default function StudioPage() {
@@ -88,7 +96,7 @@ export default function StudioPage() {
     reader.onload = () => {
       const img = new Image()
       img.onload = () => {
-        const layer = newLayer({ name: file.name, dataUrl: reader.result, natW: img.width, natH: img.height })
+        const layer = newLayer({ name: file.name, dataUrl: reader.result, natW: img.width, natH: img.height }, layers.length)
         setLayers(prev => [...prev, layer])
         setActiveId(layer.id)
       }
@@ -156,23 +164,25 @@ export default function StudioPage() {
     if (!d.mode) return
     const { x, y } = svgToLocal(d.lastX, d.lastY)
     const id = d.id
-    const pa = layout.printArea
+    const SHIRT_W = 500, SHIRT_H = 620
     if (d.mode === 'move') {
-      const dx = (x - d.startX) / pa.w
-      const dy = (y - d.startY) / pa.h
-      const nx = Math.min(1, Math.max(0, d.orig.x + dx))
-      const ny = Math.min(1, Math.max(0, d.orig.y + dy))
+      // Drag now works across the FULL shirt viewBox (500x620), not just the print-area.
+      // Allow a small overshoot (-0.05..1.05) so designs can nearly touch the edge without clipping.
+      const dx = (x - d.startX) / SHIRT_W
+      const dy = (y - d.startY) / SHIRT_H
+      const nx = Math.min(1.05, Math.max(-0.05, d.orig.x + dx))
+      const ny = Math.min(1.05, Math.max(-0.05, d.orig.y + dy))
       setLayers(prev => prev.map(l => l.id === id ? { ...l, x: nx, y: ny } : l))
     } else if (d.mode === 'scale') {
-      const cx = pa.x + pa.w * d.orig.x
-      const cy = pa.y + pa.h * d.orig.y
+      const cx = SHIRT_W * d.orig.x
+      const cy = SHIRT_H * d.orig.y
       const d0 = Math.max(1, Math.hypot(d.startX - cx, d.startY - cy))
       const d1 = Math.hypot(x - cx, y - cy)
       const newScale = Math.min(1.4, Math.max(0.08, d.orig.scale * (d1 / d0)))
       setLayers(prev => prev.map(l => l.id === id ? { ...l, scale: newScale } : l))
     } else if (d.mode === 'rotate') {
-      const cx = pa.x + pa.w * d.orig.x
-      const cy = pa.y + pa.h * d.orig.y
+      const cx = SHIRT_W * d.orig.x
+      const cy = SHIRT_H * d.orig.y
       const a0 = Math.atan2(d.startY - cy, d.startX - cx)
       const a1 = Math.atan2(y - cy, x - cx)
       const deg = (d.orig.rotation + (a1 - a0) * 180 / Math.PI) % 360
@@ -190,12 +200,16 @@ export default function StudioPage() {
   const placementFor = (layer) => {
     if (!layer) return null
     const pa = layout.printArea
+    // Scale is still relative to the print-area size (backward compat with existing scale slider).
     const maxDim = Math.min(pa.w, pa.h) * layer.scale
     const aspect = layer.natW / layer.natH
     let w, h
     if (aspect >= 1) { w = maxDim; h = maxDim / aspect } else { h = maxDim; w = maxDim * aspect }
-    const cx = pa.x + pa.w * layer.x
-    const cy = pa.y + pa.h * layer.y
+    // Position uses the FULL shirt viewBox now (500x620), so designs can move anywhere on the visible garment.
+    // layer.x=0.5, y=0.5 lands on shirt centre (which was also print-area centre = same physical spot).
+    const SHIRT_W = 500, SHIRT_H = 620
+    const cx = SHIRT_W * layer.x
+    const cy = SHIRT_H * layer.y
     return { x: cx - w/2, y: cy - h/2, w, h, cx, cy }
   }
 

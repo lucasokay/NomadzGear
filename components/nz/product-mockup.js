@@ -54,6 +54,10 @@ export function photoPathFor(productId, colorHex, view = 'front') {
   return `/products/real/${productId}_${slug}_${v}.png`
 }
 
+// Full shirt viewBox — used for the design overlay SVG so designs can move anywhere on the visible shirt
+const SHIRT_VB_W = 500
+const SHIRT_VB_H = 620
+
 // Print area rectangles for the DESIGN OVERLAY on top of each real-photo mockup.
 // Values are % of the image (0-1) so they scale on any container width.
 // Tuned for the front-view photos supplied by the user.
@@ -100,26 +104,21 @@ const ProductMockup = forwardRef(function ProductMockup({
         onError={(e)=>{ e.currentTarget.style.opacity = '0' }}
       />
 
-      {/* Print area overlay — user's design goes here */}
-      <div
-        className="absolute overflow-hidden"
-        style={{
-          top: `${overlay.top * 100}%`,
-          left: `${overlay.left * 100}%`,
-          width: `${overlay.width * 100}%`,
-          height: `${overlay.height * 100}%`,
-          mixBlendMode: 'multiply',
-        }}
-      >
-        {/* We render the design layer via a scaled SVG so absolute coordinates in the print area map cleanly. */}
-        <svg viewBox={`0 0 ${layout.printArea.w} ${layout.printArea.h}`} className="w-full h-full" preserveAspectRatio="xMidYMid meet">
-          <g transform={`translate(${-layout.printArea.x}, ${-layout.printArea.y})`}>
-            {children}
-          </g>
+      {/* Design layer overlay — spans the FULL garment area so designs can move to chest, sleeves, hem, etc.
+          Was previously clipped to a small print-area rectangle. Now the print-area is a visual guideline only. */}
+      <div className="absolute inset-0 pointer-events-none">
+        <svg
+          viewBox={`0 0 ${SHIRT_VB_W} ${SHIRT_VB_H}`}
+          className="w-full h-full"
+          preserveAspectRatio="xMidYMid meet"
+          style={{ mixBlendMode: 'multiply', pointerEvents: 'none' }}
+        >
+          {/* Children (design layers + handles) can receive pointer events; parent svg does not. */}
+          <g style={{ pointerEvents: 'auto' }}>{children}</g>
         </svg>
       </div>
 
-      {/* Dashed print-area guide */}
+      {/* Dashed print-area guide (informational only, does not clip designs) */}
       {showPrintArea && (
         <div
           className="absolute pointer-events-none rounded"
@@ -128,7 +127,7 @@ const ProductMockup = forwardRef(function ProductMockup({
             left: `${overlay.left * 100}%`,
             width: `${overlay.width * 100}%`,
             height: `${overlay.height * 100}%`,
-            border: '1.5px dashed rgba(165,36,67,0.7)',
+            border: '1.5px dashed rgba(165,36,67,0.55)',
           }}
         />
       )}
