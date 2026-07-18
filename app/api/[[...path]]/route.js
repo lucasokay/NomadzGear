@@ -583,9 +583,9 @@ async function handleRoute(request, { params }) {
         const bodyHtml = `
           <p>Hi ${(m.customerName || 'there').split(' ')[0]},</p>
           <p>Great news — your custom Nomadz Gear order has been approved. Here's your secure payment link:</p>
-          <p><a href="${session.url}" target="_blank" rel="noopener" style="display:inline-block;padding:14px 26px;border-radius:999px;background:#ff6b1a;color:#0a0a0a;text-decoration:none;font-weight:700;">Pay $${price.toFixed(2)} securely</a></p>
-          <p style="word-break:break-all;font-size:12px;"><a href="${session.url}" target="_blank" style="color:#ff6b1a;">${session.url}</a></p>
-          ${m.adminNotes ? `<p style="border-left:3px solid #ff8b3d;padding:8px 12px;background:#fff7f0;margin-top:14px;"><em>${String(m.adminNotes).replace(/</g,'&lt;')}</em></p>` : ''}
+          <p><a href="${session.url}" target="_blank" rel="noopener" style="display:inline-block;padding:14px 26px;border-radius:999px;background:#7A1028;color:#0a0a0a;text-decoration:none;font-weight:700;">Pay $${price.toFixed(2)} securely</a></p>
+          <p style="word-break:break-all;font-size:12px;"><a href="${session.url}" target="_blank" style="color:#7A1028;">${session.url}</a></p>
+          ${m.adminNotes ? `<p style="border-left:3px solid #A52443;padding:8px 12px;background:#fff7f0;margin-top:14px;"><em>${String(m.adminNotes).replace(/</g,'&lt;')}</em></p>` : ''}
           <p>Reply to this email if you need anything.</p>`
         const html = wrapHtmlEmail({ subject: 'Your Nomadz Gear payment link', bodyHtml })
         const emailRes = await sendEmail({ to: m.customerEmail, subject: 'Your Nomadz Gear payment link', html })

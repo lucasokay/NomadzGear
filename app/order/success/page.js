@@ -20,9 +20,9 @@ export default async function OrderSuccess({ searchParams }) {
       <NzNav />
       <div className="pt-32 pb-16 max-w-lg mx-auto px-5">
         <div className="nz-card p-8 text-center relative overflow-hidden">
-          <div className="nz-orb" style={{width:260,height:260,background:'#ff6b1a',opacity:0.35,top:-80,right:-80}}/>
+          <div className="nz-orb" style={{width:260,height:260,background:'#7A1028',opacity:0.35,top:-80,right:-80}}/>
           <div className="relative">
-            <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}>
+            <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}>
               <Check className="w-7 h-7 text-black"/>
             </div>
             <h1 className="text-3xl font-semibold nz-text-gradient">Payment successful!</h1>

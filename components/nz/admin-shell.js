@@ -48,7 +48,7 @@ export default function AdminShell({ children, user }) {
               <img src="/brand/nomadz-logo.png" alt="" className="h-9 w-9" style={{filter:'drop-shadow(0 4px 12px rgba(255,107,26,0.5))'}}/>
               <div>
                 <div className="font-semibold text-sm leading-tight">Nomadz Gear</div>
-                <div className="text-[10px] uppercase tracking-widest text-[#ff8b3d]">Admin</div>
+                <div className="text-[10px] uppercase tracking-widest text-[#A52443]">Admin</div>
               </div>
             </div>
           </div>
@@ -56,7 +56,7 @@ export default function AdminShell({ children, user }) {
             {LINKS.map(l => {
               const active = pathname?.startsWith(l.href)
               return (
-                <Link key={l.href} href={l.href} onClick={()=>setOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition ${active ? 'bg-[#ff6b1a]/15 text-white border border-[#ff8b3d]/30' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}`}>
+                <Link key={l.href} href={l.href} onClick={()=>setOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition ${active ? 'bg-[#7A1028]/15 text-white border border-[#A52443]/30' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}`}>
                   <l.icon className="w-4 h-4"/> {l.label}
                 </Link>
               )

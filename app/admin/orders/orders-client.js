@@ -66,15 +66,15 @@ export default function OrdersClient({ initialOrders }) {
     <div>
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Orders</div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Orders</div>
           <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">{orders.length} order{orders.length!==1?'s':''}</h1>
         </div>
         <div className="flex gap-2">
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
-            <input placeholder="Search code, name, email" value={query} onChange={e=>setQuery(e.target.value)} className="pl-9 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-sm outline-none focus:border-[#ff8b3d] w-64"/>
+            <input placeholder="Search code, name, email" value={query} onChange={e=>setQuery(e.target.value)} className="pl-9 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-sm outline-none focus:border-[#A52443] w-64"/>
           </div>
-          <select value={filter} onChange={e=>setFilter(e.target.value)} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]">
+          <select value={filter} onChange={e=>setFilter(e.target.value)} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]">
             <option value="all">All status</option>
             {STATUSES.map(s => (<option key={s} value={s}>{s.replace('_',' ')}</option>))}
           </select>
@@ -125,10 +125,10 @@ export default function OrdersClient({ initialOrders }) {
               <div className="p-6 space-y-6">
                 {/* Custom Checkout Approval CTA */}
                 {open.method === 'custom' && open.status === 'pending_admin_approval' && (
-                  <div className="rounded-2xl p-5 border border-[#ff8b3d]/40 relative overflow-hidden" style={{background:'linear-gradient(135deg,rgba(255,107,26,0.15),rgba(255,139,61,0.05))'}}>
-                    <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+                  <div className="rounded-2xl p-5 border border-[#A52443]/40 relative overflow-hidden" style={{background:'linear-gradient(135deg,rgba(255,107,26,0.15),rgba(255,139,61,0.05))'}}>
+                    <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
                     <div className="relative">
-                      <div className="text-xs uppercase tracking-widest text-[#ff8b3d]">Custom Offer · Waiting on you</div>
+                      <div className="text-xs uppercase tracking-widest text-[#A52443]">Custom Offer · Waiting on you</div>
                       <div className="mt-1 text-lg font-semibold">Customer proposed <span className="nz-orange-text">${(open.totals?.total||0).toFixed(2)}</span></div>
                       {open.notes && <div className="mt-1 text-sm text-white/70 italic">“{open.notes}”</div>}
                       <div className="mt-1 text-xs text-white/60">{open.customerEmail || open.contact?.email || '—'}</div>
@@ -201,7 +201,7 @@ export default function OrdersClient({ initialOrders }) {
                           {it.layers?.length > 0 && (
                             <div className="mt-2 flex gap-1.5">
                               {it.layers.map(l => (
-                                <a key={l.id} href={l.dataUrl} download={l.name} title="Download original" className="w-10 h-10 rounded border border-white/10 bg-white/5 overflow-hidden hover:border-[#ff8b3d]">
+                                <a key={l.id} href={l.dataUrl} download={l.name} title="Download original" className="w-10 h-10 rounded border border-white/10 bg-white/5 overflow-hidden hover:border-[#A52443]">
                                   <img src={l.dataUrl} className="w-full h-full object-contain"/>
                                 </a>
                               ))}

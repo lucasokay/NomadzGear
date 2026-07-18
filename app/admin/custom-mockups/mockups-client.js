@@ -40,7 +40,7 @@ export default function MockupsClient({ initial }) {
   return (
     <div>
       <div className="mb-6">
-        <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Custom Mockups</div>
+        <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Custom Mockups</div>
         <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">{mockups.length} submission{mockups.length !== 1 ? 's' : ''}</h1>
         <p className="text-white/50 text-sm mt-1">Review guest &amp; customer mockup uploads. Set a price and send them a Stripe payment link by email.</p>
       </div>
@@ -79,20 +79,20 @@ export default function MockupsClient({ initial }) {
       {open && (
         <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-md flex items-center justify-center p-4" onClick={()=>!busy && setOpen(null)}>
           <div onClick={e=>e.stopPropagation()} className="nz-card max-w-lg w-full p-5 relative overflow-hidden max-h-[90vh] overflow-y-auto">
-            <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+            <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
             <div className="relative">
               <div className="flex items-center justify-between mb-3">
                 <div>
-                  <div className="text-xs uppercase tracking-widest text-[#ff8b3d]">Quote and email</div>
+                  <div className="text-xs uppercase tracking-widest text-[#A52443]">Quote and email</div>
                   <div className="text-sm truncate max-w-xs">{open.customerEmail}</div>
                 </div>
                 <button onClick={()=>setOpen(null)}><X className="w-5 h-5"/></button>
               </div>
               <img src={open.imageDataUrl} className="w-full max-h-52 object-contain rounded-lg bg-black/40 mb-3"/>
               <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Quoted price (USD)</div>
-              <input type="number" min="1" step="0.01" defaultValue={open.quotedPrice || ''} onChange={e=>{ open.quotedPrice = Number(e.target.value) }} placeholder="e.g. 45.00" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d] mb-3"/>
+              <input type="number" min="1" step="0.01" defaultValue={open.quotedPrice || ''} onChange={e=>{ open.quotedPrice = Number(e.target.value) }} placeholder="e.g. 45.00" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443] mb-3"/>
               <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Notes to customer (optional)</div>
-              <textarea defaultValue={open.adminNotes || ''} onChange={e=>{ open.adminNotes = e.target.value }} rows={3} placeholder="Includes shipping. 5–7 day turnaround." className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d] mb-3"/>
+              <textarea defaultValue={open.adminNotes || ''} onChange={e=>{ open.adminNotes = e.target.value }} rows={3} placeholder="Includes shipping. 5–7 day turnaround." className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] mb-3"/>
               <div className="flex gap-2">
                 <button onClick={async ()=>{ await patch(open.id, { quotedPrice: open.quotedPrice, adminNotes: open.adminNotes, status: 'approved' }); setFeedback({ type:'ok', text:'Saved as approved.' }); setOpen(null) }} className="flex-1 nz-ghost-btn py-2.5 rounded-full text-sm inline-flex items-center justify-center gap-1.5"><Check className="w-3.5 h-3.5"/>Save only</button>
                 <button onClick={async ()=>{ await patch(open.id, { quotedPrice: open.quotedPrice, adminNotes: open.adminNotes, status: 'approved' }); await sendLink({ ...open, quotedPrice: open.quotedPrice }) }} disabled={busy} className="flex-1 nz-orange-btn py-2.5 rounded-full text-sm inline-flex items-center justify-center gap-1.5">

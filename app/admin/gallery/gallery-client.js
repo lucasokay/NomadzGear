@@ -44,7 +44,7 @@ export default function GalleryClient({ initial }) {
   return (
     <div>
       <div className="mb-8">
-        <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Gallery</div>
+        <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Gallery</div>
         <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Recent Work showcase</h1>
         <p className="text-white/60 mt-1 text-sm">Add photos of completed orders. Published items appear on the homepage “Recent Work” masonry.</p>
       </div>
@@ -55,7 +55,7 @@ export default function GalleryClient({ initial }) {
           <div>
             <label className="text-[11px] uppercase tracking-widest text-white/50">Image URL or upload</label>
             <div className="flex gap-2 mt-1">
-              <input value={imageUrl} onChange={e=>setImageUrl(e.target.value)} placeholder="https://… or upload →" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+              <input value={imageUrl} onChange={e=>setImageUrl(e.target.value)} placeholder="https://… or upload →" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
               <button onClick={()=>fileRef.current?.click()} className="nz-ghost-btn px-3 rounded-lg text-xs inline-flex items-center gap-1">{uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Upload className="w-3.5 h-3.5"/>}</button>
               <input type="file" ref={fileRef} accept="image/*" className="hidden" onChange={e=>{onFile(e.target.files?.[0]); e.target.value=''}}/>
             </div>
@@ -63,11 +63,11 @@ export default function GalleryClient({ initial }) {
           </div>
           <div>
             <label className="text-[11px] uppercase tracking-widest text-white/50">Caption</label>
-            <input value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Custom logo tee for @stlmadeco…" className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+            <input value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Custom logo tee for @stlmadeco…" className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
           </div>
           <div>
             <label className="text-[11px] uppercase tracking-widest text-white/50">Type</label>
-            <select value={productType} onChange={e=>setProductType(e.target.value)} className="mt-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]">
+            <select value={productType} onChange={e=>setProductType(e.target.value)} className="mt-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]">
               <option value="tshirt">T-Shirt</option><option value="tote">Tote</option><option value="wallet">Wallet</option>
             </select>
           </div>

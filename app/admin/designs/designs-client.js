@@ -31,12 +31,12 @@ export default function DesignsClient({ designs }) {
     <div>
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Quote Requests</div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Quote Requests</div>
           <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">{designs.length} saved design{designs.length!==1?'s':''}</h1>
         </div>
         <div className="relative">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
-          <input placeholder="Search code, email" value={q} onChange={e=>setQ(e.target.value)} className="pl-9 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-sm outline-none focus:border-[#ff8b3d] w-64"/>
+          <input placeholder="Search code, email" value={q} onChange={e=>setQ(e.target.value)} className="pl-9 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-sm outline-none focus:border-[#A52443] w-64"/>
         </div>
       </div>
 
@@ -45,7 +45,7 @@ export default function DesignsClient({ designs }) {
       ) : (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {filtered.map(d => (
-            <button key={d.id} onClick={()=>setOpen(d)} className="nz-card p-4 text-left hover:border-[#ff8b3d]/30 transition">
+            <button key={d.id} onClick={()=>setOpen(d)} className="nz-card p-4 text-left hover:border-[#A52443]/30 transition">
               <div className="h-48 rounded-lg bg-black/30 overflow-hidden"><Preview config={d.config} layers={d.layers}/></div>
               <div className="mt-3 flex items-center justify-between">
                 <div>

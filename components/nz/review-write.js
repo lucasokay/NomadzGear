@@ -46,28 +46,28 @@ export default function ReviewWrite() {
 
   return (
     <div className="nz-card p-5 relative overflow-hidden">
-      <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a33,transparent 70%)'}}/>
+      <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full" style={{background:'radial-gradient(circle,#7A102833,transparent 70%)'}}/>
       <div className="relative">
         <div className="flex items-center gap-2 mb-1">
-          <Sparkles className="w-4 h-4 text-[#ff8b3d]"/>
-          <div className="text-xs uppercase tracking-widest text-[#ff8b3d]">Leave a review</div>
+          <Sparkles className="w-4 h-4 text-[#A52443]"/>
+          <div className="text-xs uppercase tracking-widest text-[#A52443]">Leave a review</div>
         </div>
         <div className="text-lg font-semibold">How was your Nomadz experience?</div>
 
         <div className="flex items-center gap-1 mt-4">
           {[1,2,3,4,5].map(i => (
-            <button key={i} type="button" onClick={()=>setRating(i)} onMouseEnter={()=>setHover(i)} onMouseLeave={()=>setHover(0)} className="text-[#ff8b3d] hover:scale-110 transition">
+            <button key={i} type="button" onClick={()=>setRating(i)} onMouseEnter={()=>setHover(i)} onMouseLeave={()=>setHover(0)} className="text-[#A52443] hover:scale-110 transition">
               <Star className={`w-6 h-6 ${i <= (hover || rating) ? 'fill-current' : 'opacity-30'}`}/>
             </button>
           ))}
           {rating > 0 && <span className="ml-2 text-sm text-white/60">{rating} / 5</span>}
         </div>
 
-        <textarea value={text} onChange={e=>setText(e.target.value)} placeholder="Tell us what you loved — quality, service, turnaround…" rows={4} className="w-full mt-3 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+        <textarea value={text} onChange={e=>setText(e.target.value)} placeholder="Tell us what you loved — quality, service, turnaround…" rows={4} className="w-full mt-3 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
 
         <div className="mt-2">
           {!dataUrl ? (
-            <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs text-[#ff8b3d] hover:underline">
+            <label className="cursor-pointer inline-flex items-center gap-1.5 text-xs text-[#A52443] hover:underline">
               <Camera className="w-3.5 h-3.5"/>Add a photo (optional)
               <input type="file" accept="image/*" className="hidden" onChange={e=>onFile(e.target.files?.[0])}/>
             </label>

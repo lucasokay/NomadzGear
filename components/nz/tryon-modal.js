@@ -20,7 +20,7 @@ export default function TryOnModal({ open, onClose, layers = [], garmentDark = t
           <motion.div initial={{scale:0.94, y:20, opacity:0}} animate={{scale:1, y:0, opacity:1}} exit={{scale:0.94, opacity:0}} onClick={e=>e.stopPropagation()} className="nz-card max-w-4xl w-full max-h-[92vh] overflow-hidden flex flex-col">
             <div className="px-6 py-4 border-b border-white/5 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#ff8b3d]"/>
+                <Sparkles className="w-4 h-4 text-[#A52443]"/>
                 <div className="font-semibold">Try On Model</div>
                 <span className="text-[10px] uppercase tracking-widest text-white/40">Live preview</span>
               </div>
@@ -71,7 +71,7 @@ export default function TryOnModal({ open, onClose, layers = [], garmentDark = t
                   <div className="text-xs uppercase tracking-widest text-white/50 mb-2">Choose model</div>
                   <div className="grid grid-cols-2 gap-2">
                     {MODELS.map(m => (
-                      <button key={m.id} onClick={()=>setSelected(m.id)} className={`rounded-lg overflow-hidden border-2 transition ${selected===m.id ? 'border-[#ff8b3d] scale-[1.02]' : 'border-white/10'}`}>
+                      <button key={m.id} onClick={()=>setSelected(m.id)} className={`rounded-lg overflow-hidden border-2 transition ${selected===m.id ? 'border-[#A52443] scale-[1.02]' : 'border-white/10'}`}>
                         <img src={m.src} className="w-full h-24 object-cover"/>
                         <div className="text-xs py-1.5 bg-black/40">{m.name}</div>
                       </button>

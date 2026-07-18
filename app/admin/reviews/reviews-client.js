@@ -40,7 +40,7 @@ export default function ReviewsClient({ initial }) {
     <div>
       <div className="mb-6 flex items-end justify-between flex-wrap gap-4">
         <div>
-          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Reviews</div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Reviews</div>
           <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">{reviews.length} customer review{reviews.length!==1?'s':''}</h1>
         </div>
         <div className="flex gap-2 flex-wrap items-center">
@@ -66,7 +66,7 @@ export default function ReviewsClient({ initial }) {
             <div key={r.id} className="nz-card p-5">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><User className="w-3.5 h-3.5 text-black"/></div>
+                  <div className="w-8 h-8 rounded-full flex items-center justify-center" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><User className="w-3.5 h-3.5 text-black"/></div>
                   <div>
                     <div className="text-sm font-medium">{r.customerName}</div>
                     <div className="text-[10px] text-white/50 truncate max-w-[220px]">{r.customerEmail}</div>
@@ -74,7 +74,7 @@ export default function ReviewsClient({ initial }) {
                 </div>
                 <span className={`text-[10px] px-2 py-0.5 rounded-full border ${STATUS_STYLES[r.status] || STATUS_STYLES.pending}`}>{r.status}</span>
               </div>
-              <div className="flex items-center gap-0.5 text-[#ff8b3d] mt-2">
+              <div className="flex items-center gap-0.5 text-[#A52443] mt-2">
                 {[1,2,3,4,5].map(i => <Star key={i} className={`w-3.5 h-3.5 ${i <= r.rating ? 'fill-current' : 'opacity-25'}`}/>)}
               </div>
               {r.imageDataUrl && <img src={r.imageDataUrl} alt="" className="w-full h-40 object-cover rounded-lg mt-3"/>}

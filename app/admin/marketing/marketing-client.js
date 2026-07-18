@@ -99,7 +99,7 @@ export default function MarketingClient({ initial }) {
     <div>
       <div className="mb-8 flex items-end justify-between gap-4 flex-wrap">
         <div>
-          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Marketing</div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Marketing</div>
           <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Coupons &amp; Promotions</h1>
           <p className="text-white/50 text-sm mt-1">Create unlimited discount codes and send them to specific customers.</p>
         </div>
@@ -118,19 +118,19 @@ export default function MarketingClient({ initial }) {
         <form onSubmit={createCoupon} className="nz-card p-5 mb-6 grid md:grid-cols-6 gap-3 items-end">
           <div className="md:col-span-2">
             <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Code</div>
-            <input required value={form.code} onChange={e=>setForm({...form, code:e.target.value.toUpperCase()})} placeholder="VIP15" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d] tracking-widest uppercase font-mono"/>
+            <input required value={form.code} onChange={e=>setForm({...form, code:e.target.value.toUpperCase()})} placeholder="VIP15" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443] tracking-widest uppercase font-mono"/>
           </div>
           <div>
             <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Discount %</div>
-            <input required type="number" min="1" max="90" value={form.discountPct} onChange={e=>setForm({...form, discountPct:Number(e.target.value)})} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+            <input required type="number" min="1" max="90" value={form.discountPct} onChange={e=>setForm({...form, discountPct:Number(e.target.value)})} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
           </div>
           <div className="md:col-span-2">
             <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Description (optional)</div>
-            <input value={form.description} onChange={e=>setForm({...form, description:e.target.value})} placeholder="VIP customer perk" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+            <input value={form.description} onChange={e=>setForm({...form, description:e.target.value})} placeholder="VIP customer perk" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
           </div>
           <div>
             <label className="flex items-center gap-2 text-xs text-white/70 cursor-pointer mb-2.5">
-              <input type="checkbox" checked={form.perCustomer} onChange={e=>setForm({...form, perCustomer:e.target.checked})} className="accent-[#ff6b1a]"/> One per customer
+              <input type="checkbox" checked={form.perCustomer} onChange={e=>setForm({...form, perCustomer:e.target.checked})} className="accent-[#7A1028]"/> One per customer
             </label>
             <button type="submit" disabled={busy} className="w-full nz-orange-btn rounded-lg px-4 py-2.5 text-xs">{busy ? <Loader2 className="w-4 h-4 animate-spin inline"/> : 'Create'}</button>
           </div>
@@ -163,7 +163,7 @@ export default function MarketingClient({ initial }) {
       <div className="nz-card overflow-hidden mb-6">
         <div className="px-5 py-3 border-b border-white/5 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Tag className="w-4 h-4 text-[#ff8b3d]"/>
+            <Tag className="w-4 h-4 text-[#A52443]"/>
             <div className="text-xs uppercase tracking-widest text-white/60">Coupons</div>
           </div>
         </div>
@@ -174,7 +174,7 @@ export default function MarketingClient({ initial }) {
             {(data.coupons || []).map(c => (
               <div key={c.code} className="px-5 py-3 grid grid-cols-12 items-center gap-3">
                 <div className="col-span-3 flex items-center gap-2 min-w-0">
-                  <div className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Gift className="w-4 h-4 text-black"/></div>
+                  <div className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><Gift className="w-4 h-4 text-black"/></div>
                   <div className="min-w-0">
                     <div className="font-semibold tracking-widest truncate">{c.code}</div>
                     <div className="text-[10px] text-white/50">{c.active !== false ? 'Active' : 'Inactive'}</div>
@@ -220,7 +220,7 @@ export default function MarketingClient({ initial }) {
 
         <div className="nz-card overflow-hidden">
           <div className="px-5 py-3 border-b border-white/5 flex items-center gap-2">
-            <Gift className="w-4 h-4 text-[#ff8b3d]"/>
+            <Gift className="w-4 h-4 text-[#A52443]"/>
             <div className="text-xs uppercase tracking-widest text-white/60">Grants issued</div>
           </div>
           {(data.grants || []).length === 0 ? (
@@ -250,11 +250,11 @@ export default function MarketingClient({ initial }) {
       {grantOpen && (
         <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-md flex items-center justify-center p-4" onClick={()=>setGrantOpen(null)}>
           <div onClick={e=>e.stopPropagation()} className="nz-card max-w-md w-full p-5 relative overflow-hidden max-h-[90vh] overflow-y-auto">
-            <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+            <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
             <div className="relative">
               <div className="flex items-center justify-between mb-3">
                 <div>
-                  <div className="text-xs uppercase tracking-widest text-[#ff8b3d]">Send coupon</div>
+                  <div className="text-xs uppercase tracking-widest text-[#A52443]">Send coupon</div>
                   <div className="text-lg font-semibold">{grantOpen.code} · {Math.round(grantOpen.discountPct*100)}% off</div>
                 </div>
                 <button onClick={()=>setGrantOpen(null)}><X className="w-5 h-5"/></button>
@@ -262,20 +262,20 @@ export default function MarketingClient({ initial }) {
               <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Customer</div>
               <div className="relative mb-2">
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
-                <input value={grantSearch} onChange={e=>setGrantSearch(e.target.value)} placeholder="Search by name or email…" className="w-full pl-10 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]"/>
+                <input value={grantSearch} onChange={e=>setGrantSearch(e.target.value)} placeholder="Search by name or email…" className="w-full pl-10 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
               </div>
               <div className="max-h-52 overflow-y-auto border border-white/10 rounded-lg divide-y divide-white/5 mb-3">
                 {filteredCustomers.length === 0 ? (
                   <div className="p-3 text-center text-white/40 text-xs">No customers match.</div>
                 ) : filteredCustomers.map(c => (
-                  <button key={c.id} type="button" onClick={()=>setGrantCustomerId(c.id)} className={`w-full text-left px-3 py-2 hover:bg-white/[0.04] ${grantCustomerId===c.id ? 'bg-[#ff6b1a]/10' : ''}`}>
+                  <button key={c.id} type="button" onClick={()=>setGrantCustomerId(c.id)} className={`w-full text-left px-3 py-2 hover:bg-white/[0.04] ${grantCustomerId===c.id ? 'bg-[#7A1028]/10' : ''}`}>
                     <div className="text-sm truncate">{c.name || c.email}</div>
                     <div className="text-[11px] text-white/50 truncate">{c.email}</div>
                   </button>
                 ))}
               </div>
               <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Personal message (optional)</div>
-              <textarea value={grantNote} onChange={e=>setGrantNote(e.target.value)} placeholder="Thanks for being a great customer! Here's a special code just for you." rows={3} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]"/>
+              <textarea value={grantNote} onChange={e=>setGrantNote(e.target.value)} placeholder="Thanks for being a great customer! Here's a special code just for you." rows={3} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
               <button onClick={submitGrant} disabled={!grantCustomerId || granting} className="mt-4 nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2 text-sm font-medium">
                 {granting ? <><Loader2 className="w-4 h-4 animate-spin"/>Sending…</> : <><Send className="w-4 h-4"/>Grant & email now</>}
               </button>

@@ -16,7 +16,7 @@ export default function RecentWork() {
       <div className="max-w-7xl mx-auto px-5">
         <div className="flex items-end justify-between flex-wrap gap-6 mb-10">
           <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Recent Work</div>
+            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Recent Work</div>
             <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">Made in St. Louis.</h2>
             <p className="text-white/60 mt-2">A snapshot of custom orders we've delivered.</p>
           </div>

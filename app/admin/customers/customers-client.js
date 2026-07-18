@@ -72,13 +72,13 @@ export default function CustomersClient({ initial }) {
     <div>
       <div className="mb-6 flex items-end justify-between gap-4 flex-wrap">
         <div>
-          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Customers</div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Customers</div>
           <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">{customers.length} account{customers.length !== 1 ? 's' : ''}</h1>
           <p className="text-white/50 text-sm mt-1 inline-flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5 text-teal-400"/>Passwords are hashed with bcrypt and never displayed here.</p>
         </div>
         <div className="relative">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
-          <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search by name, email, phone…" className="pl-10 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d] w-72"/>
+          <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search by name, email, phone…" className="pl-10 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443] w-72"/>
         </div>
       </div>
 
@@ -124,11 +124,11 @@ export default function CustomersClient({ initial }) {
       {grantFor && (
         <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-md flex items-center justify-center p-4" onClick={()=>setGrantFor(null)}>
           <div onClick={e=>e.stopPropagation()} className="nz-card max-w-md w-full p-5 relative overflow-hidden">
-            <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+            <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
             <div className="relative">
               <div className="flex items-center justify-between mb-3">
                 <div>
-                  <div className="text-xs uppercase tracking-widest text-[#ff8b3d]">Send coupon</div>
+                  <div className="text-xs uppercase tracking-widest text-[#A52443]">Send coupon</div>
                   <div className="text-sm font-semibold truncate max-w-xs">To: {grantFor.email}</div>
                 </div>
                 <button onClick={()=>setGrantFor(null)}><X className="w-5 h-5"/></button>
@@ -137,12 +137,12 @@ export default function CustomersClient({ initial }) {
               {coupons.length === 0 ? (
                 <div className="rounded-lg p-3 bg-yellow-500/10 border border-yellow-500/30 text-xs text-yellow-200">No active coupons. Create one in the Marketing page first.</div>
               ) : (
-                <select value={grantCode} onChange={e=>setGrantCode(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]">
+                <select value={grantCode} onChange={e=>setGrantCode(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]">
                   {coupons.map(c => <option key={c.code} value={c.code} className="bg-neutral-900">{c.code} · {Math.round(c.discountPct*100)}% off</option>)}
                 </select>
               )}
               <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1 mt-3">Personal message (optional)</div>
-              <textarea value={grantNote} onChange={e=>setGrantNote(e.target.value)} placeholder={`Hey ${grantFor.name?.split(' ')[0] || 'there'}, here's a special code just for you 🧡`} rows={3} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]"/>
+              <textarea value={grantNote} onChange={e=>setGrantNote(e.target.value)} placeholder={`Hey ${grantFor.name?.split(' ')[0] || 'there'}, here's a special code just for you 🧡`} rows={3} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
               <button onClick={submitGrant} disabled={!grantCode || granting} className="mt-4 nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2 text-sm font-medium">
                 {granting ? <><Loader2 className="w-4 h-4 animate-spin"/>Sending…</> : <><Send className="w-4 h-4"/>Grant & email now</>}
               </button>

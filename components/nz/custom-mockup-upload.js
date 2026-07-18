@@ -49,9 +49,9 @@ export default function CustomMockupUpload() {
   return (
     <div className="nz-card p-5">
       <div className="flex items-center gap-2 mb-3">
-        <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Upload className="w-4 h-4 text-black"/></div>
+        <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><Upload className="w-4 h-4 text-black"/></div>
         <div>
-          <div className="text-xs uppercase tracking-widest text-[#ff8b3d]">Have your own?</div>
+          <div className="text-xs uppercase tracking-widest text-[#A52443]">Have your own?</div>
           <div className="text-sm font-semibold">Upload your mockup</div>
         </div>
       </div>
@@ -59,7 +59,7 @@ export default function CustomMockupUpload() {
 
       {!dataUrl ? (
         <label className="block cursor-pointer">
-          <div className="border-2 border-dashed border-white/15 hover:border-[#ff8b3d]/50 rounded-xl p-6 text-center text-xs text-white/50 hover:text-white transition">
+          <div className="border-2 border-dashed border-white/15 hover:border-[#A52443]/50 rounded-xl p-6 text-center text-xs text-white/50 hover:text-white transition">
             <Upload className="w-6 h-6 mx-auto mb-1"/>
             <div>Click to upload · PNG / JPG · max 8MB</div>
           </div>
@@ -75,31 +75,31 @@ export default function CustomMockupUpload() {
       <div className="grid grid-cols-2 gap-2 mb-2">
         <div>
           <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Product</div>
-          <select value={productId} onChange={e=>{ setProductId(e.target.value); setColorId(PRODUCTS[e.target.value].colors[0].id) }} className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]">
+          <select value={productId} onChange={e=>{ setProductId(e.target.value); setColorId(PRODUCTS[e.target.value].colors[0].id) }} className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]">
             {Object.values(PRODUCTS).map(p => <option key={p.id} value={p.id} className="bg-neutral-900">{p.name}</option>)}
           </select>
         </div>
         <div>
           <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Color</div>
-          <select value={colorId} onChange={e=>setColorId(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]">
+          <select value={colorId} onChange={e=>setColorId(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]">
             {product.colors.map(c => <option key={c.id} value={c.id} className="bg-neutral-900">{c.name}</option>)}
           </select>
         </div>
       </div>
       <div className="mb-2">
         <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Quantity</div>
-        <input type="number" min="1" max="500" value={quantity} onChange={e=>setQuantity(Math.max(1, Math.min(500, parseInt(e.target.value)||1)))} className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
+        <input type="number" min="1" max="500" value={quantity} onChange={e=>setQuantity(Math.max(1, Math.min(500, parseInt(e.target.value)||1)))} className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
       </div>
       {!customer && (
         <>
           <div className="grid grid-cols-2 gap-2 mb-2">
-            <input required value={name} onChange={e=>setName(e.target.value)} placeholder="Full name *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
-            <input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
+            <input required value={name} onChange={e=>setName(e.target.value)} placeholder="Full name *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
+            <input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
           </div>
-          <input required type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone number * (for order updates)" className="w-full mb-2 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
+          <input required type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone number * (for order updates)" className="w-full mb-2 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
         </>
       )}
-      <textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="Notes: size, placement, deadline…" rows={2} className="w-full mb-3 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#ff8b3d]"/>
+      <textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="Notes: size, placement, deadline…" rows={2} className="w-full mb-3 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
 
       {feedback && <div className={`text-xs mb-2 ${feedback.type==='ok'?'text-teal-300':'text-red-400'}`}>{feedback.text}</div>}
 

@@ -272,18 +272,18 @@ export default function StudioPage() {
       <div className="pt-28 pb-16 max-w-7xl mx-auto px-5">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
           <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Designer Studio</div>
+            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Designer Studio</div>
             <h1 className="mt-1 text-4xl md:text-5xl font-semibold nz-text-gradient">Design it live.</h1>
             <p className="text-white/60 mt-2 max-w-lg">Upload multiple designs, drag them onto the product, and get an instant AI-powered price.</p>
           </div>
           <div className="nz-glass rounded-full px-4 py-2 text-xs text-white/70 inline-flex items-center gap-2">
-            <MapPin className="w-3.5 h-3.5 text-[#ff8b3d]"/> Printed locally in St. Louis
+            <MapPin className="w-3.5 h-3.5 text-[#A52443]"/> Printed locally in St. Louis
           </div>
         </div>
 
         <div className="grid lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 nz-card p-4 relative overflow-hidden">
-            <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+            <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
             <div className="relative h-[520px] md:h-[600px] rounded-2xl overflow-hidden"
               style={{background:'radial-gradient(ellipse at center, rgba(255,255,255,0.04), rgba(0,0,0,0.35))'}}
               onDragOver={(e)=>e.preventDefault()} onDrop={onDrop}
@@ -302,16 +302,16 @@ export default function StudioPage() {
                         style={{cursor:'grab'}}/>
                       {isActive && (
                         <>
-                          <rect x={pl.x} y={pl.y} width={pl.w} height={pl.h} fill="none" stroke="#ff8b3d" strokeWidth="1.5" strokeDasharray="5 3" pointerEvents="none"/>
+                          <rect x={pl.x} y={pl.y} width={pl.w} height={pl.h} fill="none" stroke="#A52443" strokeWidth="1.5" strokeDasharray="5 3" pointerEvents="none"/>
                           {/* Rotate handle arm + circle */}
-                          <line x1={pl.cx} y1={pl.y} x2={pl.cx} y2={pl.y - rotArm} stroke="#ff8b3d" strokeWidth="1.2" pointerEvents="none"/>
-                          <circle cx={pl.cx} cy={pl.y - rotArm} r={hSize*0.7} fill="#ff8b3d" stroke="#0e0e11" strokeWidth="1.5"
+                          <line x1={pl.cx} y1={pl.y} x2={pl.cx} y2={pl.y - rotArm} stroke="#A52443" strokeWidth="1.2" pointerEvents="none"/>
+                          <circle cx={pl.cx} cy={pl.y - rotArm} r={hSize*0.7} fill="#A52443" stroke="#0e0e11" strokeWidth="1.5"
                             onPointerDown={(e)=>onRotateHandlePointerDown(e, l)}
                             style={{cursor:'grab'}}/>
                           {/* Corner resize handles */}
                           {[['tl',pl.x,pl.y],['tr',pl.x+pl.w,pl.y],['bl',pl.x,pl.y+pl.h],['br',pl.x+pl.w,pl.y+pl.h]].map(([k, hx, hy]) => (
                             <rect key={k} x={hx-hSize/2} y={hy-hSize/2} width={hSize} height={hSize} rx={hSize*0.2}
-                              fill="#0e0e11" stroke="#ff8b3d" strokeWidth="1.5"
+                              fill="#0e0e11" stroke="#A52443" strokeWidth="1.5"
                               onPointerDown={(e)=>onHandlePointerDown(e, l, k)}
                               style={{cursor: k==='tl'||k==='br' ? 'nwse-resize' : 'nesw-resize'}}/>
                           ))}
@@ -325,7 +325,7 @@ export default function StudioPage() {
               {layers.length === 0 && (
                 <button onClick={() => fileRef.current?.click()} className="absolute inset-x-6 md:inset-x-16 bottom-6 nz-glass rounded-2xl px-5 py-4 flex items-center justify-between hover:bg-white/10 transition">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Upload className="w-5 h-5 text-black"/></div>
+                    <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><Upload className="w-5 h-5 text-black"/></div>
                     <div className="text-left">
                       <div className="font-medium">Upload your artwork</div>
                       <div className="text-xs text-white/60">Drop PNG, JPG, SVG here — or click to browse</div>
@@ -346,10 +346,10 @@ export default function StudioPage() {
                 <button disabled={layers.length === 0} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs disabled:opacity-40" onClick={()=>updateActive(()=>({x:0.5,y:0.5}))}>Center</button>
                 <button disabled={layers.length === 0} className="text-red-400/80 hover:text-red-400 px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={removeActive}><Trash2 className="w-3.5 h-3.5"/>Delete</button>
                 <div className="h-5 w-px bg-white/10 mx-1"/>
-                <button disabled={!active || aiChecking} onClick={runAiQualityCheck} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40 text-[#ff8b3d]">
+                <button disabled={!active || aiChecking} onClick={runAiQualityCheck} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40 text-[#A52443]">
                   {aiChecking ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <ScanEye className="w-3.5 h-3.5"/>} AI Quality Check
                 </button>
-                <button onClick={()=>setTryOnOpen(true)} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 text-[#ff8b3d]">
+                <button onClick={()=>setTryOnOpen(true)} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 text-[#A52443]">
                   <UserCircle2 className="w-3.5 h-3.5"/> Try on Model
                 </button>
                 <button className="ml-auto nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 text-orange-300" onClick={resetAll}><RefreshCw className="w-3.5 h-3.5"/>Reset all</button>
@@ -360,7 +360,7 @@ export default function StudioPage() {
               <div className={`mt-3 nz-glass rounded-2xl p-4 border ${aiResult.verdict==='excellent'||aiResult.verdict==='good' ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-yellow-500/30 bg-yellow-500/5'}`}>
                 <div className="flex items-center justify-between">
                   <div className="text-xs uppercase tracking-widest flex items-center gap-2">
-                    <Sparkles className="w-3.5 h-3.5 text-[#ff8b3d]"/>
+                    <Sparkles className="w-3.5 h-3.5 text-[#A52443]"/>
                     <span className={aiResult.verdict==='excellent'||aiResult.verdict==='good' ? 'text-emerald-300' : 'text-yellow-300'}>AI Print Check · {aiResult.verdict}</span>
                   </div>
                   <button onClick={()=>setAiResult(null)} className="text-white/40 hover:text-white text-xs">×</button>
@@ -392,7 +392,7 @@ export default function StudioPage() {
                 <div className="flex items-center gap-2 text-xs text-white/60 mb-2"><Layers className="w-3.5 h-3.5"/> {layers.length} design layer{layers.length!==1?'s':''} · tap to select</div>
                 <div className="flex gap-2 overflow-x-auto pb-1">
                   {layers.map((l,i) => (
-                    <button key={l.id} onClick={()=>setActiveId(l.id)} className={`flex-shrink-0 w-16 h-16 rounded-lg border-2 overflow-hidden ${l.id===activeId?'border-[#ff8b3d]':'border-white/10'} bg-white/5 relative`}>
+                    <button key={l.id} onClick={()=>setActiveId(l.id)} className={`flex-shrink-0 w-16 h-16 rounded-lg border-2 overflow-hidden ${l.id===activeId?'border-[#A52443]':'border-white/10'} bg-white/5 relative`}>
                       <img src={l.dataUrl} alt={l.name} className="w-full h-full object-contain"/>
                       <div className="absolute bottom-0 inset-x-0 text-[9px] bg-black/50 text-white/70 truncate px-1">{i+1}</div>
                     </button>
@@ -416,7 +416,7 @@ export default function StudioPage() {
               <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Product</div>
               <div className="grid grid-cols-3 gap-2">
                 {Object.values(PRODUCTS).map(p => (
-                  <button key={p.id} onClick={()=>setProductId(p.id)} className={`rounded-xl px-2 py-3 text-sm transition border ${productId===p.id ? 'border-[#ff8b3d] bg-[#ff6b1a]/10 text-white' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/8'}`}>
+                  <button key={p.id} onClick={()=>setProductId(p.id)} className={`rounded-xl px-2 py-3 text-sm transition border ${productId===p.id ? 'border-[#A52443] bg-[#7A1028]/10 text-white' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/8'}`}>
                     <div className="font-medium">{p.name.split(' ').slice(-1)[0]}</div>
                     <div className="text-[10px] text-white/50">from ${p.basePrice}</div>
                   </button>
@@ -433,7 +433,7 @@ export default function StudioPage() {
                 {product.colors.map(c => {
                   const active = colorId===c.id
                   return (
-                    <button key={c.id} onClick={()=>setColorId(c.id)} className={`aspect-square rounded-full border-2 transition ${active ? 'border-[#ff8b3d] scale-110 shadow-[0_0_0_3px_rgba(255,107,26,0.15)]' : 'border-white/25 hover:border-white/50'}`} style={{background:c.hex}} title={c.name}/>
+                    <button key={c.id} onClick={()=>setColorId(c.id)} className={`aspect-square rounded-full border-2 transition ${active ? 'border-[#A52443] scale-110 shadow-[0_0_0_3px_rgba(255,107,26,0.15)]' : 'border-white/25 hover:border-white/50'}`} style={{background:c.hex}} title={c.name}/>
                   )
                 })}
               </div>
@@ -442,31 +442,31 @@ export default function StudioPage() {
             <div className="grid grid-cols-2 gap-4">
               <div className="nz-card p-4">
                 <div className="text-xs uppercase tracking-widest text-white/50 mb-2">Size</div>
-                <select value={size} onChange={e=>setSize(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]">
+                <select value={size} onChange={e=>setSize(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]">
                   {product.sizes.map(s => (<option key={s} value={s}>{s}</option>))}
                 </select>
               </div>
               <div className="nz-card p-4">
                 <div className="text-xs uppercase tracking-widest text-white/50 mb-2">Print Location</div>
-                <select value={location} onChange={e=>setLocation(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]">
+                <select value={location} onChange={e=>setLocation(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]">
                   {product.printLocations.map(s => (<option key={s} value={s}>{s}</option>))}
                 </select>
               </div>
               <div className="nz-card p-4">
                 <div className="text-xs uppercase tracking-widest text-white/50 mb-2">Print Size</div>
-                <select value={printSize} onChange={e=>setPrintSize(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]">
+                <select value={printSize} onChange={e=>setPrintSize(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]">
                   {PRINT_SIZES.map(s => (<option key={s.id} value={s.id}>{s.label}</option>))}
                 </select>
               </div>
               <div className="nz-card p-4">
                 <div className="text-xs uppercase tracking-widest text-white/50 mb-2">Quantity</div>
-                <input type="number" min="1" value={quantity} onChange={e=>setQuantity(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]"/>
+                <input type="number" min="1" value={quantity} onChange={e=>setQuantity(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
               </div>
             </div>
 
             <div className="nz-card p-5 space-y-3">
               <label className="flex items-center justify-between cursor-pointer">
-                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Layers className="w-4 h-4 text-[#ff8b3d]"/>Print locations</div><div className="text-xs text-white/50">Each extra location +${product.extraLocationFee ?? 2} {productId === 'tote' ? '(Front + Back)' : '(front + back etc.)'}</div></div>
+                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Layers className="w-4 h-4 text-[#A52443]"/>Print locations</div><div className="text-xs text-white/50">Each extra location +${product.extraLocationFee ?? 2} {productId === 'tote' ? '(Front + Back)' : '(front + back etc.)'}</div></div>
                 <div className="flex items-center gap-2">
                   <button onClick={()=>setLocations(l=>Math.max(1, l-1))} className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 text-sm">−</button>
                   <span className="w-6 text-center font-semibold">{locations}</span>
@@ -474,18 +474,18 @@ export default function StudioPage() {
                 </div>
               </label>
               <label className="flex items-center justify-between cursor-pointer">
-                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Zap className="w-4 h-4 text-[#ff8b3d]"/>Rush order</div><div className="text-xs text-white/50">2–3 business days · +30%</div></div>
-                <input type="checkbox" checked={rush} onChange={e=>setRush(e.target.checked)} className="w-9 h-5 accent-[#ff6b1a]"/>
+                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Zap className="w-4 h-4 text-[#A52443]"/>Rush order</div><div className="text-xs text-white/50">2–3 business days · +30%</div></div>
+                <input type="checkbox" checked={rush} onChange={e=>setRush(e.target.checked)} className="w-9 h-5 accent-[#7A1028]"/>
               </label>
               <label className="flex items-center justify-between cursor-pointer">
-                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Truck className="w-4 h-4 text-[#ff8b3d]"/>Local pickup</div><div className="text-xs text-white/50">Free · St. Louis, MO</div></div>
-                <input type="checkbox" checked={pickup} onChange={e=>setPickup(e.target.checked)} className="w-9 h-5 accent-[#ff6b1a]"/>
+                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Truck className="w-4 h-4 text-[#A52443]"/>Local pickup</div><div className="text-xs text-white/50">Free · St. Louis, MO</div></div>
+                <input type="checkbox" checked={pickup} onChange={e=>setPickup(e.target.checked)} className="w-9 h-5 accent-[#7A1028]"/>
               </label>
             </div>
 
             <motion.div layout className="nz-card p-5 relative overflow-hidden">
-              <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
-              <div className="flex items-center gap-2 text-xs text-white/60"><Sparkles className="w-3.5 h-3.5 text-[#ff8b3d]"/> AI Price Calculator · live</div>
+              <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
+              <div className="flex items-center gap-2 text-xs text-white/60"><Sparkles className="w-3.5 h-3.5 text-[#A52443]"/> AI Price Calculator · live</div>
               <div className="mt-3 flex items-end justify-between">
                 <div>
                   <div className="text-4xl md:text-5xl font-semibold nz-orange-text">${quote.total.toFixed(2)}</div>
@@ -494,7 +494,7 @@ export default function StudioPage() {
                 <div className="text-right text-xs text-white/60">
                   <div>Subtotal ${quote.subtotal.toFixed(2)}</div>
                   <div>Shipping ${quote.shipping.toFixed(2)}</div>
-                  {quote.discountPct > 0 && <div className="text-[#ff8b3d]">-{Math.round(quote.discountPct*100)}% qty discount</div>}
+                  {quote.discountPct > 0 && <div className="text-[#A52443]">-{Math.round(quote.discountPct*100)}% qty discount</div>}
                 </div>
               </div>
               {/* Price breakdown */}
@@ -503,7 +503,7 @@ export default function StudioPage() {
                 {quote.printFee > 0 && (<><div>{quote.printSize.split(' (')[0]} print size</div><div className="text-right">+${quote.printFee.toFixed(2)}</div></>)}
                 {quote.locFee > 0 && (<><div>{locations - 1} extra location{locations > 2 ? 's' : ''} × ${product.extraLocationFee ?? 2}</div><div className="text-right">+${quote.locFee.toFixed(2)}</div></>)}
                 {rush && (<><div>Rush upcharge</div><div className="text-right">×1.30</div></>)}
-                {quote.discountPct > 0 && (<><div>Quantity discount</div><div className="text-right text-[#ff8b3d]">−{Math.round(quote.discountPct*100)}%</div></>)}
+                {quote.discountPct > 0 && (<><div>Quantity discount</div><div className="text-right text-[#A52443]">−{Math.round(quote.discountPct*100)}%</div></>)}
               </div>
               <div className="mt-5 flex gap-2">
                 <button onClick={handleAddToCart} disabled={saving} className="flex-1 nz-orange-btn py-3 rounded-full inline-flex items-center justify-center gap-2">
@@ -513,7 +513,7 @@ export default function StudioPage() {
                   {saving ? <Loader2 className="w-4 h-4 animate-spin"/> : <PackageCheck className="w-4 h-4"/>}
                 </button>
               </div>
-              {addedToCart && <Link href="/checkout" className="block text-center mt-2 text-xs text-[#ff8b3d] hover:underline">Go to checkout →</Link>}
+              {addedToCart && <Link href="/checkout" className="block text-center mt-2 text-xs text-[#A52443] hover:underline">Go to checkout →</Link>}
             </motion.div>
 
             <div className="mt-4">
@@ -527,9 +527,9 @@ export default function StudioPage() {
         {savedQuote && (
           <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 bg-black/70 backdrop-blur-md z-[60] flex items-center justify-center p-5" onClick={()=>setSavedQuote(null)}>
             <motion.div initial={{scale:0.9, y:20, opacity:0}} animate={{scale:1, y:0, opacity:1}} exit={{scale:0.95, opacity:0}} className="nz-card max-w-md w-full p-8 relative overflow-hidden" onClick={e=>e.stopPropagation()}>
-              <div className="nz-orb" style={{width:200,height:200,background:'#ff6b1a',opacity:0.35,top:-60,right:-60}}/>
+              <div className="nz-orb" style={{width:200,height:200,background:'#7A1028',opacity:0.35,top:-60,right:-60}}/>
               <div className="relative">
-                <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Check className="w-7 h-7 text-black"/></div>
+                <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><Check className="w-7 h-7 text-black"/></div>
                 <div className="text-2xl font-semibold nz-text-gradient">Quote saved!</div>
                 <div className="text-white/60 text-sm mt-1">Your design is locked in. Share this code with our team.</div>
                 <div className="mt-5 nz-glass rounded-xl p-4 text-center"><div className="text-xs uppercase tracking-widest text-white/50">Quote code</div><div className="text-3xl font-semibold nz-orange-text mt-1">{savedQuote.code}</div></div>

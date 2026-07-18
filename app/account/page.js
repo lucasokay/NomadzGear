@@ -111,7 +111,7 @@ export default function AccountPage() {
       <div className="pt-28 pb-16 max-w-6xl mx-auto px-5">
         <div className="mb-8 flex items-end justify-between gap-4 flex-wrap">
           <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">My Account</div>
+            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">My Account</div>
             <h1 className="mt-1 text-4xl md:text-5xl font-semibold nz-text-gradient">Hi, {customer.name?.split(' ')[0] || 'friend'}.</h1>
             <p className="text-white/60 text-sm mt-1">{customer.email}</p>
           </div>
@@ -122,13 +122,13 @@ export default function AccountPage() {
         {approvedToPay.length > 0 && (
           <div className="mb-6">
             <div className="flex items-center gap-2 mb-3">
-              <Sparkles className="w-4 h-4 text-[#ff8b3d]"/>
-              <div className="text-xs uppercase tracking-widest text-[#ff8b3d]">Approved offers · ready to pay</div>
+              <Sparkles className="w-4 h-4 text-[#A52443]"/>
+              <div className="text-xs uppercase tracking-widest text-[#A52443]">Approved offers · ready to pay</div>
             </div>
             <div className="grid md:grid-cols-2 gap-4">
               {approvedToPay.map(o => (
-                <motion.div key={o.id} initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="nz-card p-5 relative overflow-hidden border-[#ff8b3d]/40">
-                  <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+                <motion.div key={o.id} initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="nz-card p-5 relative overflow-hidden border-[#A52443]/40">
+                  <div className="absolute -top-16 -right-16 w-40 h-40 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
                   <div className="relative">
                     <div className="flex items-start justify-between gap-3">
                       <div>
@@ -222,11 +222,11 @@ export default function AccountPage() {
         {payFor && (
           <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-md flex items-center justify-center p-4" onClick={closePay}>
             <motion.div initial={{scale:0.95, y:20, opacity:0}} animate={{scale:1, y:0, opacity:1}} exit={{scale:0.95, opacity:0}} onClick={e=>e.stopPropagation()} className="nz-card max-w-lg w-full p-6 relative overflow-hidden max-h-[90vh] overflow-y-auto">
-              <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+              <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
               <div className="relative">
                 <div className="flex items-start justify-between mb-4">
                   <div>
-                    <div className="text-xs uppercase tracking-widest text-[#ff8b3d]">Pay approved offer</div>
+                    <div className="text-xs uppercase tracking-widest text-[#A52443]">Pay approved offer</div>
                     <div className="text-2xl font-semibold mt-1">{payFor.code} · <span className="nz-orange-text">${payFor.totals?.total?.toFixed(2)}</span></div>
                   </div>
                   <button onClick={closePay}><X className="w-5 h-5"/></button>
@@ -245,7 +245,7 @@ export default function AccountPage() {
                 <div className="mt-4">
                 {payMethod === 'stripe' ? (
                   <div className="p-4 rounded-xl bg-white/[0.04] border border-white/10">
-                    <div className="text-sm text-white/80 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-[#ff8b3d]"/>Secure checkout via Stripe.</div>
+                    <div className="text-sm text-white/80 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-[#A52443]"/>Secure checkout via Stripe.</div>
                     <button onClick={submitPay} disabled={paying} className="mt-4 nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2 text-sm font-medium">
                       {paying ? <><Loader2 className="w-4 h-4 animate-spin"/>Redirecting…</> : <><CreditCard className="w-4 h-4"/>Pay ${payFor.totals?.total?.toFixed(2)} securely</>}
                     </button>
@@ -264,7 +264,7 @@ export default function AccountPage() {
                       <button onClick={()=>navigator.clipboard.writeText(payTo[payMethod])} className="nz-ghost-btn px-3 py-2 rounded-full text-xs inline-flex items-center gap-1"><Copy className="w-3.5 h-3.5"/>Copy</button>
                     </div>
                     <div className="text-sm font-medium">Step 2 — Paste your confirmation number</div>
-                    <input value={manualCode} onChange={e=>setManualCode(e.target.value)} placeholder="e.g. #3412-..." className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+                    <input value={manualCode} onChange={e=>setManualCode(e.target.value)} placeholder="e.g. #3412-..." className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
                     <button onClick={submitPay} disabled={paying || !manualCode.trim()} className="nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2 text-sm font-medium">
                       {paying ? <><Loader2 className="w-4 h-4 animate-spin"/>Submitting…</> : <>Submit payment</>}
                     </button>

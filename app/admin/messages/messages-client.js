@@ -50,7 +50,7 @@ export default function MessagesClient() {
   return (
     <div>
       <div className="mb-6">
-        <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Messages</div>
+        <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Messages</div>
         <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Send messages to customers</h1>
         <p className="text-white/50 text-sm mt-1">Send in-app notifications + email in one shot. To broadcast, or to a specific customer.</p>
       </div>
@@ -58,10 +58,10 @@ export default function MessagesClient() {
       <div className="grid lg:grid-cols-2 gap-5">
         <div className="nz-card p-5">
           <div className="grid grid-cols-2 gap-2 mb-4">
-            <button onClick={()=>setTarget('broadcast')} className={`rounded-xl px-3 py-3 text-sm inline-flex items-center gap-2 border ${target === 'broadcast' ? 'border-[#ff8b3d] bg-[#ff6b1a]/10' : 'border-white/10 bg-white/5'}`}>
+            <button onClick={()=>setTarget('broadcast')} className={`rounded-xl px-3 py-3 text-sm inline-flex items-center gap-2 border ${target === 'broadcast' ? 'border-[#A52443] bg-[#7A1028]/10' : 'border-white/10 bg-white/5'}`}>
               <Users className="w-4 h-4"/>Broadcast to everyone
             </button>
-            <button onClick={()=>setTarget('individual')} className={`rounded-xl px-3 py-3 text-sm inline-flex items-center gap-2 border ${target === 'individual' ? 'border-[#ff8b3d] bg-[#ff6b1a]/10' : 'border-white/10 bg-white/5'}`}>
+            <button onClick={()=>setTarget('individual')} className={`rounded-xl px-3 py-3 text-sm inline-flex items-center gap-2 border ${target === 'individual' ? 'border-[#A52443] bg-[#7A1028]/10' : 'border-white/10 bg-white/5'}`}>
               <User className="w-4 h-4"/>To a specific customer
             </button>
           </div>
@@ -69,7 +69,7 @@ export default function MessagesClient() {
           {target === 'individual' && (
             <div className="mb-3">
               <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Customer</div>
-              <select value={customerId} onChange={e=>setCustomerId(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]">
+              <select value={customerId} onChange={e=>setCustomerId(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]">
                 <option value="" className="bg-neutral-900">Choose a customer…</option>
                 {customers.map(c => <option key={c.id} value={c.id} className="bg-neutral-900">{c.name || c.email} · {c.email}</option>)}
               </select>
@@ -77,11 +77,11 @@ export default function MessagesClient() {
           )}
 
           <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Subject</div>
-          <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Your order is almost ready ✨" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d] mb-3"/>
+          <input value={title} onChange={e=>setTitle(e.target.value)} placeholder="Your order is almost ready ✨" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] mb-3"/>
           <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Message</div>
-          <textarea value={message} onChange={e=>setMessage(e.target.value)} placeholder="Write a short update or promotional message…" rows={6} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d] mb-3"/>
+          <textarea value={message} onChange={e=>setMessage(e.target.value)} placeholder="Write a short update or promotional message…" rows={6} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] mb-3"/>
           <label className="inline-flex items-center gap-2 text-xs text-white/70 mb-4 cursor-pointer">
-            <input type="checkbox" checked={sendEmail} onChange={e=>setSendEmail(e.target.checked)} className="accent-[#ff6b1a]"/>
+            <input type="checkbox" checked={sendEmail} onChange={e=>setSendEmail(e.target.checked)} className="accent-[#7A1028]"/>
             <Mail className="w-3 h-3"/>Also send via email
           </label>
           {feedback && <div className={`text-xs mb-3 ${feedback.type==='ok'?'text-teal-300':'text-red-400'}`}>{feedback.text}</div>}
@@ -92,7 +92,7 @@ export default function MessagesClient() {
 
         <div className="nz-card overflow-hidden">
           <div className="px-5 py-3 border-b border-white/5 flex items-center gap-2">
-            <MessageSquare className="w-4 h-4 text-[#ff8b3d]"/>
+            <MessageSquare className="w-4 h-4 text-[#A52443]"/>
             <div className="text-xs uppercase tracking-widest text-white/60">Sent history</div>
           </div>
           {history.length === 0 ? (

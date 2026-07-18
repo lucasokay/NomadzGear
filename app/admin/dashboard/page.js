@@ -34,9 +34,9 @@ async function getStats() {
 function StatCard({ icon: Icon, label, value, sub, accent }) {
   return (
     <div className="nz-card p-5 relative overflow-hidden">
-      {accent && <div className="absolute -top-12 -right-12 w-32 h-32 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>}
+      {accent && <div className="absolute -top-12 -right-12 w-32 h-32 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>}
       <div className="relative">
-        <div className="flex items-center justify-between text-white/50 text-xs"><span>{label}</span><Icon className="w-4 h-4 text-[#ff8b3d]"/></div>
+        <div className="flex items-center justify-between text-white/50 text-xs"><span>{label}</span><Icon className="w-4 h-4 text-[#A52443]"/></div>
         <div className="mt-3 text-3xl font-semibold nz-text-gradient">{value}</div>
         {sub && <div className="text-xs text-white/50 mt-1">{sub}</div>}
       </div>
@@ -65,7 +65,7 @@ export default async function DashboardPage() {
     <AdminShell user={user}>
       <div className="mb-8 flex items-end justify-between gap-4 flex-wrap">
         <div>
-          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Dashboard</div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Dashboard</div>
           <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Welcome back, {user.u}.</h1>
           <p className="text-white/60 mt-1 text-sm">Live view of orders, revenue, and quote requests.</p>
         </div>
@@ -90,7 +90,7 @@ export default async function DashboardPage() {
         <div className="nz-card p-5">
           <div className="flex items-center justify-between mb-4">
             <div className="text-sm font-semibold">Recent orders</div>
-            <Link href="/admin/orders" className="text-xs text-[#ff8b3d] hover:underline">View all</Link>
+            <Link href="/admin/orders" className="text-xs text-[#A52443] hover:underline">View all</Link>
           </div>
           {s.recentOrders.length === 0 ? (
             <div className="text-white/40 text-sm py-6 text-center">No orders yet.</div>
@@ -115,7 +115,7 @@ export default async function DashboardPage() {
         <div className="nz-card p-5">
           <div className="flex items-center justify-between mb-4">
             <div className="text-sm font-semibold">Recent quote requests</div>
-            <Link href="/admin/designs" className="text-xs text-[#ff8b3d] hover:underline">View all</Link>
+            <Link href="/admin/designs" className="text-xs text-[#A52443] hover:underline">View all</Link>
           </div>
           {s.recentDesigns.length === 0 ? (
             <div className="text-white/40 text-sm py-6 text-center">No quotes yet.</div>

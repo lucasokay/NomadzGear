@@ -1,10 +1,11 @@
 import './globals.css'
 import { Providers } from './providers'
-import { Inter } from 'next/font/google'
+import { Inter, Bebas_Neue } from 'next/font/google'
 import ChatGate from '@/components/nz/chat-gate'
 import MusicGate from '@/components/nz/music-gate'
 
 const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--font-inter' })
+const bebas = Bebas_Neue({ subsets: ['latin'], weight: '400', display: 'swap', variable: '--font-bebas' })
 
 export const metadata = {
   title: 'Nomadz Gear — Premium Custom Apparel & DTF Printing · St. Louis',
@@ -13,7 +14,7 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" translate="no" className={`dark notranslate ${inter.variable}`}>
+    <html lang="en" translate="no" className={`dark notranslate ${inter.variable} ${bebas.variable}`}>
       <head>
         <meta name="google" content="notranslate" />
         <script dangerouslySetInnerHTML={{__html:`

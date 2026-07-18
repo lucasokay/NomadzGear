@@ -22,7 +22,7 @@ export default function SettingsClient({ initial }) {
     <div>
       <div className="mb-8 flex items-end justify-between gap-4">
         <div>
-          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Settings</div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Settings</div>
           <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Site & Payment</h1>
         </div>
         <button onClick={save} disabled={saving} className="nz-orange-btn px-5 py-2.5 rounded-full text-sm inline-flex items-center gap-2">
@@ -37,7 +37,7 @@ export default function SettingsClient({ initial }) {
             {['venmo','cashapp','zelle'].map(k => (
               <div key={k}>
                 <label className="text-[11px] uppercase tracking-widest text-white/50">{k}</label>
-                <input value={s[k]||''} onChange={e=>update(k, e.target.value)} className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+                <input value={s[k]||''} onChange={e=>update(k, e.target.value)} className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
               </div>
             ))}
           </div>
@@ -49,11 +49,11 @@ export default function SettingsClient({ initial }) {
           <div className="grid gap-3">
             <div>
               <label className="text-[11px] uppercase tracking-widest text-white/50">Headline</label>
-              <input value={s.hero?.headline||''} onChange={e=>updateNested('hero','headline',e.target.value)} className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+              <input value={s.hero?.headline||''} onChange={e=>updateNested('hero','headline',e.target.value)} className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
             </div>
             <div>
               <label className="text-[11px] uppercase tracking-widest text-white/50">Subheadline</label>
-              <textarea value={s.hero?.subheadline||''} onChange={e=>updateNested('hero','subheadline',e.target.value)} rows={2} className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+              <textarea value={s.hero?.subheadline||''} onChange={e=>updateNested('hero','subheadline',e.target.value)} rows={2} className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
             </div>
           </div>
         </div>
@@ -64,7 +64,7 @@ export default function SettingsClient({ initial }) {
             {['phone','email','address','hours'].map(k => (
               <div key={k}>
                 <label className="text-[11px] uppercase tracking-widest text-white/50">{k}</label>
-                <input value={s.businessInfo?.[k]||''} onChange={e=>updateNested('businessInfo',k,e.target.value)} className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+                <input value={s.businessInfo?.[k]||''} onChange={e=>updateNested('businessInfo',k,e.target.value)} className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
               </div>
             ))}
           </div>

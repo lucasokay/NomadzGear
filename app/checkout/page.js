@@ -156,7 +156,7 @@ export default function CheckoutPage() {
       <NzNav />
       <div className="pt-28 pb-16 max-w-6xl mx-auto px-5">
         <div className="mb-8">
-          <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Checkout</div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Checkout</div>
           <h1 className="mt-1 text-4xl md:text-5xl font-semibold nz-text-gradient">Almost yours.</h1>
         </div>
 
@@ -173,9 +173,9 @@ export default function CheckoutPage() {
           <div className="grid lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 space-y-4">
               {!customer && (
-                <div className="nz-card p-4 flex flex-wrap items-center justify-between gap-3 border-[#ff8b3d]/30">
+                <div className="nz-card p-4 flex flex-wrap items-center justify-between gap-3 border-[#A52443]/30">
                   <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><User className="w-4 h-4 text-black"/></div>
+                    <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><User className="w-4 h-4 text-black"/></div>
                     <div>
                       <div className="text-sm font-medium">Sign in for faster checkout & Custom Offers.</div>
                       <div className="text-xs text-white/60">Save this cart, track orders, and pay approved custom offers.</div>
@@ -221,9 +221,9 @@ export default function CheckoutPage() {
               <div className="nz-card p-5">
                 <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Contact info</div>
                 <div className="grid sm:grid-cols-3 gap-3">
-                  <input placeholder="Full name" value={contact.name} onChange={e=>setContact({...contact, name:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
-                  <input placeholder="Email" type="email" value={contact.email} onChange={e=>setContact({...contact, email:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
-                  <input placeholder="Phone (optional)" value={contact.phone} onChange={e=>setContact({...contact, phone:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+                  <input placeholder="Full name" value={contact.name} onChange={e=>setContact({...contact, name:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
+                  <input placeholder="Email" type="email" value={contact.email} onChange={e=>setContact({...contact, email:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
+                  <input placeholder="Phone (optional)" value={contact.phone} onChange={e=>setContact({...contact, phone:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
                 </div>
               </div>
 
@@ -242,16 +242,16 @@ export default function CheckoutPage() {
                 <AnimatePresence mode="wait">
                 {method === 'stripe' ? (
                   <motion.div key="stripe" initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-white/10">
-                    <div className="flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="w-4 h-4 text-[#ff8b3d]"/> Secure checkout via Stripe. Apple Pay & Google Pay appear automatically on supported devices.</div>
+                    <div className="flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="w-4 h-4 text-[#A52443]"/> Secure checkout via Stripe. Apple Pay & Google Pay appear automatically on supported devices.</div>
                     <button onClick={stripeCheckout} disabled={!canPay || loading} className="mt-4 nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
                       {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Redirecting to Stripe…</>) : (<><CreditCard className="w-4 h-4"/>Pay ${grandTotal.toFixed(2)} securely</>)}
                     </button>
                   </motion.div>
                 ) : method === 'custom' ? (
-                  <motion.div key="custom" initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-[#ff8b3d]/30 space-y-4">
+                  <motion.div key="custom" initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-[#A52443]/30 space-y-4">
                     <div className="flex items-start gap-2">
-                      <ShieldCheck className="w-4 h-4 text-[#ff8b3d] mt-0.5 flex-shrink-0"/>
-                      <div className="text-xs text-white/70 leading-relaxed">Custom Checkout is a <b>PIN-gated</b> flow for pre-negotiated custom totals. Once you submit, admin reviews & approves — you’ll be able to pay from your <Link href="/account" className="text-[#ff8b3d] underline">account</Link>.</div>
+                      <ShieldCheck className="w-4 h-4 text-[#A52443] mt-0.5 flex-shrink-0"/>
+                      <div className="text-xs text-white/70 leading-relaxed">Custom Checkout is a <b>PIN-gated</b> flow for pre-negotiated custom totals. Once you submit, admin reviews & approves — you’ll be able to pay from your <Link href="/account" className="text-[#A52443] underline">account</Link>.</div>
                     </div>
                     {!customer && (
                       <div className="rounded-lg p-3 bg-yellow-500/10 border border-yellow-500/30 text-xs text-yellow-200">
@@ -263,23 +263,23 @@ export default function CheckoutPage() {
                       <div className="space-y-2">
                         <div className="text-sm font-medium">Enter 4-digit PIN to unlock</div>
                         <div className="flex gap-2">
-                          <input type="password" inputMode="numeric" maxLength={4} value={customPin} onChange={e=>setCustomPin(e.target.value.replace(/\D/g,''))} placeholder="PIN" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d] text-center tracking-widest text-lg"/>
+                          <input type="password" inputMode="numeric" maxLength={4} value={customPin} onChange={e=>setCustomPin(e.target.value.replace(/\D/g,''))} placeholder="PIN" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443] text-center tracking-widest text-lg"/>
                           <button onClick={unlockCustom} className="nz-orange-btn px-5 py-2.5 rounded-full text-sm">Unlock</button>
                         </div>
                       </div>
                     ) : (
                       <div className="space-y-3">
-                        <div className="text-xs uppercase tracking-widest text-[#ff8b3d] inline-flex items-center gap-1"><Check className="w-3 h-3"/> Unlocked</div>
+                        <div className="text-xs uppercase tracking-widest text-[#A52443] inline-flex items-center gap-1"><Check className="w-3 h-3"/> Unlocked</div>
                         <div>
                           <label className="text-[11px] uppercase tracking-widest text-white/50">Custom total (USD)</label>
                           <div className="mt-1 relative">
                             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-white/60">$</span>
-                            <input type="number" step="0.01" min="0" value={customTotal} onChange={e=>setCustomTotal(e.target.value)} placeholder="e.g. 275.00" className="w-full pl-7 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-lg outline-none focus:border-[#ff8b3d]"/>
+                            <input type="number" step="0.01" min="0" value={customTotal} onChange={e=>setCustomTotal(e.target.value)} placeholder="e.g. 275.00" className="w-full pl-7 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-lg outline-none focus:border-[#A52443]"/>
                           </div>
                         </div>
                         <div>
                           <label className="text-[11px] uppercase tracking-widest text-white/50">Notes (optional)</label>
-                          <textarea value={customNotes} onChange={e=>setCustomNotes(e.target.value)} rows={2} placeholder="Special instructions, invoice reference…" className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d]"/>
+                          <textarea value={customNotes} onChange={e=>setCustomNotes(e.target.value)} rows={2} placeholder="Special instructions, invoice reference…" className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
                         </div>
                         <button onClick={customSubmit} disabled={!canPay || loading || !customTotal} className="nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
                           {loading ? <><Loader2 className="w-4 h-4 animate-spin"/>Submitting…</> : <>Submit for admin approval</>}
@@ -301,7 +301,7 @@ export default function CheckoutPage() {
                       <button onClick={()=>{ navigator.clipboard.writeText(payTo[method]); }} className="nz-ghost-btn px-3 py-2 rounded-full text-xs inline-flex items-center gap-1"><Copy className="w-3.5 h-3.5"/>Copy</button>
                     </div>
                     <div className="text-sm font-medium">Step 2 — Paste your confirmation number</div>
-                    <input value={manualCode} onChange={e=>setManualCode(e.target.value)} placeholder={`e.g. ${method==='venmo'?'#3412-...':method==='cashapp'?'CA-8Y5...':'Zelle confirmation #'}`} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#ff8b3d]"/>
+                    <input value={manualCode} onChange={e=>setManualCode(e.target.value)} placeholder={`e.g. ${method==='venmo'?'#3412-...':method==='cashapp'?'CA-8Y5...':'Zelle confirmation #'}`} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
                     <button onClick={manualSubmit} disabled={!canPay || loading || !manualCode.trim()} className="nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
                       {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Submitting…</>) : (<>Submit Order</>)}
                     </button>
@@ -315,7 +315,7 @@ export default function CheckoutPage() {
 
             <div className="lg:col-span-5">
               <div className="nz-card p-5 sticky top-24 relative overflow-hidden">
-                <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+                <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
                 <div className="relative">
                   <div className="text-xs uppercase tracking-widest text-white/50">Order summary</div>
                   <div className="mt-4 space-y-2 text-sm">
@@ -333,7 +333,7 @@ export default function CheckoutPage() {
                     <div className="text-[11px] uppercase tracking-widest text-white/50 mb-2 inline-flex items-center gap-1"><Tag className="w-3 h-3"/>Promo code</div>
                     {!applied ? (
                       <div className="flex gap-2">
-                        <input value={promoCode} onChange={e=>setPromoCode(e.target.value.toUpperCase())} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault(); applyPromo()}}} placeholder="e.g. WELCOME10" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#ff8b3d] uppercase tracking-widest"/>
+                        <input value={promoCode} onChange={e=>setPromoCode(e.target.value.toUpperCase())} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault(); applyPromo()}}} placeholder="e.g. WELCOME10" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] uppercase tracking-widest"/>
                         <button onClick={applyPromo} disabled={promoBusy || !promoCode.trim()} className="nz-ghost-btn px-4 py-2 rounded-lg text-xs inline-flex items-center gap-1">
                           {promoBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : 'Apply'}
                         </button>
@@ -356,10 +356,10 @@ export default function CheckoutPage() {
                     )}
                   </div>
                   <div className="mt-5 grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><Truck className="w-3.5 h-3.5 text-[#ff8b3d]"/>5–7 day turnaround</div>
-                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5 text-[#ff8b3d]"/>Local pickup free</div>
-                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5 text-[#ff8b3d]"/>Secure payments</div>
-                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#ff8b3d]"/>Satisfaction guarantee</div>
+                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><Truck className="w-3.5 h-3.5 text-[#A52443]"/>5–7 day turnaround</div>
+                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5 text-[#A52443]"/>Local pickup free</div>
+                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5 text-[#A52443]"/>Secure payments</div>
+                    <div className="nz-glass rounded-xl px-3 py-2 inline-flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#A52443]"/>Satisfaction guarantee</div>
                   </div>
                 </div>
               </div>
@@ -371,13 +371,13 @@ export default function CheckoutPage() {
           {confirm && (
             <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 bg-black/80 backdrop-blur-md z-[60] flex items-center justify-center p-5">
               <motion.div initial={{scale:0.9, y:20, opacity:0}} animate={{scale:1, y:0, opacity:1}} className="nz-card max-w-md w-full p-8 text-center relative overflow-hidden">
-                <div className="nz-orb" style={{width:240,height:240,background:'#ff6b1a',opacity:0.35,top:-80,right:-60}}/>
+                <div className="nz-orb" style={{width:240,height:240,background:'#7A1028',opacity:0.35,top:-80,right:-60}}/>
                 <div className="relative">
-                  <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Check className="w-7 h-7 text-black"/></div>
+                  <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><Check className="w-7 h-7 text-black"/></div>
                   <div className="text-2xl font-semibold nz-text-gradient">{confirm.custom ? 'Custom offer submitted!' : 'Order received!'}</div>
                   <div className="text-white/60 text-sm mt-2">
                     {confirm.custom
-                      ? <>We’re reviewing your custom offer. Once approved, you can pay it from your <Link href="/account" className="text-[#ff8b3d] underline">account</Link>.</>
+                      ? <>We’re reviewing your custom offer. Once approved, you can pay it from your <Link href="/account" className="text-[#A52443] underline">account</Link>.</>
                       : <>We’ll verify your {METHODS.find(m=>m.id===method)?.label} transfer within 1 business hour and email you.</>
                     }
                   </div>

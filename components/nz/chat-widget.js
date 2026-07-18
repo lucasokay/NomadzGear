@@ -108,17 +108,17 @@ export default function ChatWidget() {
                 <img src="/brand/nomadz-logo.png" alt="" className="h-7 w-7"/>
                 <div>
                   <div className="text-sm font-semibold leading-tight">Nomadz Support</div>
-                  <div className="text-[10px] text-[#ff8b3d] uppercase tracking-widest inline-flex items-center gap-1"><Sparkles className="w-2.5 h-2.5"/> AI-powered · Human backup</div>
+                  <div className="text-[10px] text-[#A52443] uppercase tracking-widest inline-flex items-center gap-1"><Sparkles className="w-2.5 h-2.5"/> AI-powered · Human backup</div>
                 </div>
               </div>
               <button onClick={() => setOpen(false)} className="text-white/60 hover:text-white"><X className="w-4 h-4"/></button>
             </div>
             {!contactSaved && (
               <div className="px-4 pt-3 pb-1">
-                <div className="rounded-xl p-3 border border-[#ff8b3d]/30 bg-[#ff6b1a]/10">
+                <div className="rounded-xl p-3 border border-[#A52443]/30 bg-[#7A1028]/10">
                   <div className="text-xs text-white/80 mb-2">Drop your email so our team can follow up if the AI can’t answer.</div>
                   <div className="flex gap-1.5">
-                    <input type="email" value={contact.email} onChange={e=>setContact({...contact, email:e.target.value})} placeholder="you@example.com" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[#ff8b3d]"/>
+                    <input type="email" value={contact.email} onChange={e=>setContact({...contact, email:e.target.value})} placeholder="you@example.com" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
                     <button onClick={saveContact} disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)} className="nz-orange-btn text-xs rounded-lg px-3 py-1.5 disabled:opacity-40">Save</button>
                   </div>
                 </div>
@@ -134,14 +134,14 @@ export default function ChatWidget() {
             <div ref={listRef} className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.map((m, i) => (
                 <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm ${m.role === 'user' ? 'bg-[#ff6b1a] text-black rounded-br-sm' : 'bg-white/8 text-white border border-white/10 rounded-bl-sm'} ${m.error ? 'border-red-400/50' : ''}`}>
+                  <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm ${m.role === 'user' ? 'bg-[#7A1028] text-black rounded-br-sm' : 'bg-white/8 text-white border border-white/10 rounded-bl-sm'} ${m.error ? 'border-red-400/50' : ''}`}>
                     {m.image && <img src={m.image} alt="" className="rounded-lg mb-1.5 max-h-40"/>}
                     <div className="whitespace-pre-wrap">{m.content}</div>
                   </div>
                 </div>
               ))}
               {sending && (
-                <div className="flex justify-start"><div className="bg-white/8 border border-white/10 rounded-2xl rounded-bl-sm px-3.5 py-2.5"><Loader2 className="w-4 h-4 animate-spin text-[#ff8b3d]"/></div></div>
+                <div className="flex justify-start"><div className="bg-white/8 border border-white/10 rounded-2xl rounded-bl-sm px-3.5 py-2.5"><Loader2 className="w-4 h-4 animate-spin text-[#A52443]"/></div></div>
               )}
             </div>
             {pendingImage && (
@@ -154,7 +154,7 @@ export default function ChatWidget() {
             <div className="p-3 border-t border-white/5 flex items-center gap-2">
               <button onClick={()=>fileRef.current?.click()} aria-label="attach" className="nz-ghost-btn rounded-full p-2"><ImageIcon className="w-4 h-4"/></button>
               <input type="file" ref={fileRef} accept="image/*" className="hidden" onChange={e=>{onFile(e.target.files?.[0]); e.target.value=''}}/>
-              <input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{ if (e.key==='Enter' && !e.shiftKey) { e.preventDefault(); send() } }} placeholder="Ask about pricing, turnaround…" className="flex-1 bg-white/5 border border-white/10 rounded-full px-4 py-2 text-sm outline-none focus:border-[#ff8b3d]"/>
+              <input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{ if (e.key==='Enter' && !e.shiftKey) { e.preventDefault(); send() } }} placeholder="Ask about pricing, turnaround…" className="flex-1 bg-white/5 border border-white/10 rounded-full px-4 py-2 text-sm outline-none focus:border-[#A52443]"/>
               <button onClick={send} disabled={sending || (!input.trim() && !pendingImage)} className="nz-orange-btn rounded-full p-2"><Send className="w-4 h-4"/></button>
             </div>
           </motion.div>

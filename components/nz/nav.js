@@ -51,7 +51,7 @@ export default function NzNav() {
             )}
             <Link href="/checkout" className="relative nz-ghost-btn rounded-full p-2" aria-label="cart">
               <ShoppingBag className="w-4 h-4"/>
-              {count > 0 && (<span className="absolute -top-1 -right-1 bg-[#ff6b1a] text-black text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{count}</span>)}
+              {count > 0 && (<span className="absolute -top-1 -right-1 bg-[#7A1028] text-black text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{count}</span>)}
             </Link>
             <Link href="/studio" className="hidden md:inline-flex nz-orange-btn px-4 py-2 rounded-full text-sm">Start Designing →</Link>
             <button className="md:hidden text-white ml-1" onClick={() => setOpen(!open)} aria-label="menu">

@@ -34,12 +34,12 @@ function ScrollProductRow() {
   const wal = { rotate: useTransform(scrollYProgress, [0,1], [-6, 10]),  y: useTransform(scrollYProgress, [0,1], [140, -30]), scale: useTransform(scrollYProgress, [0,1], [0.78, 1.0]) }
   return (
     <div ref={ref} className="relative py-32 overflow-hidden">
-      <div className="nz-orb" style={{width:520,height:520,background:'#ff6b1a',opacity:0.20,top:'20%',left:'-10%'}}/>
-      <div className="nz-orb" style={{width:520,height:520,background:'#ff8b3d',opacity:0.15,bottom:'-10%',right:'-10%'}}/>
+      <div className="nz-orb" style={{width:520,height:520,background:'#7A1028',opacity:0.20,top:'20%',left:'-10%'}}/>
+      <div className="nz-orb" style={{width:520,height:520,background:'#A52443',opacity:0.15,bottom:'-10%',right:'-10%'}}/>
       <div className="max-w-7xl mx-auto px-5">
         <div className="text-center mb-14">
           <motion.div initial={{opacity:0, y:20}} whileInView={{opacity:1, y:0}} viewport={{once:true}} className="inline-flex items-center gap-2 nz-glass rounded-full px-3 py-1.5 text-xs text-white/80">
-            <Sparkles className="w-3.5 h-3.5 text-[#ff8b3d]"/> Scroll to explore
+            <Sparkles className="w-3.5 h-3.5 text-[#A52443]"/> Scroll to explore
           </motion.div>
           <h2 className="mt-4 text-4xl md:text-6xl font-semibold nz-text-gradient tracking-tight">Real products.<br/>Real premium.</h2>
           <p className="mt-4 text-white/60 max-w-xl mx-auto">Every piece is printed in-house in St. Louis with the same care as the design.</p>
@@ -78,12 +78,12 @@ function Home() {
 
       <section ref={heroRef} className="relative pt-32 md:pt-40 pb-20 md:pb-28">
         <div className="nz-grid-bg absolute inset-0" />
-        <div className="nz-orb" style={{width:420,height:420,background:'#ff6b1a',opacity:0.28,top:-60,left:-40}} />
-        <div className="nz-orb" style={{width:520,height:520,background:'#ff8b3d',opacity:0.20,bottom:-100,right:-80}} />
+        <div className="nz-orb" style={{width:420,height:420,background:'#7A1028',opacity:0.28,top:-60,left:-40}} />
+        <div className="nz-orb" style={{width:520,height:520,background:'#A52443',opacity:0.20,bottom:-100,right:-80}} />
         <div className="relative max-w-7xl mx-auto px-5 grid lg:grid-cols-2 gap-12 items-center">
           <div>
             <motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.7}} className="inline-flex items-center gap-2 nz-glass rounded-full px-3 py-1.5 text-xs text-white/80">
-              <MapPin className="w-3.5 h-3.5 text-[#ff8b3d]"/> Printed locally in St. Louis, MO
+              <MapPin className="w-3.5 h-3.5 text-[#A52443]"/> Printed locally in St. Louis, MO
             </motion.div>
             <motion.h1 initial={{opacity:0,y:24}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.1}} className="mt-6 text-5xl md:text-7xl leading-[1.02] font-semibold tracking-tight">
               <span className="nz-text-gradient">Premium Custom Apparel</span><br/>
@@ -102,7 +102,7 @@ function Home() {
             <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-xl">
               {[{icon:Star,label:'5-star rated'},{icon:Zap,label:'Fast turnaround'},{icon:ShieldCheck,label:'Secure checkout'},{icon:Truck,label:'Local pickup'}].map((it,i)=>(
                 <div key={i} className="nz-glass rounded-xl px-3 py-2.5 flex items-center gap-2 text-xs text-white/80">
-                  <it.icon className="w-3.5 h-3.5 text-[#ff8b3d]"/>{it.label}
+                  <it.icon className="w-3.5 h-3.5 text-[#A52443]"/>{it.label}
                 </div>
               ))}
             </div>
@@ -114,12 +114,12 @@ function Home() {
               <FloatingProduct productId="wallet" color="#c9b590" className="w-[46%] h-[46%] right-[-4%] top-[48%]" delay={0.45} rotate={-6} />
             </motion.div>
             <motion.div initial={{opacity:0, y:20}} animate={{opacity:1, y:0}} transition={{delay:0.7, duration:0.8}} className="absolute -bottom-2 left-2 nz-glass rounded-2xl p-4 max-w-[250px]">
-              <div className="flex items-center gap-2 text-xs text-white/60"><Wand2 className="w-3.5 h-3.5 text-[#ff8b3d]"/> AI Price Calculator</div>
+              <div className="flex items-center gap-2 text-xs text-white/60"><Wand2 className="w-3.5 h-3.5 text-[#A52443]"/> AI Price Calculator</div>
               <div className="mt-2 text-2xl font-semibold">$18.<span className="text-white/60 text-base">99</span></div>
               <div className="text-[11px] text-white/50">1 Tee · Medium print · 1 location</div>
             </motion.div>
             <motion.div initial={{opacity:0, y:20}} animate={{opacity:1, y:0}} transition={{delay:0.9, duration:0.8}} className="absolute top-4 right-2 nz-glass rounded-2xl p-4 flex items-center gap-3">
-              <div className="w-8 h-8 rounded-full flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><Clock className="w-4 h-4 text-black"/></div>
+              <div className="w-8 h-8 rounded-full flex items-center justify-center" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><Clock className="w-4 h-4 text-black"/></div>
               <div><div className="text-sm font-medium">5–7 day turnaround</div><div className="text-[11px] text-white/50">Rush available</div></div>
             </motion.div>
           </div>
@@ -135,7 +135,7 @@ function Home() {
         <div className="max-w-7xl mx-auto px-5">
           <div className="flex items-end justify-between flex-wrap gap-6 mb-10">
             <div>
-              <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">The Collection</div>
+              <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">The Collection</div>
               <h2 className="mt-2 text-4xl md:text-5xl font-semibold tracking-tight nz-text-gradient">Three products. Endless designs.</h2>
             </div>
             <Link href="/studio" className="nz-ghost-btn px-5 py-2.5 rounded-full text-sm inline-flex items-center gap-2">Open the Studio <ArrowRight className="w-4 h-4"/></Link>
@@ -143,7 +143,7 @@ function Home() {
           <div className="grid md:grid-cols-3 gap-5">
             {Object.values(PRODUCTS).map((p, i) => (
               <motion.div key={p.id} initial={{opacity:0, y:24}} whileInView={{opacity:1, y:0}} viewport={{once:true}} transition={{duration:0.6, delay: i*0.1}} className="nz-card p-5 group relative overflow-hidden">
-                <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full pointer-events-none" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+                <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full pointer-events-none" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
                 <div className="relative w-full aspect-square flex items-center justify-center overflow-hidden mb-5">
                   <div className="h-full aspect-[500/620] max-w-full nz-float-slow" style={{animationDelay:`${i*1.2}s`}}>
                     <ProductMockup productId={p.id} color={p.colors[0].hex} showPrintArea={false} />
@@ -177,13 +177,13 @@ function Home() {
       <section id="how" className="relative py-24">
         <div className="max-w-7xl mx-auto px-5">
           <div className="text-center mb-14">
-            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">How it works</div>
+            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">How it works</div>
             <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">From idea to worn in days.</h2>
           </div>
           <div className="grid md:grid-cols-4 gap-4">
             {[{icon:Upload,title:'Upload artwork',body:'PNG, JPG, SVG, PDF, AI, PSD — drop it into the studio.'},{icon:PaintBucket,title:'Customize live',body:'Drag, scale, and place your design on a real mockup.'},{icon:Wand2,title:'Instant quote',body:'Our AI price calculator updates as you customize.'},{icon:Package,title:'Pickup or ship',body:'Grab it locally in St. Louis or ship anywhere.'}].map((s, i) => (
               <motion.div key={i} initial={{opacity:0, y:20}} whileInView={{opacity:1, y:0}} viewport={{once:true}} transition={{duration:0.5, delay: i*0.08}} className="nz-card p-6">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#ff6b1a,#ff8b3d)'}}><s.icon className="w-5 h-5 text-black"/></div>
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><s.icon className="w-5 h-5 text-black"/></div>
                 <div className="mt-4 text-white/50 text-xs">Step {String(i+1).padStart(2,'0')}</div>
                 <div className="mt-1 text-lg font-semibold">{s.title}</div>
                 <div className="mt-2 text-sm text-white/60">{s.body}</div>
@@ -196,7 +196,7 @@ function Home() {
       <section id="faq" className="relative py-24">
         <div className="max-w-7xl mx-auto px-5 mb-16">
           <div className="text-center mb-10">
-            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Loved locally</div>
+            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Loved locally</div>
             <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">What our customers say.</h2>
           </div>
           <div className="grid md:grid-cols-3 gap-4">
@@ -206,7 +206,7 @@ function Home() {
               { name: 'Kevin T.', role: 'Church volunteer', body: 'The AI price calculator saved me a phone call. Uploaded the design, saw the price, ordered. Wallets came out perfect.', stars: 5 },
             ].map((r,i)=>(
               <div key={i} className="nz-card p-5">
-                <div className="flex gap-0.5 text-[#ff8b3d]">
+                <div className="flex gap-0.5 text-[#A52443]">
                   {Array.from({length:r.stars}).map((_,i)=>(<span key={i}>★</span>))}
                 </div>
                 <p className="mt-3 text-white/80 text-sm leading-relaxed">"{r.body}"</p>
@@ -224,19 +224,19 @@ function Home() {
 
         <div className="max-w-4xl mx-auto px-5">
           <div className="text-center mb-10">
-            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Frequently Asked</div>
+            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Frequently Asked</div>
             <h2 className="mt-2 text-4xl font-semibold nz-text-gradient">Answers, right here.</h2>
           </div>
           <div className="space-y-3">
             {[['What is DTF printing?','DTF (direct-to-film) delivers vivid, durable prints on virtually any garment color with no minimums.'],['How fast is turnaround?','Standard 5–7 business days. Rush 2–3 days for +30%.'],['Can I pick up locally?','Yes — free local pickup in St. Louis, Missouri.'],['What files do you accept?','PNG, SVG, AI, PDF, PSD, JPG. Transparent PNG at 300 DPI works best.'],['How do I pay?','Card via Stripe (Apple Pay / Google Pay supported), or Venmo, Zelle, and Cash App with a confirmation code.']].map(([q,a],i)=>(
               <details key={i} className="nz-card p-5 group">
-                <summary className="cursor-pointer list-none flex items-center justify-between"><span className="font-medium">{q}</span><span className="text-[#ff8b3d] group-open:rotate-45 transition-transform">+</span></summary>
+                <summary className="cursor-pointer list-none flex items-center justify-between"><span className="font-medium">{q}</span><span className="text-[#A52443] group-open:rotate-45 transition-transform">+</span></summary>
                 <p className="mt-3 text-white/60 text-sm">{a}</p>
               </details>
             ))}
           </div>
           <div className="text-center mt-6">
-            <Link href="/contact" className="text-sm text-[#ff8b3d] hover:underline">Have another question? Reach us →</Link>
+            <Link href="/contact" className="text-sm text-[#A52443] hover:underline">Have another question? Reach us →</Link>
           </div>
         </div>
       </section>
@@ -244,7 +244,7 @@ function Home() {
       <section className="relative py-24">
         <div className="max-w-5xl mx-auto px-5">
           <div className="nz-card p-10 md:p-14 relative overflow-hidden">
-            <div className="nz-orb" style={{width:340,height:340,background:'#ff6b1a',opacity:0.35,top:-80,right:-80}}/>
+            <div className="nz-orb" style={{width:340,height:340,background:'#7A1028',opacity:0.35,top:-80,right:-80}}/>
             <div className="relative">
               <h3 className="text-4xl md:text-5xl font-semibold tracking-tight nz-text-gradient max-w-2xl">Design it now. Wear it this week.</h3>
               <p className="mt-4 text-white/60 max-w-xl">Open the Nomadz Gear studio and see your artwork on a real product in seconds.</p>
@@ -263,7 +263,7 @@ function Home() {
       <section id="products-real" className="py-20 px-5 relative">
         <div className="max-w-7xl mx-auto">
           <div className="text-center mb-10">
-            <div className="text-xs uppercase tracking-[0.2em] text-[#ff8b3d]">Available in</div>
+            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Available in</div>
             <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">9 Premium colors</h2>
             <p className="mt-3 text-white/60 text-sm max-w-xl mx-auto">100% ring-spun cotton. Real Bella+Canvas / Gildan bases — photographed as they arrive in-studio, ready for DTF.</p>
           </div>
@@ -295,7 +295,7 @@ function Home() {
             <a href="#faq">FAQ</a>
             <Link href="/contact">Contact</Link>
             <Link href="/checkout">Cart</Link>
-            <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#ff8b3d] hover:text-white">
+            <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#A52443] hover:text-white">
               <span className="text-xs">@stlmadeco</span>
             </a>
             <Link href="/admin/login" className="text-white/30 hover:text-white/60 text-xs">Admin</Link>
