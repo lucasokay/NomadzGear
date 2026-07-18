@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { User, LogOut, Package, Clock, ShieldCheck, CreditCard, DollarSign, Copy, Loader2, Check, X, ArrowRight, Sparkles } from 'lucide-react'
+import { User, LogOut, Package, Clock, ShieldCheck, CreditCard, DollarSign, Copy, Loader2, Check, X, ArrowRight, Sparkles, Bell } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import ReviewWrite from '@/components/nz/review-write'
 import { useCustomer } from '@/lib/customer'
@@ -53,6 +53,21 @@ export default function AccountPage() {
   const [paying, setPaying] = useState(false)
   const [error, setError] = useState(null)
   const [payTo, setPayTo] = useState({ venmo: '@ashleyvvhite', cashapp: '$techsnooty', zelle: '714-914-1272' })
+  const [notifications, setNotifications] = useState([])
+  const [showNotifications, setShowNotifications] = useState(false)
+
+  const loadNotifications = async () => {
+    try {
+      const r = await fetch('/api/notifications', { cache: 'no-store' })
+      if (r.ok) { const j = await r.json(); setNotifications(j.notifications || []) }
+    } catch(_) {}
+  }
+  const markAllRead = async () => {
+    try {
+      await fetch('/api/notifications/mark-read', { method: 'POST' })
+      setNotifications(prev => prev.map(n => ({ ...n, read: true })))
+    } catch(_) {}
+  }
 
   useEffect(() => {
     if (!loading && !customer) router.replace('/login?next=/account')
@@ -69,6 +84,7 @@ export default function AccountPage() {
   useEffect(() => {
     if (customer) {
       loadOrders()
+      loadNotifications()
       fetch('/api/settings/public').then(r=>r.json()).then(j => setPayTo({ venmo: j.venmo, cashapp: j.cashapp, zelle: j.zelle })).catch(()=>{})
     }
   }, [customer])
@@ -117,6 +133,39 @@ export default function AccountPage() {
           </div>
           <button onClick={doLogout} className="nz-ghost-btn px-4 py-2 rounded-full text-sm inline-flex items-center gap-1.5"><LogOut className="w-3.5 h-3.5"/>Sign out</button>
         </div>
+
+        {/* Notifications from admin */}
+        {notifications.length > 0 && (
+          <div className="mb-6">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-[#A52443]"/>
+                <div className="text-[11px] tracking-[0.28em] font-semibold uppercase text-[#A52443]">Messages · {notifications.filter(n=>!n.read).length} unread</div>
+              </div>
+              {notifications.some(n=>!n.read) && (
+                <button onClick={markAllRead} className="text-[11px] text-white/60 hover:text-white tracking-wide">Mark all read</button>
+              )}
+            </div>
+            <div className="space-y-2">
+              {notifications.slice(0, 6).map(n => (
+                <div key={n.id} className={`nz-card p-4 flex items-start gap-3 ${!n.read ? 'border-[rgba(122,16,40,0.55)]' : ''}`}>
+                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${!n.read ? 'bg-[rgba(122,16,40,0.20)] border border-[rgba(122,16,40,0.55)]' : 'bg-white/5 border border-white/10'}`}>
+                    <Bell className="w-4 h-4 text-[#A52443]"/>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    {n.title && <div className="font-semibold text-sm">{n.title}</div>}
+                    <div className="text-sm text-[#B7B7B7] whitespace-pre-wrap break-words">{n.body}</div>
+                    <div className="text-[10px] text-white/40 mt-1.5 tracking-wide">{n.createdAt ? new Date(n.createdAt).toLocaleString() : ''}</div>
+                  </div>
+                  {!n.read && <span className="w-2 h-2 rounded-full bg-[#A52443] mt-2 shrink-0"/>}
+                </div>
+              ))}
+              {notifications.length > 6 && (
+                <div className="text-xs text-white/40 text-center pt-1">+ {notifications.length - 6} older messages</div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Approved custom offers - ready to pay */}
         {approvedToPay.length > 0 && (

@@ -170,19 +170,19 @@ function Home() {
               <span className="w-6 h-px bg-[#A52443]"/> Premium Custom Apparel
             </motion.div>
             <motion.h1 initial={{opacity:0,y:24}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.1}}
-              className="nz-display mt-5 text-white text-[68px] sm:text-[96px] md:text-[128px] lg:text-[148px] leading-[0.86] font-normal">
+              className="nz-display mt-5 text-white text-[56px] sm:text-[80px] md:text-[112px] lg:text-[148px] leading-[0.88] sm:leading-[0.86] font-normal">
               WEAR<br/>YOUR<br/>STORY<span className="text-[#A52443]">.</span>
             </motion.h1>
             <motion.p initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.25}}
-              className="mt-6 max-w-lg text-[15px] leading-relaxed text-[#B7B7B7]">
+              className="mt-5 max-w-lg text-[14px] sm:text-[15px] leading-relaxed text-[#B7B7B7]">
               Custom apparel made easy. Design premium T-shirts, tote bags, and canvas wallets, professionally printed in St. Louis.
             </motion.p>
             <motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.35}}
-              className="mt-8 flex flex-wrap items-center gap-3">
-              <Link href="/studio" className="nz-primary-btn px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold">
+              className="mt-7 flex flex-wrap items-center gap-3">
+              <Link href="/studio" className="nz-primary-btn px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold">
                 START DESIGNING <ArrowRight className="w-4 h-4"/>
               </Link>
-              <Link href="#products" className="px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
+              <Link href="#products" className="px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
                 SHOP COLLECTION
               </Link>
             </motion.div>
@@ -254,28 +254,15 @@ function Home() {
                   <div className="relative w-full aspect-[4/5] flex items-center justify-center overflow-hidden">
                     <div className="absolute inset-0" style={{ background: 'radial-gradient(circle at 50% 55%, rgba(122,16,40,0.35), transparent 55%)' }}/>
                     {isHoodie ? (
-                      // Coming-soon hoodie visual (SVG placeholder w/ maroon accent)
-                      <div className="relative w-[72%] h-[80%]">
-                        <svg viewBox="0 0 260 320" className="w-full h-full drop-shadow-[0_20px_35px_rgba(0,0,0,0.6)]">
-                          {/* Body */}
-                          <path d="M50 90 Q75 60 100 55 L100 42 Q100 30 130 30 Q160 30 160 42 L160 55 Q185 60 210 90 L220 130 L192 145 L192 300 Q192 310 182 310 L78 310 Q68 310 68 300 L68 145 L40 130 Z"
-                            fill="#EEE4DA" stroke="#0a0a0a" strokeWidth="1"/>
-                          {/* Hood */}
-                          <path d="M100 55 Q130 20 160 55 L155 78 Q130 68 105 78 Z" fill="#D9C9BB"/>
-                          {/* Pocket */}
-                          <path d="M92 200 Q92 195 100 195 L160 195 Q168 195 168 200 L168 240 L92 240 Z" fill="none" stroke="rgba(0,0,0,0.15)" strokeWidth="1.2"/>
-                          {/* Drawstrings */}
-                          <line x1="122" y1="66" x2="122" y2="105" stroke="#0a0a0a" strokeWidth="1.4"/>
-                          <line x1="138" y1="66" x2="138" y2="108" stroke="#0a0a0a" strokeWidth="1.4"/>
-                          {/* NOMADZ text */}
-                          <text x="130" y="150" textAnchor="middle" fontFamily="Impact, Bebas Neue, sans-serif" fontSize="14" fill="#7A1028" letterSpacing="2">NOMADZ</text>
-                          <text x="130" y="164" textAnchor="middle" fontFamily="Arial" fontSize="6" fill="#7A1028" letterSpacing="3">GEAR</text>
-                        </svg>
+                      <>
+                        <img src="/hoodie-coming-soon.jpg" alt="Premium Hoodie coming soon" className="absolute inset-0 w-full h-full object-cover"/>
+                        <div className="absolute inset-0" style={{background:'linear-gradient(180deg, transparent 40%, rgba(0,0,0,0.75) 100%)'}}/>
+                        <div className="absolute inset-0" style={{background:'radial-gradient(circle at 50% 55%, rgba(122,16,40,0.28), transparent 60%)'}}/>
                         {/* Coming soon badge */}
-                        <div className="absolute top-3 right-3 bg-[#7A1028] text-white text-[10px] tracking-[0.24em] font-bold px-2.5 py-1 rounded-full">
+                        <div className="absolute top-3 right-3 bg-[#7A1028] text-white text-[10px] tracking-[0.24em] font-bold px-2.5 py-1 rounded-full shadow-lg">
                           COMING SOON
                         </div>
-                      </div>
+                      </>
                     ) : (
                       <div className="w-[78%] h-[86%] relative">
                         <ProductMockup productId={p.id} color={p.hex} showPrintArea={false}/>
