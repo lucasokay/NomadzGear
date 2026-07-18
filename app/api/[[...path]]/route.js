@@ -9,6 +9,17 @@ import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT
 import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml } from '@/lib/mailer'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
+import { v2 as cloudinary } from 'cloudinary'
+
+if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key:    process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+    secure:     true,
+  })
+}
+
 
 let client
 let db
@@ -545,6 +556,30 @@ async function handleRoute(request, { params }) {
     }
 
     // ===== Product Colors (Manage Products) =====
+    // Admin — upload image to Cloudinary. Accepts { dataUrl: 'data:image/png;base64,...' }.
+    if (route === '/admin/upload-image' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      if (!process.env.CLOUDINARY_CLOUD_NAME) return handleCORS(NextResponse.json({ error: 'Cloudinary is not configured.' }, { status: 500 }))
+      const body = await request.json().catch(() => ({}))
+      const dataUrl = String(body.dataUrl || '')
+      if (!dataUrl.startsWith('data:image/')) return handleCORS(NextResponse.json({ error: 'Invalid image data.' }, { status: 400 }))
+      // Enforce ~8MB max
+      if (dataUrl.length > 8 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'Image too large (max 8MB).' }, { status: 400 }))
+      try {
+        const res = await cloudinary.uploader.upload(dataUrl, {
+          folder: 'nomadz-gear/product-colors',
+          resource_type: 'image',
+          overwrite: false,
+          use_filename: false,
+          transformation: [{ quality: 'auto:good', fetch_format: 'auto' }],
+        })
+        return handleCORS(NextResponse.json({ ok: true, url: res.secure_url, publicId: res.public_id }))
+      } catch (e) {
+        console.error('Cloudinary upload failed', e)
+        return handleCORS(NextResponse.json({ error: 'Upload failed. ' + (e?.message || '') }, { status: 500 }))
+      }
+    }
+
     // Public read — list active colors grouped by product for Studio & homepage
     if (route === '/product-colors' && method === 'GET') {
       const rows = await db.collection('product_colors').find({ active: true }).sort({ productId: 1, displayOrder: 1, createdAt: 1 }).toArray()

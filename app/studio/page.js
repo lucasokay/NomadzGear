@@ -26,7 +26,25 @@ function newLayer(base) {
 
 export default function StudioPage() {
   const [productId, setProductId] = useSearchProduct()
-  const product = PRODUCTS[productId]
+  // Dynamic colors from /api/product-colors merged with hardcoded fallback
+  const [dynColors, setDynColors] = useState([])
+  useEffect(() => {
+    fetch('/api/product-colors').then(r => r.ok ? r.json() : { colors: [] }).then(j => {
+      setDynColors(Array.isArray(j.colors) ? j.colors : [])
+    }).catch(() => setDynColors([]))
+  }, [])
+  const baseProduct = PRODUCTS[productId]
+  const product = useMemo(() => {
+    const hardcoded = baseProduct.colors || []
+    const dyn = dynColors.filter(c => c.productId === productId && c.active !== false)
+    // Merge: hardcoded keeps their ids; dyn colors get id=slug and carry imageUrl overrides.
+    // Skip a dyn color if it duplicates a hardcoded slug/id.
+    const existingIds = new Set(hardcoded.map(c => c.id))
+    const extras = dyn
+      .filter(c => !existingIds.has(c.slug))
+      .map(c => ({ id: c.slug, name: c.name, hex: c.hex, frontImageUrl: c.frontImageUrl, backImageUrl: c.backImageUrl }))
+    return { ...baseProduct, colors: [...hardcoded, ...extras] }
+  }, [baseProduct, dynColors, productId])
   const [colorId, setColorId] = useState(product.colors[0].id)
   const [view, setView] = useState('front')
   const [size, setSize] = useState(product.sizes[0])
@@ -322,7 +340,7 @@ export default function StudioPage() {
               style={{background:'radial-gradient(ellipse at center, rgba(255,255,255,0.04), rgba(0,0,0,0.35))'}}
               onDragOver={(e)=>e.preventDefault()} onDrop={onDrop}
               onWheel={(e)=>{ if (active) { e.preventDefault(); updateActive(l=>({ scale: Math.min(1.4, Math.max(0.08, l.scale + (e.deltaY < 0 ? 0.05 : -0.05))) })) } }}>
-              <ProductMockup ref={svgRef} productId={productId} color={color.hex} view={view} showPrintArea={layers.length > 0}>
+              <ProductMockup ref={svgRef} productId={productId} color={color.hex} view={view} photoUrl={view === 'back' ? color.backImageUrl : color.frontImageUrl} showPrintArea={layers.length > 0}>
                 {layers.map(l => {
                   const pl = placementFor(l)
                   if (!pl) return null

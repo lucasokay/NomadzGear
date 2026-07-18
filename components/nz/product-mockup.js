@@ -80,12 +80,13 @@ const ProductMockup = forwardRef(function ProductMockup({
   productId = 'tshirt',
   color = '#0e0e11',
   view = 'front',
+  photoUrl,
   children,
   showPrintArea = true,
   className = '',
 }, ref) {
   const layout = MOCKUP_LAYOUT[productId] || MOCKUP_LAYOUT.tshirt
-  const photo = photoPathFor(productId, color, view)
+  const photo = photoUrl || photoPathFor(productId, color, view)
   const overlay = view === 'back' ? (layout.backPct || layout.frontPct) : layout.frontPct
 
   return (
