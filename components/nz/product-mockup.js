@@ -94,7 +94,7 @@ const ProductMockup = forwardRef(function ProductMockup({
   const overlay = view === 'back' ? (layout.backPct || layout.frontPct) : layout.frontPct
 
   return (
-    <div ref={ref} className={`relative w-full aspect-[500/620] select-none ${className}`} style={{ background: 'transparent' }}>
+    <div className={`relative w-full aspect-[500/620] select-none ${className}`} style={{ background: 'transparent' }}>
       {/* Real product photo */}
       <img
         src={photo}
@@ -108,6 +108,7 @@ const ProductMockup = forwardRef(function ProductMockup({
           Was previously clipped to a small print-area rectangle. Now the print-area is a visual guideline only. */}
       <div className="absolute inset-0 pointer-events-none">
         <svg
+          ref={ref}
           viewBox={`0 0 ${SHIRT_VB_W} ${SHIRT_VB_H}`}
           className="w-full h-full"
           preserveAspectRatio="xMidYMid meet"

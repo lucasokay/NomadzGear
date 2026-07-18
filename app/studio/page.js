@@ -110,10 +110,29 @@ export default function StudioPage() {
   const svgRef = useRef(null)
   const dragRef = useRef({ mode: null, id: null, startX: 0, startY: 0, orig: null, rafId: 0, lastX: 0, lastY: 0 })
   const svgToLocal = (clientX, clientY) => {
-    const svg = svgRef.current; if (!svg) return { x:0, y:0 }
-    const pt = svg.createSVGPoint(); pt.x = clientX; pt.y = clientY
-    const p = pt.matrixTransform(svg.getScreenCTM().inverse())
-    return { x: p.x, y: p.y }
+    const svg = svgRef.current
+    if (!svg || typeof svg.getScreenCTM !== 'function') return null
+    const ctm = svg.getScreenCTM()
+    if (!ctm) return null
+    // Preferred: DOMPoint (modern browsers, works in all environments)
+    if (typeof DOMPoint !== 'undefined') {
+      const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse())
+      return { x: p.x, y: p.y }
+    }
+    // SVG fallback
+    if (typeof svg.createSVGPoint === 'function') {
+      const pt = svg.createSVGPoint(); pt.x = clientX; pt.y = clientY
+      const p = pt.matrixTransform(ctm.inverse())
+      return { x: p.x, y: p.y }
+    }
+    // Manual bbox fallback
+    const rect = svg.getBoundingClientRect()
+    const vb = svg.viewBox?.baseVal
+    if (!vb || !rect.width || !rect.height) return null
+    return {
+      x: vb.x + ((clientX - rect.left) / rect.width) * vb.width,
+      y: vb.y + ((clientY - rect.top) / rect.height) * vb.height,
+    }
   }
   const onLayerPointerDown = (e, layer) => {
     e.stopPropagation()
