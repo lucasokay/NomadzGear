@@ -81,7 +81,7 @@ export default function StudioPage() {
 
   // Drag any active layer via SVG pointer events
   const svgRef = useRef(null)
-  const dragRef = useRef({ active: false, id: null, startX: 0, startY: 0, origX: 0.5, origY: 0.5 })
+  const dragRef = useRef({ mode: null, id: null, startX: 0, startY: 0, orig: null })
   const svgToLocal = (clientX, clientY) => {
     const svg = svgRef.current; if (!svg) return { x:0, y:0 }
     const pt = svg.createSVGPoint(); pt.x = clientX; pt.y = clientY
@@ -93,20 +93,60 @@ export default function StudioPage() {
     e.preventDefault()
     setActiveId(layer.id)
     const { x, y } = svgToLocal(e.clientX, e.clientY)
-    dragRef.current = { active: true, id: layer.id, startX: x, startY: y, origX: layer.x, origY: layer.y }
+    dragRef.current = { mode: 'move', id: layer.id, startX: x, startY: y, orig: { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation } }
+    window.addEventListener('pointermove', onWinMove)
+    window.addEventListener('pointerup', onWinUp)
+  }
+  // Corner handle: uniform scale from center. corner is one of 'tl','tr','bl','br'
+  const onHandlePointerDown = (e, layer, corner) => {
+    e.stopPropagation()
+    e.preventDefault()
+    setActiveId(layer.id)
+    const { x, y } = svgToLocal(e.clientX, e.clientY)
+    dragRef.current = { mode: 'scale', corner, id: layer.id, startX: x, startY: y, orig: { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation } }
+    window.addEventListener('pointermove', onWinMove)
+    window.addEventListener('pointerup', onWinUp)
+  }
+  // Rotate handle: rotate around center
+  const onRotateHandlePointerDown = (e, layer) => {
+    e.stopPropagation()
+    e.preventDefault()
+    setActiveId(layer.id)
+    const { x, y } = svgToLocal(e.clientX, e.clientY)
+    dragRef.current = { mode: 'rotate', id: layer.id, startX: x, startY: y, orig: { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation } }
     window.addEventListener('pointermove', onWinMove)
     window.addEventListener('pointerup', onWinUp)
   }
   const onWinMove = (e) => {
-    if (!dragRef.current.active) return
+    const d = dragRef.current
+    if (!d.mode) return
     const { x, y } = svgToLocal(e.clientX, e.clientY)
-    const dx = (x - dragRef.current.startX) / layout.printArea.w
-    const dy = (y - dragRef.current.startY) / layout.printArea.h
-    const id = dragRef.current.id
-    setLayers(prev => prev.map(l => l.id === id ? { ...l, x: Math.min(1, Math.max(0, dragRef.current.origX + dx)), y: Math.min(1, Math.max(0, dragRef.current.origY + dy)) } : l))
+    const id = d.id
+    const pa = layout.printArea
+    if (d.mode === 'move') {
+      const dx = (x - d.startX) / pa.w
+      const dy = (y - d.startY) / pa.h
+      setLayers(prev => prev.map(l => l.id === id ? { ...l, x: Math.min(1, Math.max(0, d.orig.x + dx)), y: Math.min(1, Math.max(0, d.orig.y + dy)) } : l))
+    } else if (d.mode === 'scale') {
+      // Distance from center at start vs now → scale ratio
+      const cx = pa.x + pa.w * d.orig.x
+      const cy = pa.y + pa.h * d.orig.y
+      const d0 = Math.max(1, Math.hypot(d.startX - cx, d.startY - cy))
+      const d1 = Math.hypot(x - cx, y - cy)
+      const ratio = d1 / d0
+      const newScale = Math.min(1.4, Math.max(0.08, d.orig.scale * ratio))
+      setLayers(prev => prev.map(l => l.id === id ? { ...l, scale: newScale } : l))
+    } else if (d.mode === 'rotate') {
+      const cx = pa.x + pa.w * d.orig.x
+      const cy = pa.y + pa.h * d.orig.y
+      const a0 = Math.atan2(d.startY - cy, d.startX - cx)
+      const a1 = Math.atan2(y - cy, x - cx)
+      const deg = (d.orig.rotation + (a1 - a0) * 180 / Math.PI) % 360
+      setLayers(prev => prev.map(l => l.id === id ? { ...l, rotation: deg } : l))
+    }
   }
   const onWinUp = () => {
-    dragRef.current.active = false
+    dragRef.current.mode = null
     window.removeEventListener('pointermove', onWinMove)
     window.removeEventListener('pointerup', onWinUp)
   }
@@ -253,13 +293,30 @@ export default function StudioPage() {
                   const pl = placementFor(l)
                   if (!pl) return null
                   const isActive = l.id === activeId
+                  const hSize = Math.max(6, Math.min(pl.w, pl.h) * 0.08)
+                  const rotArm = Math.max(20, Math.min(pl.w, pl.h) * 0.20)
                   return (
-                    <g key={l.id}
-                      transform={`rotate(${l.rotation} ${pl.cx} ${pl.cy})`}
-                      onPointerDown={(e) => onLayerPointerDown(e, l)}
-                      style={{cursor:'grab'}}>
-                      <image href={l.dataUrl} x={pl.x} y={pl.y} width={pl.w} height={pl.h} preserveAspectRatio="xMidYMid meet"/>
-                      {isActive && (<rect x={pl.x-2} y={pl.y-2} width={pl.w+4} height={pl.h+4} fill="none" stroke="#ff8b3d" strokeWidth="1.5" strokeDasharray="5 3"/>)}
+                    <g key={l.id} transform={`rotate(${l.rotation} ${pl.cx} ${pl.cy})`}>
+                      <image href={l.dataUrl} x={pl.x} y={pl.y} width={pl.w} height={pl.h} preserveAspectRatio="xMidYMid meet"
+                        onPointerDown={(e) => onLayerPointerDown(e, l)}
+                        style={{cursor:'grab'}}/>
+                      {isActive && (
+                        <>
+                          <rect x={pl.x} y={pl.y} width={pl.w} height={pl.h} fill="none" stroke="#ff8b3d" strokeWidth="1.5" strokeDasharray="5 3" pointerEvents="none"/>
+                          {/* Rotate handle arm + circle */}
+                          <line x1={pl.cx} y1={pl.y} x2={pl.cx} y2={pl.y - rotArm} stroke="#ff8b3d" strokeWidth="1.2" pointerEvents="none"/>
+                          <circle cx={pl.cx} cy={pl.y - rotArm} r={hSize*0.7} fill="#ff8b3d" stroke="#0e0e11" strokeWidth="1.5"
+                            onPointerDown={(e)=>onRotateHandlePointerDown(e, l)}
+                            style={{cursor:'grab'}}/>
+                          {/* Corner resize handles */}
+                          {[['tl',pl.x,pl.y],['tr',pl.x+pl.w,pl.y],['bl',pl.x,pl.y+pl.h],['br',pl.x+pl.w,pl.y+pl.h]].map(([k, hx, hy]) => (
+                            <rect key={k} x={hx-hSize/2} y={hy-hSize/2} width={hSize} height={hSize} rx={hSize*0.2}
+                              fill="#0e0e11" stroke="#ff8b3d" strokeWidth="1.5"
+                              onPointerDown={(e)=>onHandlePointerDown(e, l, k)}
+                              style={{cursor: k==='tl'||k==='br' ? 'nwse-resize' : 'nesw-resize'}}/>
+                          ))}
+                        </>
+                      )}
                     </g>
                   )
                 })}
@@ -409,7 +466,7 @@ export default function StudioPage() {
 
             <div className="nz-card p-5 space-y-3">
               <label className="flex items-center justify-between cursor-pointer">
-                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Layers className="w-4 h-4 text-[#ff8b3d]"/>Print locations</div><div className="text-xs text-white/50">Each extra location +$2 (front + back etc.)</div></div>
+                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Layers className="w-4 h-4 text-[#ff8b3d]"/>Print locations</div><div className="text-xs text-white/50">Each extra location +${product.extraLocationFee ?? 2} {productId === 'tote' ? '(Front + Back)' : '(front + back etc.)'}</div></div>
                 <div className="flex items-center gap-2">
                   <button onClick={()=>setLocations(l=>Math.max(1, l-1))} className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 text-sm">−</button>
                   <span className="w-6 text-center font-semibold">{locations}</span>
@@ -444,7 +501,7 @@ export default function StudioPage() {
               <div className="mt-3 pt-3 border-t border-white/5 text-[11px] text-white/50 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
                 <div>Base ({product.name.split(' ').slice(-1)[0]})</div><div className="text-right">${quote.basePrice.toFixed(2)}</div>
                 {quote.printFee > 0 && (<><div>{quote.printSize.split(' (')[0]} print size</div><div className="text-right">+${quote.printFee.toFixed(2)}</div></>)}
-                {quote.locFee > 0 && (<><div>{locations - 1} extra location{locations > 2 ? 's' : ''} × $2</div><div className="text-right">+${quote.locFee.toFixed(2)}</div></>)}
+                {quote.locFee > 0 && (<><div>{locations - 1} extra location{locations > 2 ? 's' : ''} × ${product.extraLocationFee ?? 2}</div><div className="text-right">+${quote.locFee.toFixed(2)}</div></>)}
                 {rush && (<><div>Rush upcharge</div><div className="text-right">×1.30</div></>)}
                 {quote.discountPct > 0 && (<><div>Quantity discount</div><div className="text-right text-[#ff8b3d]">−{Math.round(quote.discountPct*100)}%</div></>)}
               </div>

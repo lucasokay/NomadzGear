@@ -13,11 +13,45 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={`dark ${inter.variable}`}>
+    <html lang="en" translate="no" className={`dark notranslate ${inter.variable}`}>
       <head>
-        <script dangerouslySetInnerHTML={{__html:'window.addEventListener("error",function(e){if(e.error instanceof DOMException&&e.error.name==="DataCloneError"&&e.message&&e.message.includes("PerformanceServerTiming")){e.stopImmediatePropagation();e.preventDefault()}},true);'}} />
+        <meta name="google" content="notranslate" />
+        <script dangerouslySetInnerHTML={{__html:`
+          (function(){
+            // Suppress harmless async DOM errors from browser extensions (Google Translate, Grammarly, etc.)
+            // and Emergent's PerformanceServerTiming DataCloneError.
+            var suppress = function(e){
+              try {
+                var msg = (e && (e.message || (e.reason && e.reason.message) || '')) + ''
+                var name = (e && e.error && e.error.name) || (e && e.reason && e.reason.name) || ''
+                if (name === 'NotFoundError' && msg.indexOf('removeChild') !== -1) { e.stopImmediatePropagation(); e.preventDefault(); return false }
+                if (name === 'NotFoundError' && msg.indexOf('insertBefore') !== -1) { e.stopImmediatePropagation(); e.preventDefault(); return false }
+                if (name === 'DataCloneError' && msg.indexOf('PerformanceServerTiming') !== -1) { e.stopImmediatePropagation(); e.preventDefault(); return false }
+              } catch(_) {}
+            }
+            window.addEventListener('error', suppress, true)
+            window.addEventListener('unhandledrejection', suppress, true)
+
+            // Harden Node.prototype.removeChild against extension-triggered NotFoundError
+            var _rc = Node.prototype.removeChild
+            Node.prototype.removeChild = function(child){
+              if (child && child.parentNode !== this) {
+                try { if (child.parentNode) return child.parentNode.removeChild(child) } catch(_){}
+                return child
+              }
+              return _rc.apply(this, arguments)
+            }
+            var _ib = Node.prototype.insertBefore
+            Node.prototype.insertBefore = function(newNode, referenceNode){
+              if (referenceNode && referenceNode.parentNode !== this) {
+                try { return this.appendChild(newNode) } catch(_){ return newNode }
+              }
+              return _ib.apply(this, arguments)
+            }
+          })();
+        `}} />
       </head>
-      <body className="font-sans antialiased bg-[#08080a] text-white">
+      <body className="font-sans antialiased bg-[#08080a] text-white" suppressHydrationWarning>
         <Providers>{children}</Providers>
         <ChatGate/>
         <MusicGate/>
