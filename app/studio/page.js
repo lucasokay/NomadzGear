@@ -272,9 +272,9 @@ export default function StudioPage() {
       <div className="pt-28 pb-16 max-w-7xl mx-auto px-5">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
           <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Designer Studio</div>
-            <h1 className="mt-1 text-4xl md:text-5xl font-semibold nz-text-gradient">Design it live.</h1>
-            <p className="text-white/60 mt-2 max-w-lg">Upload multiple designs, drag them onto the product, and get an instant AI-powered price.</p>
+            <div className="text-[11px] tracking-[0.28em] font-semibold uppercase text-[#A52443]">Designer Studio</div>
+            <h1 className="mt-2 nz-display text-4xl md:text-6xl leading-[0.9] text-white">DESIGN IT LIVE<span className="text-[#A52443]">.</span></h1>
+            <p className="text-[#B7B7B7] mt-3 max-w-lg text-[14px]">Upload multiple designs, drag them onto the product, and get an instant AI-powered price.</p>
           </div>
           <div className="nz-glass rounded-full px-4 py-2 text-xs text-white/70 inline-flex items-center gap-2">
             <MapPin className="w-3.5 h-3.5 text-[#A52443]"/> Printed locally in St. Louis

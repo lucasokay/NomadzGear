@@ -156,8 +156,8 @@ export default function CheckoutPage() {
       <NzNav />
       <div className="pt-28 pb-16 max-w-6xl mx-auto px-5">
         <div className="mb-8">
-          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Checkout</div>
-          <h1 className="mt-1 text-4xl md:text-5xl font-semibold nz-text-gradient">Almost yours.</h1>
+          <div className="text-[11px] tracking-[0.28em] font-semibold uppercase text-[#A52443]">Checkout</div>
+          <h1 className="mt-2 nz-display text-4xl md:text-6xl leading-[0.9] text-white">ALMOST YOURS<span className="text-[#A52443]">.</span></h1>
         </div>
 
         {items.length === 0 && !confirm && (

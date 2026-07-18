@@ -65,9 +65,9 @@ export default async function DashboardPage() {
     <AdminShell user={user}>
       <div className="mb-8 flex items-end justify-between gap-4 flex-wrap">
         <div>
-          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Dashboard</div>
-          <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Welcome back, {user.u}.</h1>
-          <p className="text-white/60 mt-1 text-sm">Live view of orders, revenue, and quote requests.</p>
+          <div className="text-[11px] tracking-[0.28em] font-semibold uppercase text-[#A52443]">Dashboard</div>
+          <h1 className="mt-2 nz-display text-4xl md:text-5xl leading-[0.9] text-white">WELCOME BACK, {String(user.u).toUpperCase()}<span className="text-[#A52443]">.</span></h1>
+          <p className="text-[#B7B7B7] mt-2 text-sm">Live view of orders, revenue, and quote requests.</p>
         </div>
         <ResetSiteButton/>
       </div>
