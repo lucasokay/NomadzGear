@@ -544,6 +544,87 @@ async function handleRoute(request, { params }) {
       return handleCORS(NextResponse.json({ ok: true }))
     }
 
+    // ===== Product Colors (Manage Products) =====
+    // Public read — list active colors grouped by product for Studio & homepage
+    if (route === '/product-colors' && method === 'GET') {
+      const rows = await db.collection('product_colors').find({ active: true }).sort({ productId: 1, displayOrder: 1, createdAt: 1 }).toArray()
+      return handleCORS(NextResponse.json({ colors: rows.map(({ _id, ...r }) => r) }))
+    }
+
+    // Admin — list ALL colors (including inactive/archived)
+    if (route === '/admin/product-colors' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const rows = await db.collection('product_colors').find({}).sort({ productId: 1, displayOrder: 1, createdAt: 1 }).toArray()
+      return handleCORS(NextResponse.json({ colors: rows.map(({ _id, ...r }) => r) }))
+    }
+
+    // Admin — create a new color
+    if (route === '/admin/product-colors' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const productId = String(body.productId || '').trim()
+      const name = String(body.name || '').trim()
+      const hex = String(body.hex || '').trim().toLowerCase()
+      const frontImageUrl = String(body.frontImageUrl || '').trim()
+      if (!['tshirt', 'tote', 'wallet'].includes(productId)) return handleCORS(NextResponse.json({ error: 'Invalid product' }, { status: 400 }))
+      if (!name) return handleCORS(NextResponse.json({ error: 'Color name required' }, { status: 400 }))
+      if (!/^#[0-9a-f]{6}$/i.test(hex)) return handleCORS(NextResponse.json({ error: 'Invalid hex code (e.g. #1a2b3c)' }, { status: 400 }))
+      if (!frontImageUrl) return handleCORS(NextResponse.json({ error: 'Front image required' }, { status: 400 }))
+      const slug = String(body.slug || name).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || uuidv4().slice(0,8)
+      // Prevent duplicate slug per product
+      const dup = await db.collection('product_colors').findOne({ productId, slug })
+      if (dup) return handleCORS(NextResponse.json({ error: 'A color with this slug already exists for this product.' }, { status: 400 }))
+      const now = new Date().toISOString()
+      const doc = {
+        id: uuidv4(),
+        productId, name, slug, hex,
+        frontImageUrl,
+        backImageUrl: body.backImageUrl ? String(body.backImageUrl) : null,
+        sideImageUrl: body.sideImageUrl ? String(body.sideImageUrl) : null,
+        active: body.active !== false,
+        displayOrder: Number.isFinite(body.displayOrder) ? Math.max(0, Math.min(9999, Number(body.displayOrder))) : 100,
+        createdAt: now, updatedAt: now,
+      }
+      await db.collection('product_colors').insertOne(doc)
+      const { _id, ...clean } = doc
+      return handleCORS(NextResponse.json({ ok: true, color: clean }))
+    }
+
+    // Admin — update / archive / delete a color
+    const pcMatch = route.match(/^\/admin\/product-colors\/([\w-]+)$/)
+    if (pcMatch && (method === 'PATCH' || method === 'DELETE')) {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const id = pcMatch[1]
+      const existing = await db.collection('product_colors').findOne({ id })
+      if (!existing) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      if (method === 'DELETE') {
+        // Archive-first (safety) — set active=false. Permanent delete requires ?force=1.
+        const url = new URL(request.url)
+        if (url.searchParams.get('force') === '1') {
+          await db.collection('product_colors').deleteOne({ id })
+          return handleCORS(NextResponse.json({ ok: true, deleted: true }))
+        }
+        await db.collection('product_colors').updateOne({ id }, { $set: { active: false, updatedAt: new Date().toISOString() } })
+        return handleCORS(NextResponse.json({ ok: true, archived: true }))
+      }
+      // PATCH — partial update
+      const body = await request.json().catch(() => ({}))
+      const upd = { updatedAt: new Date().toISOString() }
+      if (typeof body.name === 'string' && body.name.trim())      upd.name = body.name.trim()
+      if (typeof body.hex === 'string' && /^#[0-9a-f]{6}$/i.test(body.hex.trim())) upd.hex = body.hex.trim().toLowerCase()
+      if (typeof body.frontImageUrl === 'string') upd.frontImageUrl = body.frontImageUrl
+      if ('backImageUrl' in body)                  upd.backImageUrl = body.backImageUrl || null
+      if ('sideImageUrl' in body)                  upd.sideImageUrl = body.sideImageUrl || null
+      if (typeof body.active === 'boolean')        upd.active = body.active
+      if (Number.isFinite(body.displayOrder))      upd.displayOrder = Math.max(0, Math.min(9999, Number(body.displayOrder)))
+      await db.collection('product_colors').updateOne({ id }, { $set: upd })
+      const fresh = await db.collection('product_colors').findOne({ id })
+      const { _id, ...clean } = fresh
+      return handleCORS(NextResponse.json({ ok: true, color: clean }))
+    }
+
+
+
 
 
     // ----- Custom mockup upload (customer sends a pre-made design/mockup) -----
