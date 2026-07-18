@@ -143,9 +143,9 @@ function Home() {
           <div className="grid md:grid-cols-3 gap-5">
             {Object.values(PRODUCTS).map((p, i) => (
               <motion.div key={p.id} initial={{opacity:0, y:24}} whileInView={{opacity:1, y:0}} viewport={{once:true}} transition={{duration:0.6, delay: i*0.1}} className="nz-card p-5 group relative overflow-hidden">
-                <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
-                <div className="h-64 flex items-center justify-center">
-                  <div className="w-full h-full nz-float-slow" style={{animationDelay:`${i*1.2}s`}}>
+                <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full pointer-events-none" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
+                <div className="relative h-64 flex items-center justify-center overflow-hidden">
+                  <div className="h-full aspect-[500/620] nz-float-slow" style={{animationDelay:`${i*1.2}s`}}>
                     <ProductMockup productId={p.id} color={p.colors[0].hex} showPrintArea={false} />
                   </div>
                 </div>
