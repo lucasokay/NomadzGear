@@ -144,12 +144,12 @@ function Home() {
             {Object.values(PRODUCTS).map((p, i) => (
               <motion.div key={p.id} initial={{opacity:0, y:24}} whileInView={{opacity:1, y:0}} viewport={{once:true}} transition={{duration:0.6, delay: i*0.1}} className="nz-card p-5 group relative overflow-hidden">
                 <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full pointer-events-none" style={{background:'radial-gradient(circle,#ff6b1a55,transparent 70%)'}}/>
-                <div className="relative h-64 flex items-center justify-center overflow-hidden">
-                  <div className="h-full aspect-[500/620] nz-float-slow" style={{animationDelay:`${i*1.2}s`}}>
+                <div className="relative w-full aspect-square flex items-center justify-center overflow-hidden mb-5">
+                  <div className="h-full aspect-[500/620] max-w-full nz-float-slow" style={{animationDelay:`${i*1.2}s`}}>
                     <ProductMockup productId={p.id} color={p.colors[0].hex} showPrintArea={false} />
                   </div>
                 </div>
-                <div className="mt-4 flex items-start justify-between">
+                <div className="flex items-start justify-between">
                   <div>
                     <div className="text-lg font-semibold">{p.name}</div>
                     <div className="text-sm text-white/60">{p.tagline}</div>
