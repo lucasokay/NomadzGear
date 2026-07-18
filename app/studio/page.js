@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import Link from 'next/link'
 import { Upload, RotateCw, Trash2, Move, ZoomIn, ZoomOut, Sparkles, Check, Loader2, MapPin, Zap, Truck, PackageCheck, Plus, Layers, RefreshCw, ShoppingBag, ScanEye, UserCircle2, AlertTriangle } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
-import ProductMockup, { MOCKUP_LAYOUT } from '@/components/nz/product-mockup'
+import ProductMockup, { MOCKUP_LAYOUT, photoPathFor } from '@/components/nz/product-mockup'
 import TryOnModal from '@/components/nz/tryon-modal'
 import CustomMockupUpload from '@/components/nz/custom-mockup-upload'
 import { PRODUCTS, PRINT_SIZES, calcQuote } from '@/lib/pricing'
@@ -330,10 +330,39 @@ export default function StudioPage() {
     return cnv.toDataURL('image/png', 0.85)
   }
 
-  const compressLayer = async (l) => ({
-    id: l.id, name: l.name, dataUrl: await compressPreview(l.dataUrl), originalDataUrl: l.dataUrl,
-    width: l.natW, height: l.natH, x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, applied: !!l.applied,
-  })
+  // HD asset upload → Cloudinary via /api/upload-mockup. Returns the secure URL or null on failure.
+  // Uploads the FULL-RESOLUTION file, so the admin can download production-ready HD assets.
+  const uploadHdToCloudinary = async (dataUrl) => {
+    try {
+      const r = await fetch('/api/upload-mockup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl }) })
+      if (!r.ok) return null
+      const j = await r.json()
+      return { url: j.url, publicId: j.publicId, bytes: j.bytes, format: j.format }
+    } catch { return null }
+  }
+
+  // Upload progress state (shown while the customer waits for HD uploads to complete before Add-to-Cart finishes).
+  const [uploadProgress, setUploadProgress] = useState({ current: 0, total: 0, label: '' })
+
+  // Bundle one layer: preview thumb (~50KB) + Cloudinary HD upload for admin download.
+  // We KEEP a small-preview dataUrl in the cart so the admin/checkout mini-mockup can render offline,
+  // but the HD original lives on Cloudinary so the printing team gets pixel-perfect artwork.
+  const bundleLayer = async (l, progressBump) => {
+    const [previewData, hd] = await Promise.all([
+      compressPreview(l.dataUrl),
+      uploadHdToCloudinary(l.dataUrl),
+    ])
+    progressBump()
+    return {
+      id: l.id, name: l.name,
+      dataUrl: previewData,             // small preview for UI thumbnails
+      originalUrl: hd?.url || null,     // HD Cloudinary URL for admin download
+      originalPublicId: hd?.publicId || null,
+      originalBytes: hd?.bytes || null,
+      width: l.natW, height: l.natH,
+      x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, applied: !!l.applied,
+    }
+  }
 
   const buildSavePayload = async () => {
     // Legacy /api/designs payload — send the current view's (front) layers as before for backward compat.
@@ -348,26 +377,44 @@ export default function StudioPage() {
   }
 
   // Build a complete cart-item bundle: BOTH sides + composite mockup screenshots + any uploaded file.
+  // Every original layer file is uploaded to Cloudinary so the admin can download HD production files.
   const buildFullBundle = async () => {
+    const totalUploads = frontLayers.length + backLayers.length + 2 // + 2 composite mockups
+    let done = 0
+    const bump = () => { done += 1; setUploadProgress({ current: done, total: totalUploads, label: `Uploading design files (${done}/${totalUploads})…` }) }
+    setUploadProgress({ current: 0, total: totalUploads, label: `Preparing files…` })
+
     const [compressedFront, compressedBack] = await Promise.all([
-      Promise.all(frontLayers.map(compressLayer)),
-      Promise.all(backLayers.map(compressLayer)),
+      Promise.all(frontLayers.map(l => bundleLayer(l, bump))),
+      Promise.all(backLayers.map(l => bundleLayer(l, bump))),
     ])
-    // Studio mockup composite screenshots (photo + layers) — one per side, regardless of currently-active view.
-    const frontPhoto = color.frontImageUrl || `/products/real/${productId}_${(color.hex || '').toLowerCase()}_front.png`
-    const backPhoto  = color.backImageUrl  || `/products/real/${productId}_${(color.hex || '').toLowerCase()}_back.png`
-    let studioFrontMockup = null, studioBackMockup = null
-    try {
-      if (frontLayers.length > 0) {
-        studioFrontMockup = await renderCompositeMockup({ photoUrl: frontPhoto, layers: frontLayers, placementFor })
-      }
-    } catch (e) { console.warn('front mockup render failed', e) }
-    try {
-      if (backLayers.length > 0) {
-        studioBackMockup = await renderCompositeMockup({ photoUrl: backPhoto, layers: backLayers, placementFor })
-      }
-    } catch (e) { console.warn('back mockup render failed', e) }
-    return { compressedFront, compressedBack, studioFrontMockup, studioBackMockup }
+
+    const frontPhoto = color.frontImageUrl || photoPathFor(productId, color.hex, 'front')
+    const backPhoto  = color.backImageUrl  || photoPathFor(productId, color.hex, 'back')
+
+    // Render + upload composite mockup screenshots in parallel.
+    setUploadProgress(p => ({ ...p, label: `Rendering & uploading mockup screenshots…` }))
+    const [studioFrontMockupUrl, studioBackMockupUrl] = await Promise.all([
+      (async () => {
+        if (frontLayers.length === 0) { bump(); return null }
+        const dataUrl = await renderCompositeMockup({ photoUrl: frontPhoto, layers: frontLayers, placementFor })
+        bump()
+        if (!dataUrl) return null
+        const hd = await uploadHdToCloudinary(dataUrl)
+        return hd?.url || dataUrl // if upload fails, keep the dataUrl as a fallback
+      })(),
+      (async () => {
+        if (backLayers.length === 0) { bump(); return null }
+        const dataUrl = await renderCompositeMockup({ photoUrl: backPhoto, layers: backLayers, placementFor })
+        bump()
+        if (!dataUrl) return null
+        const hd = await uploadHdToCloudinary(dataUrl)
+        return hd?.url || dataUrl
+      })(),
+    ])
+
+    setUploadProgress({ current: 0, total: 0, label: '' })
+    return { compressedFront, compressedBack, studioFrontMockupUrl, studioBackMockupUrl }
   }
 
   const saveQuote = async () => {
@@ -393,7 +440,7 @@ export default function StudioPage() {
     try {
       const bundle = hasStudioWork
         ? await buildFullBundle()
-        : { compressedFront: [], compressedBack: [], studioFrontMockup: null, studioBackMockup: null }
+        : { compressedFront: [], compressedBack: [], studioFrontMockupUrl: null, studioBackMockupUrl: null }
 
       const cartItem = {
         productId, productName: product.name, colorId, colorHex: color.hex, colorName: color.name,
@@ -405,8 +452,8 @@ export default function StudioPage() {
         // NEW: full per-side artifacts.
         frontLayers: bundle.compressedFront,
         backLayers: bundle.compressedBack,
-        studioFrontMockup: bundle.studioFrontMockup,  // JPEG dataUrl of front photo + designs
-        studioBackMockup:  bundle.studioBackMockup,   // JPEG dataUrl of back  photo + designs
+        studioFrontMockupUrl: bundle.studioFrontMockupUrl,  // Cloudinary URL (or dataUrl fallback) — front photo + designs
+        studioBackMockupUrl:  bundle.studioBackMockupUrl,   // Cloudinary URL (or dataUrl fallback) — back  photo + designs
         // Customer upload (if any) — always preserved alongside the Studio work.
         uploadedMockup: hasUpload ? { ...uploadedMockup, notes: uploadNotes, confirmedAt: new Date().toISOString() } : null,
       }
@@ -789,6 +836,26 @@ export default function StudioPage() {
       </div>
 
       <AnimatePresence>
+        {uploadProgress.total > 0 && (
+          <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 bg-black/70 backdrop-blur-md z-[70] flex items-center justify-center p-5">
+            <motion.div initial={{scale:0.9, y:20, opacity:0}} animate={{scale:1, y:0, opacity:1}} exit={{scale:0.95, opacity:0}} className="nz-card max-w-sm w-full p-6 relative overflow-hidden">
+              <div className="nz-orb" style={{width:180,height:180,background:'#7A1028',opacity:0.3,top:-60,right:-60}}/>
+              <div className="relative">
+                <div className="w-12 h-12 rounded-2xl flex items-center justify-center mb-4" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}>
+                  <Loader2 className="w-6 h-6 text-white animate-spin"/>
+                </div>
+                <div className="text-lg font-semibold text-white">Uploading HD design files…</div>
+                <div className="text-xs text-white/50 mt-1">Your production-ready artwork is being securely uploaded so the printing team gets pixel-perfect files.</div>
+                <div className="mt-4">
+                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-full bg-gradient-to-r from-[#7A1028] to-[#A52443] transition-all" style={{ width: `${Math.min(100, (uploadProgress.current / Math.max(1, uploadProgress.total)) * 100)}%` }}/>
+                  </div>
+                  <div className="text-[11px] text-white/60 mt-2">{uploadProgress.label || `${uploadProgress.current} / ${uploadProgress.total}`}</div>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
         {savedQuote && (
           <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 bg-black/70 backdrop-blur-md z-[60] flex items-center justify-center p-5" onClick={()=>setSavedQuote(null)}>
             <motion.div initial={{scale:0.9, y:20, opacity:0}} animate={{scale:1, y:0, opacity:1}} exit={{scale:0.95, opacity:0}} className="nz-card max-w-md w-full p-8 relative overflow-hidden" onClick={e=>e.stopPropagation()}>

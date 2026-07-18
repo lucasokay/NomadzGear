@@ -215,6 +215,10 @@ export default function OrdersClient({ initialOrders }) {
                       const bLayers = it.backLayers || []
                       const hasStudio = fLayers.length > 0 || bLayers.length > 0
                       const hasUpload = !!it.uploadedMockup?.url
+                      // Prefer new URL fields; fall back to legacy dataUrl fields for older cart items.
+                      const frontMockup = it.studioFrontMockupUrl || it.studioFrontMockup || null
+                      const backMockup  = it.studioBackMockupUrl  || it.studioBackMockup  || null
+                      const hdHrefFor = (l) => l.originalUrl || l.originalDataUrl || l.dataUrl
                       return (
                       <div key={i} className="p-3 rounded-xl bg-white/[0.03] border border-white/5 space-y-3">
                         <div className="flex gap-3">
@@ -239,25 +243,25 @@ export default function OrdersClient({ initialOrders }) {
                             <div className="rounded-lg border border-white/10 bg-black/20 p-2">
                               <div className="flex items-center justify-between mb-1.5">
                                 <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">Studio · Front</div>
-                                {it.studioFrontMockup && (
-                                  <DownloadPill href={it.studioFrontMockup} filename={`${open.code}_${i+1}_front_mockup.jpg`} label="Mockup" small/>
+                                {frontMockup && (
+                                  <DownloadPill href={frontMockup} filename={`${open.code}_${i+1}_front_mockup.jpg`} label="Mockup" small/>
                                 )}
                               </div>
-                              {it.studioFrontMockup ? (
-                                <a href={it.studioFrontMockup} target="_blank" rel="noopener noreferrer" className="block">
-                                  <img src={it.studioFrontMockup} alt="Studio front mockup" className="w-full aspect-[500/620] object-contain rounded bg-black/40 hover:opacity-90 transition"/>
+                              {frontMockup ? (
+                                <a href={frontMockup} target="_blank" rel="noopener noreferrer" className="block">
+                                  <img src={frontMockup} alt="Studio front mockup" className="w-full aspect-[500/620] object-contain rounded bg-black/40 hover:opacity-90 transition"/>
                                 </a>
                               ) : (
                                 <div className="w-full aspect-[500/620]"><OrderPreview item={it} side="front"/></div>
                               )}
                               {fLayers.length > 0 && (
                                 <div className="mt-2">
-                                  <div className="text-[9px] uppercase text-white/40 mb-1">Original front designs ({fLayers.length})</div>
+                                  <div className="text-[9px] uppercase text-white/40 mb-1">Original HD front designs ({fLayers.length})</div>
                                   <div className="flex gap-1.5 flex-wrap">
                                     {fLayers.map(l => (
-                                      <a key={l.id} href={l.originalDataUrl || l.dataUrl} download={l.name} title={`Download ${l.name}`} className="w-12 h-12 rounded border border-white/10 bg-white/5 overflow-hidden hover:border-[#A52443] relative group">
+                                      <a key={l.id} href={hdHrefFor(l)} download={l.name} target="_blank" rel="noopener noreferrer" title={`Download HD original — ${l.name}${l.originalBytes ? ` (${Math.round(l.originalBytes/1024)} KB)` : ''}`} className="w-12 h-12 rounded border border-white/10 bg-white/5 overflow-hidden hover:border-[#A52443] relative group">
                                         <img src={l.dataUrl} className="w-full h-full object-contain"/>
-                                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-[9px] text-white">↓</div>
+                                        <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-[9px] text-white">HD ↓</div>
                                       </a>
                                     ))}
                                   </div>
@@ -269,13 +273,13 @@ export default function OrdersClient({ initialOrders }) {
                             <div className="rounded-lg border border-white/10 bg-black/20 p-2">
                               <div className="flex items-center justify-between mb-1.5">
                                 <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">Studio · Back</div>
-                                {it.studioBackMockup && (
-                                  <DownloadPill href={it.studioBackMockup} filename={`${open.code}_${i+1}_back_mockup.jpg`} label="Mockup" small/>
+                                {backMockup && (
+                                  <DownloadPill href={backMockup} filename={`${open.code}_${i+1}_back_mockup.jpg`} label="Mockup" small/>
                                 )}
                               </div>
-                              {it.studioBackMockup ? (
-                                <a href={it.studioBackMockup} target="_blank" rel="noopener noreferrer" className="block">
-                                  <img src={it.studioBackMockup} alt="Studio back mockup" className="w-full aspect-[500/620] object-contain rounded bg-black/40 hover:opacity-90 transition"/>
+                              {backMockup ? (
+                                <a href={backMockup} target="_blank" rel="noopener noreferrer" className="block">
+                                  <img src={backMockup} alt="Studio back mockup" className="w-full aspect-[500/620] object-contain rounded bg-black/40 hover:opacity-90 transition"/>
                                 </a>
                               ) : bLayers.length > 0 ? (
                                 <div className="w-full aspect-[500/620]"><OrderPreview item={it} side="back"/></div>
@@ -284,12 +288,12 @@ export default function OrdersClient({ initialOrders }) {
                               )}
                               {bLayers.length > 0 && (
                                 <div className="mt-2">
-                                  <div className="text-[9px] uppercase text-white/40 mb-1">Original back designs ({bLayers.length})</div>
+                                  <div className="text-[9px] uppercase text-white/40 mb-1">Original HD back designs ({bLayers.length})</div>
                                   <div className="flex gap-1.5 flex-wrap">
                                     {bLayers.map(l => (
-                                      <a key={l.id} href={l.originalDataUrl || l.dataUrl} download={l.name} title={`Download ${l.name}`} className="w-12 h-12 rounded border border-white/10 bg-white/5 overflow-hidden hover:border-[#A52443] relative group">
+                                      <a key={l.id} href={hdHrefFor(l)} download={l.name} target="_blank" rel="noopener noreferrer" title={`Download HD original — ${l.name}${l.originalBytes ? ` (${Math.round(l.originalBytes/1024)} KB)` : ''}`} className="w-12 h-12 rounded border border-white/10 bg-white/5 overflow-hidden hover:border-[#A52443] relative group">
                                         <img src={l.dataUrl} className="w-full h-full object-contain"/>
-                                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-[9px] text-white">↓</div>
+                                        <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-[9px] text-white">HD ↓</div>
                                       </a>
                                     ))}
                                   </div>
