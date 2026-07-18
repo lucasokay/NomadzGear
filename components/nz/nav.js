@@ -27,13 +27,16 @@ export default function NzNav() {
     <header className={`fixed top-0 inset-x-0 z-50 transition-all ${scrolled ? 'bg-black/80 backdrop-blur-md border-b border-white/5' : 'bg-transparent'}`}>
       <div className="mx-auto max-w-7xl px-5">
         <div className="flex items-center justify-between h-16 md:h-20">
-          {/* Logo */}
-          <Link href="/" className="flex items-center gap-2.5 shrink-0">
-            <img src="/brand/nomadz-logo.png" alt="Nomadz Gear" className="h-9 w-9 object-contain"/>
-            <div className="hidden sm:flex flex-col leading-none">
-              <span className="text-lg font-bold tracking-[0.18em] text-white nz-display">NOMADZ</span>
-              <span className="text-[9px] tracking-[0.35em] text-white/50 -mt-0.5">GEAR</span>
-            </div>
+          {/* Logo — new full logo (monogram + wordmark baked in) */}
+          <Link href="/" className="flex items-center gap-2.5 shrink-0" aria-label="Nomadz Gear">
+            <img
+              src="/brand/nomadz-logo.png"
+              alt="Nomadz Gear"
+              width={40}
+              height={40}
+              className="h-10 md:h-11 w-auto object-contain"
+              style={{filter:'drop-shadow(0 3px 10px rgba(122,16,40,0.4))'}}
+            />
           </Link>
 
           {/* Center menu */}

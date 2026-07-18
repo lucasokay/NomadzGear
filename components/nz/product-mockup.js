@@ -7,20 +7,28 @@ import { forwardRef } from 'react'
 // Map color hex to a folder-friendly slug used in filenames.
 const COLOR_SLUG_MAP = {
   '#0e0e11': 'black',
+  '#111112': 'black',
   '#f6f6f4': 'white',
+  '#ffffff': 'white',
   '#c9cbcc': 'sport_gray',
   '#a4212b': 'cherry_red',
+  '#cf1f1f': 'cherry_red',
   '#5b1a1a': 'maroon',
+  '#7a1220': 'maroon',
   '#4a5031': 'military_green',
+  '#556b2f': 'military_green',
   '#a3b58e': 'green_sage',
+  '#b7c4a4': 'green_sage',
   '#e5d9b8': 'natural',
   '#161f3d': 'navy_blue',
+  '#1c2a5a': 'navy_blue',
   // Tote
   '#f4f2ec': 'white',
   '#e5d5b0': 'natural',
   // Wallet
   '#18181a': 'black',
   '#c9b590': 'natural',
+  '#c9b58a': 'natural',
 }
 
 function slugForColor(hex) {
@@ -119,7 +127,7 @@ const ProductMockup = forwardRef(function ProductMockup({
             left: `${overlay.left * 100}%`,
             width: `${overlay.width * 100}%`,
             height: `${overlay.height * 100}%`,
-            border: '1.5px dashed rgba(255,107,26,0.65)',
+            border: '1.5px dashed rgba(165,36,67,0.7)',
           }}
         />
       )}

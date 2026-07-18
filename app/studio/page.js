@@ -28,6 +28,7 @@ export default function StudioPage() {
   const [productId, setProductId] = useSearchProduct()
   const product = PRODUCTS[productId]
   const [colorId, setColorId] = useState(product.colors[0].id)
+  const [view, setView] = useState('front')
   const [size, setSize] = useState(product.sizes[0])
   const [location, setLocation] = useState(product.printLocations[0])
   const [printSize, setPrintSize] = useState('small')
@@ -81,7 +82,7 @@ export default function StudioPage() {
 
   // Drag any active layer via SVG pointer events
   const svgRef = useRef(null)
-  const dragRef = useRef({ mode: null, id: null, startX: 0, startY: 0, orig: null })
+  const dragRef = useRef({ mode: null, id: null, startX: 0, startY: 0, orig: null, rafId: 0, lastX: 0, lastY: 0 })
   const svgToLocal = (clientX, clientY) => {
     const svg = svgRef.current; if (!svg) return { x:0, y:0 }
     const pt = svg.createSVGPoint(); pt.x = clientX; pt.y = clientY
@@ -93,8 +94,9 @@ export default function StudioPage() {
     e.preventDefault()
     setActiveId(layer.id)
     const { x, y } = svgToLocal(e.clientX, e.clientY)
-    dragRef.current = { mode: 'move', id: layer.id, startX: x, startY: y, orig: { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation } }
-    window.addEventListener('pointermove', onWinMove)
+    dragRef.current = { mode: 'move', id: layer.id, startX: x, startY: y, orig: { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation }, rafId: 0, lastX: e.clientX, lastY: e.clientY }
+    try { e.target.setPointerCapture?.(e.pointerId) } catch(_){}
+    window.addEventListener('pointermove', onWinMove, { passive: true })
     window.addEventListener('pointerup', onWinUp)
   }
   // Corner handle: uniform scale from center. corner is one of 'tl','tr','bl','br'
@@ -103,8 +105,9 @@ export default function StudioPage() {
     e.preventDefault()
     setActiveId(layer.id)
     const { x, y } = svgToLocal(e.clientX, e.clientY)
-    dragRef.current = { mode: 'scale', corner, id: layer.id, startX: x, startY: y, orig: { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation } }
-    window.addEventListener('pointermove', onWinMove)
+    dragRef.current = { mode: 'scale', corner, id: layer.id, startX: x, startY: y, orig: { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation }, rafId: 0, lastX: e.clientX, lastY: e.clientY }
+    try { e.target.setPointerCapture?.(e.pointerId) } catch(_){}
+    window.addEventListener('pointermove', onWinMove, { passive: true })
     window.addEventListener('pointerup', onWinUp)
   }
   // Rotate handle: rotate around center
@@ -113,28 +116,41 @@ export default function StudioPage() {
     e.preventDefault()
     setActiveId(layer.id)
     const { x, y } = svgToLocal(e.clientX, e.clientY)
-    dragRef.current = { mode: 'rotate', id: layer.id, startX: x, startY: y, orig: { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation } }
-    window.addEventListener('pointermove', onWinMove)
+    dragRef.current = { mode: 'rotate', id: layer.id, startX: x, startY: y, orig: { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation }, rafId: 0, lastX: e.clientX, lastY: e.clientY }
+    try { e.target.setPointerCapture?.(e.pointerId) } catch(_){}
+    window.addEventListener('pointermove', onWinMove, { passive: true })
     window.addEventListener('pointerup', onWinUp)
   }
+  // Batch pointer events via requestAnimationFrame → smooth 60fps, no per-frame re-render storm
   const onWinMove = (e) => {
     const d = dragRef.current
     if (!d.mode) return
-    const { x, y } = svgToLocal(e.clientX, e.clientY)
+    d.lastX = e.clientX; d.lastY = e.clientY
+    if (d.rafId) return
+    d.rafId = requestAnimationFrame(() => {
+      d.rafId = 0
+      if (!dragRef.current.mode) return
+      applyDragFrame()
+    })
+  }
+  const applyDragFrame = () => {
+    const d = dragRef.current
+    if (!d.mode) return
+    const { x, y } = svgToLocal(d.lastX, d.lastY)
     const id = d.id
     const pa = layout.printArea
     if (d.mode === 'move') {
       const dx = (x - d.startX) / pa.w
       const dy = (y - d.startY) / pa.h
-      setLayers(prev => prev.map(l => l.id === id ? { ...l, x: Math.min(1, Math.max(0, d.orig.x + dx)), y: Math.min(1, Math.max(0, d.orig.y + dy)) } : l))
+      const nx = Math.min(1, Math.max(0, d.orig.x + dx))
+      const ny = Math.min(1, Math.max(0, d.orig.y + dy))
+      setLayers(prev => prev.map(l => l.id === id ? { ...l, x: nx, y: ny } : l))
     } else if (d.mode === 'scale') {
-      // Distance from center at start vs now → scale ratio
       const cx = pa.x + pa.w * d.orig.x
       const cy = pa.y + pa.h * d.orig.y
       const d0 = Math.max(1, Math.hypot(d.startX - cx, d.startY - cy))
       const d1 = Math.hypot(x - cx, y - cy)
-      const ratio = d1 / d0
-      const newScale = Math.min(1.4, Math.max(0.08, d.orig.scale * ratio))
+      const newScale = Math.min(1.4, Math.max(0.08, d.orig.scale * (d1 / d0)))
       setLayers(prev => prev.map(l => l.id === id ? { ...l, scale: newScale } : l))
     } else if (d.mode === 'rotate') {
       const cx = pa.x + pa.w * d.orig.x
@@ -146,7 +162,9 @@ export default function StudioPage() {
     }
   }
   const onWinUp = () => {
-    dragRef.current.mode = null
+    const d = dragRef.current
+    if (d.rafId) { cancelAnimationFrame(d.rafId); d.rafId = 0 }
+    d.mode = null
     window.removeEventListener('pointermove', onWinMove)
     window.removeEventListener('pointerup', onWinUp)
   }
@@ -284,11 +302,27 @@ export default function StudioPage() {
         <div className="grid lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 nz-card p-4 relative overflow-hidden">
             <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
+            {/* Front/Back view toggle */}
+            {productId === 'tshirt' && (
+              <div className="relative mb-3 flex justify-center">
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-black/40 border border-white/10">
+                  {['front','back'].map(v => (
+                    <button
+                      key={v}
+                      onClick={() => setView(v)}
+                      className={`px-4 py-1.5 rounded-full text-[11px] tracking-[0.18em] font-semibold uppercase transition ${view === v ? 'bg-gradient-to-r from-[#7A1028] to-[#A52443] text-white shadow-lg' : 'text-white/60 hover:text-white'}`}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="relative h-[520px] md:h-[600px] rounded-2xl overflow-hidden"
               style={{background:'radial-gradient(ellipse at center, rgba(255,255,255,0.04), rgba(0,0,0,0.35))'}}
               onDragOver={(e)=>e.preventDefault()} onDrop={onDrop}
               onWheel={(e)=>{ if (active) { e.preventDefault(); updateActive(l=>({ scale: Math.min(1.4, Math.max(0.08, l.scale + (e.deltaY < 0 ? 0.05 : -0.05))) })) } }}>
-              <ProductMockup ref={svgRef} productId={productId} color={color.hex} showPrintArea={layers.length > 0}>
+              <ProductMockup ref={svgRef} productId={productId} color={color.hex} view={view} showPrintArea={layers.length > 0}>
                 {layers.map(l => {
                   const pl = placementFor(l)
                   if (!pl) return null
