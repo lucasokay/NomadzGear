@@ -507,6 +507,45 @@ async function handleRoute(request, { params }) {
       return handleCORS(NextResponse.json({ ok: true }))
     }
 
+    // ----- Hoodie Waitlist (Coming Soon signup) -----
+    if (route === '/hoodie-waitlist' && method === 'POST') {
+      const body = await request.json().catch(() => ({}))
+      const email = String(body.email || '').trim().toLowerCase()
+      const rx = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+      if (!rx.test(email)) return handleCORS(NextResponse.json({ error: 'Please enter a valid email address.' }, { status: 400 }))
+      const exists = await db.collection('hoodie_waitlist').findOne({ email })
+      if (exists) return handleCORS(NextResponse.json({ ok: true, alreadyOnList: true, message: "You're already on the list — we'll let you know!" }))
+      const doc = {
+        id: uuidv4(),
+        email,
+        source: String(body.source || 'homepage'),
+        createdAt: new Date().toISOString(),
+      }
+      try {
+        await db.collection('hoodie_waitlist').insertOne(doc)
+      } catch (e) {
+        // race-condition duplicate — treat as success
+        if (String(e?.code) === '11000') return handleCORS(NextResponse.json({ ok: true, alreadyOnList: true }))
+        throw e
+      }
+      return handleCORS(NextResponse.json({ ok: true, alreadyOnList: false, message: "You're on the list! We'll email when premium hoodies drop." }))
+    }
+
+    if (route === '/admin/hoodie-waitlist' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('hoodie_waitlist').find({}).sort({ createdAt: -1 }).limit(5000).toArray()
+      return handleCORS(NextResponse.json({ entries: raw.map(({ _id, ...r }) => r), count: raw.length }))
+    }
+
+    const hoodieDelMatch = route.match(/^\/admin\/hoodie-waitlist\/([\w-]+)$/)
+    if (hoodieDelMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('hoodie_waitlist').deleteOne({ id: hoodieDelMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+
+
     // ----- Custom mockup upload (customer sends a pre-made design/mockup) -----
     if (route === '/custom-mockups' && method === 'POST') {
       const u = getCustomer()

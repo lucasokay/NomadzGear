@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell } from 'lucide-react'
 import { useState } from 'react'
 
 const LINKS = [
@@ -15,6 +15,7 @@ const LINKS = [
   { href: '/admin/designs',         label: 'Quote Requests',      icon: FileImage },
   { href: '/admin/chat',            label: 'Live Chat',           icon: MessageCircle },
   { href: '/admin/gallery',         label: 'Gallery',             icon: ImageIcon },
+  { href: '/admin/hoodie-waitlist', label: 'Hoodie Waitlist',     icon: Bell },
   { href: '/admin/settings',        label: 'Settings',            icon: Settings },
 ]
 
@@ -45,7 +46,7 @@ export default function AdminShell({ children, user }) {
         <aside className={`fixed md:sticky top-0 left-0 h-screen w-64 nz-glass border-r border-white/5 flex-shrink-0 flex flex-col z-40 transition-transform ${open ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
           <div className="p-5 border-b border-white/5">
             <div className="flex items-center gap-2">
-              <img src="/brand/nomadz-logo.png" alt="" className="h-9 w-9" style={{filter:'drop-shadow(0 4px 12px rgba(255,107,26,0.5))'}}/>
+              <img src="/brand/nomadz-logo.png" alt="" className="h-9 w-9" style={{filter:'drop-shadow(0 4px 12px rgba(122,16,40,0.55))'}}/>
               <div>
                 <div className="font-semibold text-sm leading-tight">Nomadz Gear</div>
                 <div className="text-[10px] uppercase tracking-widest text-[#A52443]">Admin</div>

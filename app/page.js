@@ -2,60 +2,125 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { motion, useScroll, useTransform } from 'framer-motion'
-import { ArrowRight, Upload, Wand2, Zap, ShieldCheck, MapPin, Star, Truck, Package, PaintBucket, Clock, Sparkles } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, ShieldCheck, Zap, Gem, Pencil, Truck, Lock, MapPin } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import ProductMockup from '@/components/nz/product-mockup'
 import RecentWork from '@/components/nz/recent-work'
 import ReviewsSection from '@/components/nz/reviews-section'
+import HoodieWaitlistModal from '@/components/nz/hoodie-waitlist-modal'
 import { PRODUCTS } from '@/lib/pricing'
 
-function FloatingProduct({ productId, color, className, delay = 0, rotate = 0 }) {
+// Maroon particle haze behind the hero product — dense cinematic powder explosion
+function ParticleHaze() {
+  const particles = Array.from({ length: 60 })
+  const bigDust = Array.from({ length: 18 })
+  return (
+    <>
+      {/* Multi-layer radial maroon glow — strong core, soft halo */}
+      <div className="absolute inset-0 pointer-events-none"
+        style={{ background: 'radial-gradient(circle at 55% 50%, rgba(165,36,67,0.55) 0%, rgba(122,16,40,0.42) 20%, rgba(67,8,18,0.28) 42%, transparent 68%)' }}/>
+      <div className="absolute inset-0 pointer-events-none mix-blend-screen"
+        style={{ background: 'radial-gradient(circle at 60% 42%, rgba(194,69,96,0.35) 0%, transparent 40%)' }}/>
+      {/* Powder-like SVG dust with dense particles + smoke */}
+      <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 900 900" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <radialGradient id="smoke1" cx="50%" cy="50%" r="50%">
+            <stop offset="0%"   stopColor="#A52443" stopOpacity="0.75"/>
+            <stop offset="45%"  stopColor="#7A1028" stopOpacity="0.28"/>
+            <stop offset="100%" stopColor="#7A1028" stopOpacity="0"/>
+          </radialGradient>
+          <radialGradient id="smoke2" cx="50%" cy="50%" r="50%">
+            <stop offset="0%"   stopColor="#C24560" stopOpacity="0.60"/>
+            <stop offset="60%"  stopColor="#7A1028" stopOpacity="0.10"/>
+            <stop offset="100%" stopColor="#7A1028" stopOpacity="0"/>
+          </radialGradient>
+          <filter id="blur1"><feGaussianBlur stdDeviation="6"/></filter>
+        </defs>
+        {/* Two overlapping smoke plumes */}
+        <ellipse cx="480" cy="440" rx="420" ry="330" fill="url(#smoke1)"/>
+        <ellipse cx="560" cy="380" rx="260" ry="180" fill="url(#smoke2)" filter="url(#blur1)"/>
+        <ellipse cx="330" cy="500" rx="200" ry="150" fill="url(#smoke2)" opacity="0.7"/>
+        {/* Big soft dust puffs */}
+        {bigDust.map((_, i) => {
+          const cx = 200 + Math.random() * 550
+          const cy = 150 + Math.random() * 550
+          const r = 12 + Math.random() * 30
+          const dur = 6 + Math.random() * 6
+          return (
+            <circle key={`b${i}`} cx={cx} cy={cy} r={r} fill="#7A1028" opacity={0.15 + Math.random() * 0.25} filter="url(#blur1)">
+              <animate attributeName="opacity" values="0.08;0.35;0.08" dur={`${dur}s`} repeatCount="indefinite"/>
+              <animate attributeName="cy" values={`${cy};${cy - 30};${cy}`} dur={`${dur}s`} repeatCount="indefinite"/>
+            </circle>
+          )
+        })}
+        {/* Small bright particles */}
+        {particles.map((_, i) => {
+          const cx = 120 + Math.random() * 700
+          const cy = 100 + Math.random() * 700
+          const r = 0.8 + Math.random() * 2.4
+          const d = 3 + Math.random() * 5
+          return (
+            <circle key={i} cx={cx} cy={cy} r={r} fill="#E85D7C" opacity={0.45 + Math.random() * 0.5}>
+              <animate attributeName="opacity" values="0.2;1;0.2" dur={`${d}s`} repeatCount="indefinite"/>
+              <animate attributeName="cy" values={`${cy};${cy - 25};${cy}`} dur={`${d}s`} repeatCount="indefinite"/>
+            </circle>
+          )
+        })}
+      </svg>
+      {/* Rim light on the right */}
+      <div className="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-[70%] pointer-events-none"
+        style={{background:'linear-gradient(90deg, transparent, rgba(232,93,124,0.35))', filter:'blur(8px)'}}/>
+    </>
+  )
+}
+
+// Homepage-only hero t-shirt: transparent PNG with cinematic multi-axis float animation
+function HeroTshirt({ mouse }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 60, scale: 0.85 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 1, delay, ease: [0.16, 1, 0.3, 1] }}
-      className={`absolute ${className}`}
-      style={{ transform: `rotate(${rotate}deg)` }}
+      initial={{ opacity: 0, scale: 0.9, y: 20 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      transition={{ duration: 1.2, ease: [0.16, 1, 0.3, 1] }}
+      style={{ transform: `translate3d(${mouse.x * 22}px, ${mouse.y * 14}px, 0)` }}
+      className="absolute inset-0 flex items-center justify-center transition-transform duration-500 ease-out will-change-transform"
     >
-      <div className="nz-float w-full h-full">
-        <ProductMockup productId={productId} color={color} showPrintArea={false} />
-      </div>
+      {/* Outer motion loop: subtle sway + float */}
+      <motion.div
+        animate={{
+          y:      [0, -14, 0, 12, 0],
+          x:      [0, 6, 0, -6, 0],
+          rotate: [-1.2, 0.6, 1.2, 0.4, -1.2],
+        }}
+        transition={{ duration: 12, ease: 'easeInOut', repeat: Infinity }}
+        className="relative w-[135%] max-w-none aspect-square motion-reduce:animate-none"
+        style={{ filter: 'drop-shadow(0 60px 100px rgba(122,16,40,0.75)) drop-shadow(0 30px 60px rgba(0,0,0,0.8))' }}
+      >
+        {/* Inner motion loop: soft cloth-wave illusion via skew + scale */}
+        <motion.div
+          animate={{
+            scaleY: [1, 1.014, 1, 0.988, 1],
+            skewX:  [0, 0.5, 0, -0.5, 0],
+          }}
+          transition={{ duration: 8, ease: 'easeInOut', repeat: Infinity }}
+          className="w-full h-full motion-reduce:animate-none"
+          style={{ transformOrigin: '50% 40%' }}
+        >
+          <img
+            src="/hero-tshirt.png"
+            alt="Nomadz Gear premium 2-tone t-shirt"
+            className="w-full h-full object-contain select-none pointer-events-none"
+            draggable="false"
+          />
+        </motion.div>
+      </motion.div>
     </motion.div>
   )
 }
 
-// Scroll-triggered 3D reveal product row
-function ScrollProductRow() {
-  const ref = useRef(null)
-  const { scrollYProgress } = useScroll({ target: ref, offset: ['start end', 'end start'] })
-  const tee = { rotate: useTransform(scrollYProgress, [0,1], [-10, 8]),  y: useTransform(scrollYProgress, [0,1], [80, -60]), scale: useTransform(scrollYProgress, [0,1], [0.85, 1.05]) }
-  const tot = { rotate: useTransform(scrollYProgress, [0,1], [8, -6]),   y: useTransform(scrollYProgress, [0,1], [120, -40]), scale: useTransform(scrollYProgress, [0,1], [0.8, 1.02]) }
-  const wal = { rotate: useTransform(scrollYProgress, [0,1], [-6, 10]),  y: useTransform(scrollYProgress, [0,1], [140, -30]), scale: useTransform(scrollYProgress, [0,1], [0.78, 1.0]) }
+function FeatureIcon({ Icon }) {
   return (
-    <div ref={ref} className="relative py-32 overflow-hidden">
-      <div className="nz-orb" style={{width:520,height:520,background:'#7A1028',opacity:0.20,top:'20%',left:'-10%'}}/>
-      <div className="nz-orb" style={{width:520,height:520,background:'#A52443',opacity:0.15,bottom:'-10%',right:'-10%'}}/>
-      <div className="max-w-7xl mx-auto px-5">
-        <div className="text-center mb-14">
-          <motion.div initial={{opacity:0, y:20}} whileInView={{opacity:1, y:0}} viewport={{once:true}} className="inline-flex items-center gap-2 nz-glass rounded-full px-3 py-1.5 text-xs text-white/80">
-            <Sparkles className="w-3.5 h-3.5 text-[#A52443]"/> Scroll to explore
-          </motion.div>
-          <h2 className="mt-4 text-4xl md:text-6xl font-semibold nz-text-gradient tracking-tight">Real products.<br/>Real premium.</h2>
-          <p className="mt-4 text-white/60 max-w-xl mx-auto">Every piece is printed in-house in St. Louis with the same care as the design.</p>
-        </div>
-        <div className="relative h-[520px]">
-          <motion.div style={{ rotate: tee.rotate, y: tee.y, scale: tee.scale }} className="absolute w-[42%] max-w-[380px] h-full left-[30%] top-0 z-20">
-            <ProductMockup productId="tshirt" color="#0e0e11" showPrintArea={false} />
-          </motion.div>
-          <motion.div style={{ rotate: tot.rotate, y: tot.y, scale: tot.scale }} className="absolute w-[36%] max-w-[320px] h-full left-[2%] top-[10%] z-10">
-            <ProductMockup productId="tote" color="#e5d5b0" showPrintArea={false} />
-          </motion.div>
-          <motion.div style={{ rotate: wal.rotate, y: wal.y, scale: wal.scale }} className="absolute w-[36%] max-w-[320px] h-full right-[2%] top-[15%] z-10">
-            <ProductMockup productId="wallet" color="#c9b590" showPrintArea={false} />
-          </motion.div>
-        </div>
-      </div>
+    <div className="w-11 h-11 rounded-xl flex items-center justify-center border border-[rgba(122,16,40,0.55)] bg-[rgba(122,16,40,0.10)]">
+      <Icon className="w-5 h-5 text-[#A52443]" strokeWidth={1.6}/>
     </div>
   )
 }
@@ -63,6 +128,8 @@ function ScrollProductRow() {
 function Home() {
   const heroRef = useRef(null)
   const [mouse, setMouse] = useState({ x: 0, y: 0 })
+  const [waitlistOpen, setWaitlistOpen] = useState(false)
+
   useEffect(() => {
     const el = heroRef.current; if (!el) return
     const onMove = (e) => {
@@ -72,237 +139,402 @@ function Home() {
     el.addEventListener('mousemove', onMove); return () => el.removeEventListener('mousemove', onMove)
   }, [])
 
+  const productCards = [
+    { id: 'tshirt', title: 'CUSTOM T-SHIRTS', tagline: 'Timeless comfort. Everyday essential.', href: '/studio?product=tshirt', hex: '#7a1220' /* Maroon garment for card */ },
+    { id: 'hoodie', title: 'PREMIUM HOODIES', tagline: 'Heavyweight quality. Maximum warmth.', href: null, comingSoon: true },
+    { id: 'tote',   title: 'CANVAS TOTE BAGS', tagline: 'Relaxed carry. Modern look.', href: '/studio?product=tote', hex: '#e5d5b0' },
+    { id: 'wallet', title: 'CANVAS WALLETS', tagline: 'Your design. No limits.', href: '/studio?product=wallet', hex: '#c9b590' },
+  ]
+
   return (
     <div className="min-h-screen nz-ambient relative overflow-hidden">
       <NzNav />
 
-      <section ref={heroRef} className="relative pt-32 md:pt-40 pb-20 md:pb-28">
-        <div className="nz-grid-bg absolute inset-0" />
-        <div className="nz-orb" style={{width:420,height:420,background:'#7A1028',opacity:0.28,top:-60,left:-40}} />
-        <div className="nz-orb" style={{width:520,height:520,background:'#A52443',opacity:0.20,bottom:-100,right:-80}} />
-        <div className="relative max-w-7xl mx-auto px-5 grid lg:grid-cols-2 gap-12 items-center">
-          <div>
-            <motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.7}} className="inline-flex items-center gap-2 nz-glass rounded-full px-3 py-1.5 text-xs text-white/80">
+      {/* ============ HERO ============ */}
+      <section ref={heroRef} className="relative pt-28 md:pt-36 pb-16 md:pb-24">
+        <div className="max-w-7xl mx-auto px-5 grid lg:grid-cols-[1.05fr_1fr] gap-10 lg:gap-6 items-center">
+          {/* Left: Copy */}
+          <div className="relative z-10">
+            <motion.div initial={{opacity:0,y:16}} animate={{opacity:1,y:0}} transition={{duration:0.7}}
+              className="inline-flex items-center gap-2 text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">
+              <span className="w-6 h-px bg-[#A52443]"/> Premium Custom Apparel
+            </motion.div>
+            <motion.h1 initial={{opacity:0,y:24}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.1}}
+              className="nz-display mt-5 text-white text-[68px] sm:text-[96px] md:text-[128px] lg:text-[148px] leading-[0.86] font-normal">
+              WEAR<br/>YOUR<br/>STORY<span className="text-[#A52443]">.</span>
+            </motion.h1>
+            <motion.p initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.25}}
+              className="mt-6 max-w-lg text-[15px] leading-relaxed text-[#B7B7B7]">
+              Custom apparel made easy. Design premium T-shirts, tote bags, and canvas wallets, professionally printed in St. Louis.
+            </motion.p>
+            <motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.35}}
+              className="mt-8 flex flex-wrap items-center gap-3">
+              <Link href="/studio" className="nz-primary-btn px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold">
+                START DESIGNING <ArrowRight className="w-4 h-4"/>
+              </Link>
+              <Link href="#products" className="px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
+                SHOP COLLECTION
+              </Link>
+            </motion.div>
+            <motion.div initial={{opacity:0}} animate={{opacity:1}} transition={{duration:0.9, delay:0.5}}
+              className="mt-8 inline-flex items-center gap-2 text-xs text-white/50">
               <MapPin className="w-3.5 h-3.5 text-[#A52443]"/> Printed locally in St. Louis, MO
             </motion.div>
-            <motion.h1 initial={{opacity:0,y:24}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.1}} className="mt-6 text-5xl md:text-7xl leading-[1.02] font-semibold tracking-tight">
-              <span className="nz-text-gradient">Premium Custom Apparel</span><br/>
-              <span className="nz-orange-text">&amp; DTF Printing</span>
-              <span className="block mt-2 text-2xl md:text-3xl font-medium text-white/80">by STLmadeco Styles</span>
-            </motion.h1>
-            <motion.p initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.2}} className="mt-6 max-w-xl text-lg text-white/70">
-              High-quality custom apparel printed locally in St. Louis. Fast turnaround, premium materials, and pro-grade results — designed live in your browser.
-            </motion.p>
-            <motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.3}} className="mt-8 flex flex-wrap gap-3">
-              <Link href="/studio" className="nz-orange-btn px-6 py-3 rounded-full inline-flex items-center gap-2">
-                <Upload className="w-4 h-4"/> Upload Your Design <ArrowRight className="w-4 h-4"/>
-              </Link>
-              <Link href="#products" className="nz-ghost-btn px-6 py-3 rounded-full inline-flex items-center gap-2">Shop Now</Link>
-            </motion.div>
-            <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-xl">
-              {[{icon:Star,label:'5-star rated'},{icon:Zap,label:'Fast turnaround'},{icon:ShieldCheck,label:'Secure checkout'},{icon:Truck,label:'Local pickup'}].map((it,i)=>(
-                <div key={i} className="nz-glass rounded-xl px-3 py-2.5 flex items-center gap-2 text-xs text-white/80">
-                  <it.icon className="w-3.5 h-3.5 text-[#A52443]"/>{it.label}
-                </div>
-              ))}
-            </div>
           </div>
-          <div className="relative h-[520px] md:h-[600px]">
-            <motion.div style={{ transform: `translate3d(${mouse.x*20}px, ${mouse.y*15}px, 0)` }} className="absolute inset-0 transition-transform duration-300 ease-out">
-              <FloatingProduct productId="tshirt" color="#0e0e11" className="w-[70%] h-[70%] left-[12%] top-[6%]" delay={0.1} rotate={-4} />
-              <FloatingProduct productId="tote" color="#e5d5b0" className="w-[42%] h-[42%] left-[-6%] top-[42%]" delay={0.3} rotate={6} />
-              <FloatingProduct productId="wallet" color="#c9b590" className="w-[46%] h-[46%] right-[-4%] top-[48%]" delay={0.45} rotate={-6} />
-            </motion.div>
-            <motion.div initial={{opacity:0, y:20}} animate={{opacity:1, y:0}} transition={{delay:0.7, duration:0.8}} className="absolute -bottom-2 left-2 nz-glass rounded-2xl p-4 max-w-[250px]">
-              <div className="flex items-center gap-2 text-xs text-white/60"><Wand2 className="w-3.5 h-3.5 text-[#A52443]"/> AI Price Calculator</div>
-              <div className="mt-2 text-2xl font-semibold">$18.<span className="text-white/60 text-base">99</span></div>
-              <div className="text-[11px] text-white/50">1 Tee · Medium print · 1 location</div>
-            </motion.div>
-            <motion.div initial={{opacity:0, y:20}} animate={{opacity:1, y:0}} transition={{delay:0.9, duration:0.8}} className="absolute top-4 right-2 nz-glass rounded-2xl p-4 flex items-center gap-3">
-              <div className="w-8 h-8 rounded-full flex items-center justify-center" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><Clock className="w-4 h-4 text-black"/></div>
-              <div><div className="text-sm font-medium">5–7 day turnaround</div><div className="text-[11px] text-white/50">Rush available</div></div>
-            </motion.div>
+
+          {/* Right: Cinematic hero t-shirt */}
+          <div className="relative h-[440px] sm:h-[540px] md:h-[620px] lg:h-[720px] lg:-mr-16">
+            <ParticleHaze/>
+            <HeroTshirt mouse={mouse}/>
           </div>
         </div>
       </section>
 
-      <ScrollProductRow />
-
-      <RecentWork />
-
-      {/* Products */}
-      <section id="products" className="relative py-24">
-        <div className="max-w-7xl mx-auto px-5">
-          <div className="flex items-end justify-between flex-wrap gap-6 mb-10">
-            <div>
-              <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">The Collection</div>
-              <h2 className="mt-2 text-4xl md:text-5xl font-semibold tracking-tight nz-text-gradient">Three products. Endless designs.</h2>
-            </div>
-            <Link href="/studio" className="nz-ghost-btn px-5 py-2.5 rounded-full text-sm inline-flex items-center gap-2">Open the Studio <ArrowRight className="w-4 h-4"/></Link>
-          </div>
-          <div className="grid md:grid-cols-3 gap-5">
-            {Object.values(PRODUCTS).map((p, i) => (
-              <motion.div key={p.id} initial={{opacity:0, y:24}} whileInView={{opacity:1, y:0}} viewport={{once:true}} transition={{duration:0.6, delay: i*0.1}} className="nz-card p-5 group relative overflow-hidden">
-                <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full pointer-events-none" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
-                <div className="relative w-full aspect-square flex items-center justify-center overflow-hidden mb-5">
-                  <div className="h-full aspect-[500/620] max-w-full nz-float-slow" style={{animationDelay:`${i*1.2}s`}}>
-                    <ProductMockup productId={p.id} color={p.colors[0].hex} showPrintArea={false} />
-                  </div>
-                </div>
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="text-lg font-semibold">{p.name}</div>
-                    <div className="text-sm text-white/60">{p.tagline}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-white/50 text-xs">from</div>
-                    <div className="text-xl font-semibold nz-orange-text">${p.basePrice}</div>
-                  </div>
-                </div>
-                <div className="mt-4 flex items-center gap-1.5 flex-wrap">
-                  {p.colors.slice(0,9).map(c => (
-                    <div key={c.id} className="w-5 h-5 rounded-full border border-white/25" style={{background:c.hex}} title={c.name}/>
-                  ))}
-                </div>
-                <Link href={`/studio?product=${p.id}`} className="mt-5 nz-orange-btn w-full py-2.5 rounded-full text-sm inline-flex items-center justify-center gap-2">
-                  Customize <ArrowRight className="w-4 h-4"/>
-                </Link>
-              </motion.div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* How it works */}
-      <section id="how" className="relative py-24">
-        <div className="max-w-7xl mx-auto px-5">
-          <div className="text-center mb-14">
-            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">How it works</div>
-            <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">From idea to worn in days.</h2>
-          </div>
-          <div className="grid md:grid-cols-4 gap-4">
-            {[{icon:Upload,title:'Upload artwork',body:'PNG, JPG, SVG, PDF, AI, PSD — drop it into the studio.'},{icon:PaintBucket,title:'Customize live',body:'Drag, scale, and place your design on a real mockup.'},{icon:Wand2,title:'Instant quote',body:'Our AI price calculator updates as you customize.'},{icon:Package,title:'Pickup or ship',body:'Grab it locally in St. Louis or ship anywhere.'}].map((s, i) => (
-              <motion.div key={i} initial={{opacity:0, y:20}} whileInView={{opacity:1, y:0}} viewport={{once:true}} transition={{duration:0.5, delay: i*0.08}} className="nz-card p-6">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><s.icon className="w-5 h-5 text-black"/></div>
-                <div className="mt-4 text-white/50 text-xs">Step {String(i+1).padStart(2,'0')}</div>
-                <div className="mt-1 text-lg font-semibold">{s.title}</div>
-                <div className="mt-2 text-sm text-white/60">{s.body}</div>
-              </motion.div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section id="faq" className="relative py-24">
-        <div className="max-w-7xl mx-auto px-5 mb-16">
-          <div className="text-center mb-10">
-            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Loved locally</div>
-            <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">What our customers say.</h2>
-          </div>
-          <div className="grid md:grid-cols-3 gap-4">
+      {/* ============ FEATURE BAR ============ */}
+      <section className="relative -mt-6 md:-mt-4 px-5">
+        <div className="max-w-7xl mx-auto rounded-2xl border border-white/10 bg-[#0D0D0D]/85 backdrop-blur-md px-6 py-6 md:py-7">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-4">
             {[
-              { name: 'Marcus J.', role: 'Local band merch', body: 'Turnaround was 5 days. Prints look amazing on our black tees. Cotton is thick, holds up wash after wash.', stars: 5 },
-              { name: 'Rachel D.', role: 'Small business owner', body: 'Ordered 40 canvas totes for our launch. Quality is unreal — customers keep asking where we got them. St. Louis pickup was clutch.', stars: 5 },
-              { name: 'Kevin T.', role: 'Church volunteer', body: 'The AI price calculator saved me a phone call. Uploaded the design, saw the price, ordered. Wallets came out perfect.', stars: 5 },
-            ].map((r,i)=>(
-              <div key={i} className="nz-card p-5">
-                <div className="flex gap-0.5 text-[#A52443]">
-                  {Array.from({length:r.stars}).map((_,i)=>(<span key={i}>★</span>))}
-                </div>
-                <p className="mt-3 text-white/80 text-sm leading-relaxed">"{r.body}"</p>
-                <div className="mt-4 pt-4 border-t border-white/5 text-xs">
-                  <div className="font-medium">{r.name}</div>
-                  <div className="text-white/50">{r.role}</div>
+              { Icon: Gem,         title: 'PREMIUM QUALITY', body: 'Durable garments and professional DTF printing.' },
+              { Icon: Pencil,      title: 'CUSTOM DESIGNS',  body: 'Upload and position your own artwork.' },
+              { Icon: Truck,       title: 'FAST TURNAROUND', body: 'Locally prepared in St. Louis.' },
+              { Icon: Lock,        title: 'SECURE CHECKOUT', body: 'Protected payment through Stripe.' },
+            ].map((f, i) => (
+              <div key={i} className="flex items-start gap-3">
+                <FeatureIcon Icon={f.Icon}/>
+                <div>
+                  <div className="text-white font-semibold text-[13px] tracking-[0.14em]">{f.title}</div>
+                  <div className="text-[12px] text-[#B7B7B7] leading-snug mt-1">{f.body}</div>
                 </div>
               </div>
             ))}
           </div>
-          <div className="text-center mt-6 text-[11px] text-white/40">
-            Placeholder testimonials shown until real Google Reviews are connected.
+        </div>
+      </section>
+
+      {/* ============ PRODUCT CATEGORIES ============ */}
+      <section id="products" className="relative py-20 md:py-24 px-5">
+        <div className="max-w-7xl mx-auto">
+          <div className="flex items-end justify-between flex-wrap gap-6 mb-10">
+            <div>
+              <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">The Collection</div>
+              <h2 className="mt-3 nz-display text-white text-4xl md:text-6xl leading-[0.9]">DESIGN YOUR<br/>SIGNATURE PIECE.</h2>
+            </div>
+            <Link href="/studio" className="hidden md:inline-flex items-center gap-2 text-[12px] tracking-[0.18em] font-semibold text-white/80 hover:text-[#A52443] transition">
+              OPEN STUDIO <ArrowUpRight className="w-4 h-4"/>
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5">
+            {productCards.map((p, i) => {
+              const isHoodie = p.comingSoon
+              const cardInner = (
+                <motion.div
+                  initial={{opacity:0, y:24}}
+                  whileInView={{opacity:1, y:0}}
+                  viewport={{once:true, margin:'-40px'}}
+                  transition={{duration:0.6, delay: i*0.08, ease:[0.16,1,0.3,1]}}
+                  whileHover={{ y: -6 }}
+                  className="group relative rounded-[22px] overflow-hidden border border-white/10 bg-gradient-to-b from-[#141014] to-[#0A0A0A] cursor-pointer h-full flex flex-col"
+                >
+                  {/* Maroon accent overlay */}
+                  <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"
+                    style={{ background: 'radial-gradient(ellipse at top, rgba(122,16,40,0.30), transparent 60%)' }}/>
+                  {/* Product visual */}
+                  <div className="relative w-full aspect-[4/5] flex items-center justify-center overflow-hidden">
+                    <div className="absolute inset-0" style={{ background: 'radial-gradient(circle at 50% 55%, rgba(122,16,40,0.35), transparent 55%)' }}/>
+                    {isHoodie ? (
+                      // Coming-soon hoodie visual (SVG placeholder w/ maroon accent)
+                      <div className="relative w-[72%] h-[80%]">
+                        <svg viewBox="0 0 260 320" className="w-full h-full drop-shadow-[0_20px_35px_rgba(0,0,0,0.6)]">
+                          {/* Body */}
+                          <path d="M50 90 Q75 60 100 55 L100 42 Q100 30 130 30 Q160 30 160 42 L160 55 Q185 60 210 90 L220 130 L192 145 L192 300 Q192 310 182 310 L78 310 Q68 310 68 300 L68 145 L40 130 Z"
+                            fill="#EEE4DA" stroke="#0a0a0a" strokeWidth="1"/>
+                          {/* Hood */}
+                          <path d="M100 55 Q130 20 160 55 L155 78 Q130 68 105 78 Z" fill="#D9C9BB"/>
+                          {/* Pocket */}
+                          <path d="M92 200 Q92 195 100 195 L160 195 Q168 195 168 200 L168 240 L92 240 Z" fill="none" stroke="rgba(0,0,0,0.15)" strokeWidth="1.2"/>
+                          {/* Drawstrings */}
+                          <line x1="122" y1="66" x2="122" y2="105" stroke="#0a0a0a" strokeWidth="1.4"/>
+                          <line x1="138" y1="66" x2="138" y2="108" stroke="#0a0a0a" strokeWidth="1.4"/>
+                          {/* NOMADZ text */}
+                          <text x="130" y="150" textAnchor="middle" fontFamily="Impact, Bebas Neue, sans-serif" fontSize="14" fill="#7A1028" letterSpacing="2">NOMADZ</text>
+                          <text x="130" y="164" textAnchor="middle" fontFamily="Arial" fontSize="6" fill="#7A1028" letterSpacing="3">GEAR</text>
+                        </svg>
+                        {/* Coming soon badge */}
+                        <div className="absolute top-3 right-3 bg-[#7A1028] text-white text-[10px] tracking-[0.24em] font-bold px-2.5 py-1 rounded-full">
+                          COMING SOON
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="w-[78%] h-[86%] relative">
+                        <ProductMockup productId={p.id} color={p.hex} showPrintArea={false}/>
+                      </div>
+                    )}
+                  </div>
+                  {/* Info */}
+                  <div className="relative p-5 flex-1 flex flex-col justify-between border-t border-white/5">
+                    <div>
+                      <div className="nz-display text-2xl tracking-wide text-white">{p.title}</div>
+                      <div className="mt-1.5 text-[12.5px] text-[#B7B7B7] leading-relaxed">{p.tagline}</div>
+                    </div>
+                    <div className="mt-4 inline-flex items-center gap-1.5 text-[11px] tracking-[0.24em] font-semibold text-[#A52443] group-hover:text-white transition">
+                      {isHoodie ? 'NOTIFY ME' : 'SHOP NOW'} <ArrowRight className="w-3.5 h-3.5"/>
+                    </div>
+                  </div>
+                </motion.div>
+              )
+              return isHoodie ? (
+                <button key={p.id} type="button" onClick={() => setWaitlistOpen(true)} className="text-left h-full">
+                  {cardInner}
+                </button>
+              ) : (
+                <Link key={p.id} href={p.href} className="h-full">{cardInner}</Link>
+              )
+            })}
           </div>
         </div>
+      </section>
 
-        <div className="max-w-4xl mx-auto px-5">
+      {/* ============ PROCESS SECTION ============ */}
+      <ProcessSection/>
+
+      {/* ============ THREE PRODUCTS · REAL PRICES + COLORS ============ */}
+      <section id="products-detail" className="relative py-20 md:py-24 px-5">
+        <div className="max-w-7xl mx-auto">
+          <div className="flex items-end justify-between flex-wrap gap-6 mb-8">
+            <div>
+              <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">Our Products</div>
+              <h2 className="mt-3 nz-display text-white text-4xl md:text-5xl leading-[0.9]">THREE PRODUCTS. ENDLESS DESIGNS.</h2>
+            </div>
+            <Link href="/studio" className="hidden md:inline-flex items-center gap-2 text-[12px] tracking-[0.18em] font-semibold text-white/80 hover:text-[#A52443] transition">
+              OPEN STUDIO <ArrowUpRight className="w-4 h-4"/>
+            </Link>
+          </div>
+          <div className="grid md:grid-cols-3 gap-5">
+            {Object.values(PRODUCTS).map((p, i) => (
+              <motion.div key={p.id}
+                initial={{opacity:0, y:24}}
+                whileInView={{opacity:1, y:0}}
+                viewport={{once:true, margin:'-40px'}}
+                transition={{duration:0.6, delay: i*0.08, ease:[0.16,1,0.3,1]}}
+                className="rounded-[22px] overflow-hidden border border-white/10 bg-[#0D0D0D]">
+                <div className="relative w-full aspect-[5/4] flex items-center justify-center">
+                  <div className="absolute inset-0" style={{background:'radial-gradient(circle at 50% 55%, rgba(122,16,40,0.30), transparent 55%)'}}/>
+                  <div className="relative w-[78%] h-[92%]">
+                    <ProductMockup productId={p.id} color={p.colors[0].hex} showPrintArea={false}/>
+                  </div>
+                </div>
+                <div className="p-5 border-t border-white/5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <div className="text-white font-semibold text-lg">{p.name}</div>
+                      <div className="text-sm text-[#B7B7B7]">{p.tagline}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] tracking-[0.2em] text-white/50 uppercase">from</div>
+                      <div className="nz-display text-2xl text-[#A52443]">${p.basePrice}</div>
+                    </div>
+                  </div>
+                  <div className="mt-4 flex items-center gap-1.5 flex-wrap">
+                    {p.colors.slice(0,9).map(c => (
+                      <div key={c.id} className="w-5 h-5 rounded-full border border-white/25" style={{background:c.hex}} title={c.name}/>
+                    ))}
+                  </div>
+                  <Link href={`/studio?product=${p.id}`} className="mt-5 nz-primary-btn w-full py-2.5 rounded-full text-[12px] tracking-[0.18em] font-semibold inline-flex items-center justify-center gap-2">
+                    CUSTOMIZE <ArrowRight className="w-3.5 h-3.5"/>
+                  </Link>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ============ HOW IT WORKS · 4 STEPS ============ */}
+      <section id="how" className="relative py-20 md:py-24 px-5">
+        <div className="max-w-7xl mx-auto">
           <div className="text-center mb-10">
-            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Frequently Asked</div>
-            <h2 className="mt-2 text-4xl font-semibold nz-text-gradient">Answers, right here.</h2>
+            <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">How It Works</div>
+            <h2 className="mt-3 nz-display text-white text-4xl md:text-5xl leading-[0.9]">FROM IDEA TO WORN IN DAYS.</h2>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {[
+              { title: 'Upload Artwork', body: 'PNG, JPG, SVG, or PDF — drop it in the studio.' },
+              { title: 'Create & Place', body: 'Drag, resize, and place your design exactly how you want.' },
+              { title: 'Instant Quote',  body: 'Get a live price based on your design and options.' },
+              { title: 'We Print & Ship',body: 'Quality DTF printing in St. Louis or local pickup.' },
+            ].map((s, i) => (
+              <motion.div key={i}
+                initial={{opacity:0, y:20}}
+                whileInView={{opacity:1, y:0}}
+                viewport={{once:true}}
+                transition={{duration:0.5, delay: i*0.08}}
+                className="rounded-2xl border border-white/10 bg-[#0D0D0D] p-6">
+                <div className="w-11 h-11 rounded-lg flex items-center justify-center border border-[rgba(122,16,40,0.55)] bg-[rgba(122,16,40,0.10)]">
+                  <span className="nz-display text-xl text-[#A52443]">{String(i+1).padStart(2,'0')}</span>
+                </div>
+                <div className="mt-4 text-white font-semibold text-[15px]">{s.title}</div>
+                <div className="mt-1.5 text-[13px] text-[#B7B7B7] leading-relaxed">{s.body}</div>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ============ BOTTOM FEATURE STRIP ============ */}
+      <section className="relative px-5 py-10">
+        <div className="max-w-7xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-4">
+          {[
+            { Icon: Gem,         title: 'DTF TECHNOLOGY', body: 'Vibrant colors. Long lasting.' },
+            { Icon: Zap,         title: 'FAST TURNAROUND', body: 'Locally prepared in St. Louis.' },
+            { Icon: Pencil,      title: 'CUSTOM DESIGNS', body: 'Bring your ideas to life.' },
+            { Icon: ShieldCheck, title: 'SECURE CHECKOUT', body: '100% safe & secure.' },
+          ].map((f, i) => (
+            <div key={i} className="flex items-start gap-3">
+              <FeatureIcon Icon={f.Icon}/>
+              <div>
+                <div className="text-white font-semibold text-[12px] tracking-[0.16em]">{f.title}</div>
+                <div className="text-[11.5px] text-[#B7B7B7] mt-0.5">{f.body}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* ============ RECENT WORK ============ */}
+      <RecentWork/>
+
+      {/* ============ REVIEWS ============ */}
+      <ReviewsSection/>
+
+      {/* ============ CTA ============ */}
+      <section className="relative py-24 px-5">
+        <div className="max-w-5xl mx-auto">
+          <div className="relative overflow-hidden rounded-[26px] border border-white/10 bg-gradient-to-br from-[#0F0F0F] to-[#0A0507] p-10 md:p-14">
+            <div className="absolute -top-32 -right-32 w-[420px] h-[420px] rounded-full pointer-events-none"
+              style={{background:'radial-gradient(circle,rgba(122,16,40,0.4),transparent 65%)'}}/>
+            <div className="relative">
+              <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">Ready when you are</div>
+              <h3 className="nz-display mt-3 text-white text-4xl md:text-6xl leading-[0.9] max-w-2xl">DESIGN IT NOW.<br/>WEAR IT THIS WEEK.</h3>
+              <p className="mt-5 text-[#B7B7B7] max-w-xl">Open the Nomadz Gear studio and see your artwork on a real product in seconds.</p>
+              <div className="mt-7 flex flex-wrap gap-3">
+                <Link href="/studio" className="nz-primary-btn px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold">
+                  OPEN DESIGNER STUDIO <ArrowRight className="w-4 h-4"/>
+                </Link>
+                <a href="#products" className="px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
+                  BROWSE PRODUCTS
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ============ FAQ ============ */}
+      <section id="faq" className="relative py-16 px-5">
+        <div className="max-w-4xl mx-auto">
+          <div className="text-center mb-10">
+            <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">FAQ</div>
+            <h2 className="nz-display mt-3 text-white text-4xl md:text-5xl leading-[0.9]">ANSWERS, RIGHT HERE.</h2>
           </div>
           <div className="space-y-3">
-            {[['What is DTF printing?','DTF (direct-to-film) delivers vivid, durable prints on virtually any garment color with no minimums.'],['How fast is turnaround?','Standard 5–7 business days. Rush 2–3 days for +30%.'],['Can I pick up locally?','Yes — free local pickup in St. Louis, Missouri.'],['What files do you accept?','PNG, SVG, AI, PDF, PSD, JPG. Transparent PNG at 300 DPI works best.'],['How do I pay?','Card via Stripe (Apple Pay / Google Pay supported), or Venmo, Zelle, and Cash App with a confirmation code.']].map(([q,a],i)=>(
-              <details key={i} className="nz-card p-5 group">
-                <summary className="cursor-pointer list-none flex items-center justify-between"><span className="font-medium">{q}</span><span className="text-[#A52443] group-open:rotate-45 transition-transform">+</span></summary>
-                <p className="mt-3 text-white/60 text-sm">{a}</p>
+            {[
+              ['What is DTF printing?','DTF (direct-to-film) delivers vivid, durable prints on virtually any garment color with no minimums.'],
+              ['How fast is turnaround?','Standard 5–7 business days. Rush 2–3 days for +30%.'],
+              ['Can I pick up locally?','Yes — free local pickup in St. Louis, Missouri.'],
+              ['What files do you accept?','PNG, SVG, AI, PDF, PSD, JPG. Transparent PNG at 300 DPI works best.'],
+              ['How do I pay?','Card via Stripe (Apple Pay / Google Pay supported), or Venmo, Zelle, and Cash App with a confirmation code.'],
+            ].map(([q,a],i)=>(
+              <details key={i} className="rounded-2xl border border-white/10 bg-[#0D0D0D] p-5 group open:border-[rgba(122,16,40,0.55)]">
+                <summary className="cursor-pointer list-none flex items-center justify-between">
+                  <span className="font-medium text-white">{q}</span>
+                  <span className="text-[#A52443] text-xl group-open:rotate-45 transition-transform">+</span>
+                </summary>
+                <p className="mt-3 text-[#B7B7B7] text-sm leading-relaxed">{a}</p>
               </details>
             ))}
           </div>
           <div className="text-center mt-6">
-            <Link href="/contact" className="text-sm text-[#A52443] hover:underline">Have another question? Reach us →</Link>
+            <Link href="/contact" className="text-sm text-[#A52443] hover:text-white transition tracking-[0.14em]">HAVE ANOTHER QUESTION? REACH US →</Link>
           </div>
         </div>
       </section>
 
-      <section className="relative py-24">
-        <div className="max-w-5xl mx-auto px-5">
-          <div className="nz-card p-10 md:p-14 relative overflow-hidden">
-            <div className="nz-orb" style={{width:340,height:340,background:'#7A1028',opacity:0.35,top:-80,right:-80}}/>
-            <div className="relative">
-              <h3 className="text-4xl md:text-5xl font-semibold tracking-tight nz-text-gradient max-w-2xl">Design it now. Wear it this week.</h3>
-              <p className="mt-4 text-white/60 max-w-xl">Open the Nomadz Gear studio and see your artwork on a real product in seconds.</p>
-              <div className="mt-6 flex flex-wrap gap-3">
-                <Link href="/studio" className="nz-orange-btn px-6 py-3 rounded-full inline-flex items-center gap-2">Open Designer Studio <ArrowRight className="w-4 h-4"/></Link>
-                <a href="#products" className="nz-ghost-btn px-6 py-3 rounded-full inline-flex items-center gap-2">Browse products</a>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <ReviewsSection/>
-
-      {/* Real product photos showcase */}
-      <section id="products-real" className="py-20 px-5 relative">
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center mb-10">
-            <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Available in</div>
-            <h2 className="mt-2 text-4xl md:text-5xl font-semibold nz-text-gradient">9 Premium colors</h2>
-            <p className="mt-3 text-white/60 text-sm max-w-xl mx-auto">100% ring-spun cotton. Real Bella+Canvas / Gildan bases — photographed as they arrive in-studio, ready for DTF.</p>
-          </div>
-          <div className="grid md:grid-cols-2 gap-6 items-center">
-            <div className="nz-card p-4 overflow-hidden">
-              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">T-Shirts · 9 colors</div>
-              <img src="/products/real/tshirts-grid.png" alt="Nomadz Gear T-Shirt color options" className="w-full h-auto rounded-xl"/>
-            </div>
-            <div className="nz-card p-4 overflow-hidden">
-              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Canvas Tote Bags · Natural &amp; White</div>
-              <img src="/products/real/totes.png" alt="Nomadz Gear Canvas Tote Bags" className="w-full h-auto rounded-xl"/>
-            </div>
-          </div>
-          <div className="text-center mt-8">
-            <Link href="/studio" className="nz-orange-btn inline-flex items-center gap-2 px-6 py-3 rounded-full">Start designing on real products <ArrowRight className="w-4 h-4"/></Link>
-          </div>
-        </div>
-      </section>
-
-      <footer className="border-t border-white/5 py-10">
-        <div className="max-w-7xl mx-auto px-5 flex flex-wrap items-center justify-between gap-4 text-sm text-white/50">
+      {/* Footer */}
+      <footer className="border-t border-white/5 py-10 px-5 mt-10">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-white/50">
           <div className="flex items-center gap-2">
             <img src="/brand/nomadz-logo.png" alt="" className="h-6 w-6 object-contain"/>
             <span>© {new Date().getFullYear()} Nomadz Gear · St. Louis, MO · 100% cotton apparel</span>
           </div>
-          <div className="flex gap-5 items-center">
+          <div className="flex gap-5 items-center flex-wrap">
             <Link href="/studio">Designer Studio</Link>
             <a href="#products">Shop</a>
             <a href="#faq">FAQ</a>
             <Link href="/contact">Contact</Link>
             <Link href="/checkout">Cart</Link>
-            <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#A52443] hover:text-white">
-              <span className="text-xs">@stlmadeco</span>
+            <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="text-[#A52443] hover:text-white">
+              @stlmadeco
             </a>
-            <Link href="/admin/login" className="text-white/30 hover:text-white/60 text-xs">Admin</Link>
+            <Link href="/admin/login" className="text-white/30 hover:text-white/60">Admin</Link>
           </div>
         </div>
       </footer>
+
+      {/* Hoodie waitlist modal */}
+      <HoodieWaitlistModal open={waitlistOpen} onOpenChange={setWaitlistOpen}/>
     </div>
+  )
+}
+
+function ProcessSection() {
+  const [gallery, setGallery] = useState([])
+  useEffect(() => {
+    fetch('/api/gallery').then(r => r.json()).then(d => {
+      const items = Array.isArray(d?.gallery) ? d.gallery : (Array.isArray(d?.items) ? d.items : [])
+      setGallery(items.slice(0, 4))
+    }).catch(() => {})
+  }, [])
+  const heroImg = gallery[0]?.imageDataUrl || gallery[0]?.url || '/products/real/tshirt_maroon_front.png'
+  return (
+    <section className="relative px-5 py-20 md:py-24">
+      <div className="max-w-7xl mx-auto">
+        <div className="relative overflow-hidden rounded-[26px] border border-white/10 bg-[#0A0507]">
+          <div className="grid md:grid-cols-[1fr_1.1fr] items-stretch">
+            {/* Left: Copy */}
+            <div className="p-8 md:p-12 lg:p-14 flex flex-col justify-center">
+              <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">Our Promise</div>
+              <h2 className="nz-display mt-4 text-white text-4xl md:text-5xl lg:text-[64px] leading-[0.9]">
+                MADE IN<br/>ST. LOUIS.<br/>PRINTED WITH<br/>PRECISION.<br/>CREATED FOR YOU.
+              </h2>
+              <p className="mt-6 text-[#B7B7B7] max-w-md text-[14px] leading-relaxed">
+                Every piece is crafted with care in our St. Louis facility using premium DTF printing technology that stands out and lasts wash after wash.
+              </p>
+              <div className="mt-8">
+                <Link href="#how" className="nz-primary-btn px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold">
+                  SEE OUR PROCESS <ArrowRight className="w-4 h-4"/>
+                </Link>
+              </div>
+            </div>
+            {/* Right: Real workshop / product image */}
+            <div className="relative min-h-[340px] md:min-h-[520px] overflow-hidden">
+              <img src={heroImg} alt="Nomadz Gear printing workshop" className="absolute inset-0 w-full h-full object-cover"/>
+              <div className="absolute inset-0" style={{background:'linear-gradient(90deg, #0A0507 0%, rgba(10,5,7,0.4) 30%, rgba(10,5,7,0.2) 60%, rgba(10,5,7,0.65) 100%)'}}/>
+              <div className="absolute inset-0" style={{background:'radial-gradient(circle at 60% 50%, rgba(122,16,40,0.30), transparent 60%)'}}/>
+              {/* St. Louis stamp */}
+              <div className="absolute bottom-6 right-6 w-24 h-24 rounded-full border border-[#A52443]/60 bg-black/40 backdrop-blur-sm flex items-center justify-center text-center">
+                <div>
+                  <div className="text-[8px] tracking-[0.22em] font-bold text-[#A52443]">ST. LOUIS</div>
+                  <div className="text-[8px] tracking-[0.22em] font-bold text-[#A52443]">MO 63xxx</div>
+                  <div className="mt-1 text-[7px] tracking-[0.22em] text-white/60">PROUDLY PRINTED</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   )
 }
 
