@@ -29,7 +29,44 @@ const LAYER_OFFSETS = [
 ]
 function newLayer(base, index = 0) {
   const [ox, oy] = LAYER_OFFSETS[index % LAYER_OFFSETS.length]
-  return { id: crypto.randomUUID(), x: 0.5 + ox, y: 0.5 + oy, scale: 0.55, rotation: 0, ...base }
+  return { id: crypto.randomUUID(), x: 0.5 + ox, y: 0.5 + oy, scale: 0.55, rotation: 0, applied: false, ...base }
+}
+
+// Convert a fetch-able URL (same-origin) into a dataURL so it can be embedded inside an SVG.
+async function urlToDataUrl(url) {
+  try {
+    const r = await fetch(url)
+    if (!r.ok) return null
+    const blob = await r.blob()
+    return await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob) })
+  } catch { return null }
+}
+
+// Render a composite mockup (product photo + layers) to a JPEG dataURL.
+// Uses an inlined SVG (all resources as dataURLs) → HTMLImage → canvas pipeline.
+async function renderCompositeMockup({ photoUrl, layers, placementFor }) {
+  const W = 1000, H = 1240 // 2x native for print-friendly quality
+  const photoData = await urlToDataUrl(photoUrl)
+  if (!photoData) return null
+  const parts = layers.map(l => {
+    const pl = placementFor(l); if (!pl) return ''
+    const filterAttr = l.applied ? ' filter="url(#fp)"' : ''
+    return `<g transform="rotate(${l.rotation.toFixed(2)} ${(pl.cx*2).toFixed(1)} ${(pl.cy*2).toFixed(1)})"><image href="${l.dataUrl}" x="${(pl.x*2).toFixed(1)}" y="${(pl.y*2).toFixed(1)}" width="${(pl.w*2).toFixed(1)}" height="${(pl.h*2).toFixed(1)}" preserveAspectRatio="xMidYMid meet"${filterAttr}/></g>`
+  }).join('')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><filter id="fp" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="2.8" xChannelSelector="R" yChannelSelector="G"/></filter></defs><image href="${photoData}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid meet"/>${parts}</svg>`
+  const svgBlob = new Blob([svg], { type: 'image/svg+xml' })
+  const svgUrl = URL.createObjectURL(svgBlob)
+  try {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = svgUrl })
+    const cnv = document.createElement('canvas')
+    cnv.width = W; cnv.height = H
+    const ctx = cnv.getContext('2d')
+    ctx.drawImage(img, 0, 0, W, H)
+    return cnv.toDataURL('image/jpeg', 0.85)
+  } catch { return null }
+  finally { URL.revokeObjectURL(svgUrl) }
 }
 
 export default function StudioPage() {
@@ -55,6 +92,13 @@ export default function StudioPage() {
   }, [baseProduct, dynColors, productId])
   const [colorId, setColorId] = useState(product.colors[0].id)
   const [view, setView] = useState('front')
+  // Upload Your Own Mockup flow
+  const [mockupMethod, setMockupMethod] = useState('studio') // 'studio' | 'upload'
+  const [uploadedMockup, setUploadedMockup] = useState(null) // { url, filename, mime, bytes }
+  const [uploadNotes, setUploadNotes] = useState('')
+  const [uploadConfirmed, setUploadConfirmed] = useState(false)
+  const [uploadingMockup, setUploadingMockup] = useState(false)
+  const [uploadError, setUploadError] = useState('')
   const [size, setSize] = useState(product.sizes[0])
   const [location, setLocation] = useState(product.printLocations[0])
   const [printSize, setPrintSize] = useState('small')
@@ -63,9 +107,20 @@ export default function StudioPage() {
   const [pickup, setPickup] = useState(true)
   const [locations, setLocations] = useState(1)  // number of print locations (+$2 each additional)
 
-  // Multi-layer artwork
-  const [layers, setLayers] = useState([]) // {id, name, dataUrl, natW, natH, x, y, scale, rotation}
-  const [activeId, setActiveId] = useState(null)
+  // Multi-layer artwork — SEPARATE state per side (front/back).
+  // Switching sides never copies designs. Deleting/editing one side does not affect the other.
+  const [frontLayers, setFrontLayers] = useState([]) // {id, name, dataUrl, natW, natH, x, y, scale, rotation, applied}
+  const [backLayers, setBackLayers] = useState([])
+  const layers = view === 'back' ? backLayers : frontLayers
+  const setLayers = (updater) => {
+    if (view === 'back') setBackLayers(updater)
+    else setFrontLayers(updater)
+  }
+  // Selection state is scoped per-side so switching views doesn't leak the active layer between sides.
+  const [activeIdFront, setActiveIdFront] = useState(null)
+  const [activeIdBack, setActiveIdBack] = useState(null)
+  const activeId = view === 'back' ? activeIdBack : activeIdFront
+  const setActiveId = (id) => { if (view === 'back') setActiveIdBack(id); else setActiveIdFront(id) }
   const active = layers.find(l => l.id === activeId) || null
 
   const [savedQuote, setSavedQuote] = useState(null)
@@ -249,19 +304,21 @@ export default function StudioPage() {
     setActiveId(null)
   }
   const resetAll = () => {
-    if (!confirm('Reset all design layers?')) return
-    setLayers([]); setActiveId(null); setSavedQuote(null); setAddedToCart(false)
+    if (!confirm('Reset all design layers on BOTH sides?')) return
+    setFrontLayers([]); setBackLayers([]); setActiveIdFront(null); setActiveIdBack(null); setSavedQuote(null); setAddedToCart(false)
   }
 
   const warnings = useMemo(() => {
     const w = []
-    layers.forEach(l => {
-      if (l.natW < 800) w.push(`${l.name}: low resolution — may look pixelated at large sizes.`)
+    const scanSide = (arr, sideLabel) => arr.forEach(l => {
+      if (l.natW < 800) w.push(`${sideLabel} · ${l.name}: low resolution — may look pixelated at large sizes.`)
       const pl = placementFor(l), pa = layout.printArea
-      if (pl && (pl.x < pa.x || pl.y < pa.y || pl.x+pl.w > pa.x+pa.w || pl.y+pl.h > pa.y+pa.h)) w.push(`${l.name}: outside the safe print area.`)
+      if (pl && (pl.x < pa.x || pl.y < pa.y || pl.x+pl.w > pa.x+pa.w || pl.y+pl.h > pa.y+pa.h)) w.push(`${sideLabel} · ${l.name}: outside the safe print area.`)
     })
+    scanSide(frontLayers, 'Front')
+    scanSide(backLayers, 'Back')
     return w
-  }, [layers, layout])
+  }, [frontLayers, backLayers, layout]) // eslint-disable-line
 
   const compressPreview = async (dataUrl, maxW = 400) => {
     const img = new Image(); img.src = dataUrl
@@ -273,15 +330,44 @@ export default function StudioPage() {
     return cnv.toDataURL('image/png', 0.85)
   }
 
+  const compressLayer = async (l) => ({
+    id: l.id, name: l.name, dataUrl: await compressPreview(l.dataUrl), originalDataUrl: l.dataUrl,
+    width: l.natW, height: l.natH, x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, applied: !!l.applied,
+  })
+
   const buildSavePayload = async () => {
-    const compressedLayers = await Promise.all(layers.map(async l => ({
+    // Legacy /api/designs payload — send the current view's (front) layers as before for backward compat.
+    const compressed = await Promise.all(frontLayers.map(async l => ({
       id: l.id, name: l.name, dataUrl: await compressPreview(l.dataUrl), width: l.natW, height: l.natH,
-      x: l.x, y: l.y, scale: l.scale, rotation: l.rotation,
+      x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, applied: !!l.applied,
     })))
     return {
       config: { productId, colorId, colorHex: color.hex, size, location, printSizeId: printSize, quantity, rush, pickup, locations: 1 },
-      layers: compressedLayers,
+      layers: compressed,
     }
+  }
+
+  // Build a complete cart-item bundle: BOTH sides + composite mockup screenshots + any uploaded file.
+  const buildFullBundle = async () => {
+    const [compressedFront, compressedBack] = await Promise.all([
+      Promise.all(frontLayers.map(compressLayer)),
+      Promise.all(backLayers.map(compressLayer)),
+    ])
+    // Studio mockup composite screenshots (photo + layers) — one per side, regardless of currently-active view.
+    const frontPhoto = color.frontImageUrl || `/products/real/${productId}_${(color.hex || '').toLowerCase()}_front.png`
+    const backPhoto  = color.backImageUrl  || `/products/real/${productId}_${(color.hex || '').toLowerCase()}_back.png`
+    let studioFrontMockup = null, studioBackMockup = null
+    try {
+      if (frontLayers.length > 0) {
+        studioFrontMockup = await renderCompositeMockup({ photoUrl: frontPhoto, layers: frontLayers, placementFor })
+      }
+    } catch (e) { console.warn('front mockup render failed', e) }
+    try {
+      if (backLayers.length > 0) {
+        studioBackMockup = await renderCompositeMockup({ photoUrl: backPhoto, layers: backLayers, placementFor })
+      }
+    } catch (e) { console.warn('back mockup render failed', e) }
+    return { compressedFront, compressedBack, studioFrontMockup, studioBackMockup }
   }
 
   const saveQuote = async () => {
@@ -296,18 +382,39 @@ export default function StudioPage() {
   }
 
   const handleAddToCart = async () => {
-    if (layers.length === 0) { alert('Please upload at least one design first.'); return }
+    // BOTH the Design Studio work AND any uploaded mockup are saved into the SAME cart item.
+    // Nothing is replaced — the admin will see every artifact separately.
+    const hasStudioWork = frontLayers.length > 0 || backLayers.length > 0
+    const hasUpload = !!uploadedMockup?.url
+    if (!hasStudioWork && !hasUpload) { alert('Please add at least one design in the Studio or upload a mockup.'); return }
+    if (hasUpload && !uploadConfirmed) { alert('Please confirm the placement checkbox for the uploaded mockup.'); return }
+
     setSaving(true)
     try {
-      const body = await buildSavePayload()
+      const bundle = hasStudioWork
+        ? await buildFullBundle()
+        : { compressedFront: [], compressedBack: [], studioFrontMockup: null, studioBackMockup: null }
+
       const cartItem = {
         productId, productName: product.name, colorId, colorHex: color.hex, colorName: color.name,
-        size, location, printSize, quantity, rush, pickup, locations,
-        layers: body.layers, quote,
+        size, location, printSize, quantity, rush, pickup, locations, quote,
+        // "mockupMethod" now indicates the PRIMARY intent for legacy display, but ALL artifacts are attached below.
+        mockupMethod: hasStudioWork && hasUpload ? 'both' : (hasUpload ? 'upload' : 'studio'),
+        // Legacy single-array "layers" = the front side (kept for backward compat with admin preview).
+        layers: bundle.compressedFront,
+        // NEW: full per-side artifacts.
+        frontLayers: bundle.compressedFront,
+        backLayers: bundle.compressedBack,
+        studioFrontMockup: bundle.studioFrontMockup,  // JPEG dataUrl of front photo + designs
+        studioBackMockup:  bundle.studioBackMockup,   // JPEG dataUrl of back  photo + designs
+        // Customer upload (if any) — always preserved alongside the Studio work.
+        uploadedMockup: hasUpload ? { ...uploadedMockup, notes: uploadNotes, confirmedAt: new Date().toISOString() } : null,
       }
       addToCart(cartItem)
       setAddedToCart(true)
       setTimeout(() => setAddedToCart(false), 2200)
+    } catch (e) {
+      console.error(e); alert('Something went wrong preparing your item. Please try again.')
     } finally { setSaving(false) }
   }
 
@@ -357,19 +464,22 @@ export default function StudioPage() {
             {productId === 'tshirt' && (
               <div className="relative mb-3 flex justify-center">
                 <div className="inline-flex items-center gap-1 p-1 rounded-full bg-black/40 border border-white/10">
-                  {['front','back'].map(v => (
+                  {[['front', frontLayers.length], ['back', backLayers.length]].map(([v, cnt]) => (
                     <button
                       key={v}
                       onClick={() => setView(v)}
-                      className={`px-4 py-1.5 rounded-full text-[11px] tracking-[0.18em] font-semibold uppercase transition ${view === v ? 'bg-gradient-to-r from-[#7A1028] to-[#A52443] text-white shadow-lg' : 'text-white/60 hover:text-white'}`}
+                      className={`px-4 py-1.5 rounded-full text-[11px] tracking-[0.18em] font-semibold uppercase transition inline-flex items-center gap-1.5 ${view === v ? 'bg-gradient-to-r from-[#7A1028] to-[#A52443] text-white shadow-lg' : 'text-white/60 hover:text-white'}`}
                     >
                       {v}
+                      {cnt > 0 && (
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded-full ${view === v ? 'bg-white/20 text-white' : 'bg-[#A52443]/30 text-[#A52443]'}`}>{cnt}</span>
+                      )}
                     </button>
                   ))}
                 </div>
               </div>
             )}
-            <div className="relative h-[520px] md:h-[600px] rounded-2xl overflow-hidden"
+            <div className="relative h-[600px] md:h-[760px] lg:h-[820px] rounded-2xl overflow-hidden"
               style={{background:'radial-gradient(ellipse at center, rgba(255,255,255,0.04), rgba(0,0,0,0.35))'}}
               onDragOver={(e)=>e.preventDefault()} onDrop={onDrop}
               onWheel={(e)=>{ if (active) { e.preventDefault(); updateActive(l=>({ scale: Math.min(1.4, Math.max(0.08, l.scale + (e.deltaY < 0 ? 0.05 : -0.05))) })) } }}>
@@ -383,6 +493,7 @@ export default function StudioPage() {
                   return (
                     <g key={l.id} transform={`rotate(${l.rotation} ${pl.cx} ${pl.cy})`}>
                       <image href={l.dataUrl} x={pl.x} y={pl.y} width={pl.w} height={pl.h} preserveAspectRatio="xMidYMid meet"
+                        filter={l.applied ? 'url(#nz-fabric-print)' : undefined}
                         onPointerDown={(e) => onLayerPointerDown(e, l)}
                         style={{cursor:'grab'}}/>
                       {isActive && (
@@ -431,6 +542,15 @@ export default function StudioPage() {
                 <button disabled={layers.length === 0} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs disabled:opacity-40" onClick={()=>updateActive(()=>({x:0.5,y:0.5}))}>Center</button>
                 <button disabled={layers.length === 0} className="text-red-400/80 hover:text-red-400 px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40" onClick={removeActive}><Trash2 className="w-3.5 h-3.5"/>Delete</button>
                 <div className="h-5 w-px bg-white/10 mx-1"/>
+                <button
+                  disabled={!active}
+                  onClick={() => updateActive(l => ({ applied: !l.applied }))}
+                  title="Toggle the fabric-print effect on this design"
+                  className={`px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40 transition ${active?.applied ? 'bg-gradient-to-r from-[#7A1028] to-[#A52443] text-white shadow-lg' : 'nz-ghost-btn text-[#A52443]'}`}
+                >
+                  <Sparkles className="w-3.5 h-3.5"/> {active?.applied ? 'Applied to Shirt ✓' : 'Apply to Shirt'}
+                </button>
+                <div className="h-5 w-px bg-white/10 mx-1"/>
                 <button disabled={!active || aiChecking} onClick={runAiQualityCheck} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40 text-[#A52443]">
                   {aiChecking ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <ScanEye className="w-3.5 h-3.5"/>} AI Quality Check
                 </button>
@@ -474,7 +594,7 @@ export default function StudioPage() {
 
             {layers.length > 0 && (
               <div className="mt-3 nz-glass rounded-2xl p-3">
-                <div className="flex items-center gap-2 text-xs text-white/60 mb-2"><Layers className="w-3.5 h-3.5"/> {layers.length} design layer{layers.length!==1?'s':''} · tap to select</div>
+                <div className="flex items-center gap-2 text-xs text-white/60 mb-2"><Layers className="w-3.5 h-3.5"/> {layers.length} <span className="uppercase text-[#A52443] font-semibold">{view}</span> design layer{layers.length!==1?'s':''} · tap to select</div>
                 <div className="flex gap-2 overflow-x-auto pb-1">
                   {layers.map((l,i) => (
                     <button key={l.id} onClick={()=>setActiveId(l.id)} className={`flex-shrink-0 w-16 h-16 rounded-lg border-2 overflow-hidden ${l.id===activeId?'border-[#A52443]':'border-white/10'} bg-white/5 relative`}>
@@ -591,7 +711,7 @@ export default function StudioPage() {
                 {quote.discountPct > 0 && (<><div>Quantity discount</div><div className="text-right text-[#A52443]">−{Math.round(quote.discountPct*100)}%</div></>)}
               </div>
               <div className="mt-5 flex gap-2">
-                <button onClick={handleAddToCart} disabled={saving} className="flex-1 nz-orange-btn py-3 rounded-full inline-flex items-center justify-center gap-2">
+                <button onClick={handleAddToCart} disabled={saving || ((frontLayers.length + backLayers.length) === 0 && !uploadedMockup) || (uploadedMockup && !uploadConfirmed)} className="flex-1 nz-orange-btn py-3 rounded-full inline-flex items-center justify-center gap-2 disabled:opacity-50">
                   {addedToCart ? (<><Check className="w-4 h-4"/> Added</>) : saving ? (<><Loader2 className="w-4 h-4 animate-spin"/> Adding…</>) : (<><ShoppingBag className="w-4 h-4"/> Add to Cart</>)}
                 </button>
                 <button onClick={saveQuote} disabled={saving} className="nz-ghost-btn px-4 py-3 rounded-full inline-flex items-center gap-2" title="Save as quote">
@@ -599,6 +719,66 @@ export default function StudioPage() {
                 </button>
               </div>
               {addedToCart && <Link href="/checkout" className="block text-center mt-2 text-xs text-[#A52443] hover:underline">Go to checkout →</Link>}
+
+              {/* Upload Your Own Mockup — alternative to designing in the studio */}
+              <div className="mt-5 pt-5 border-t border-white/10">
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-black/40 border border-white/10 mb-3">
+                  {[['studio','Design Studio'],['upload','Upload My Mockup']].map(([v, label]) => (
+                    <button key={v} onClick={() => setMockupMethod(v)} className={`px-3 py-1.5 rounded-full text-[10px] tracking-[0.16em] font-semibold uppercase transition ${mockupMethod === v ? 'bg-gradient-to-r from-[#7A1028] to-[#A52443] text-white' : 'text-white/60 hover:text-white'}`}>{label}</button>
+                  ))}
+                </div>
+                {mockupMethod === 'upload' && (
+                  <div className="space-y-2">
+                    {!uploadedMockup ? (
+                      <label className="block relative rounded-xl border border-dashed border-white/20 bg-black/40 hover:border-[#A52443] p-4 text-center cursor-pointer transition">
+                        {uploadingMockup ? (
+                          <div className="inline-flex items-center gap-2 text-sm text-white/70"><Loader2 className="w-4 h-4 animate-spin"/> Uploading…</div>
+                        ) : (
+                          <div className="text-xs text-white/70">
+                            <div className="text-[#A52443] font-semibold text-sm">Click to upload your finished mockup</div>
+                            <div className="mt-1 text-[10px] text-white/40">PNG, JPG, WEBP, PDF · max 15MB</div>
+                          </div>
+                        )}
+                        <input type="file" accept="image/*,application/pdf" className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploadingMockup} onChange={async (e) => {
+                          const f = e.target.files?.[0]; if (!f) return
+                          if (f.size > 15 * 1024 * 1024) { setUploadError('File too large (max 15MB).'); return }
+                          setUploadError(''); setUploadingMockup(true)
+                          try {
+                            const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f) })
+                            const rsp = await fetch('/api/upload-mockup', { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify({ dataUrl }) })
+                            const j = await rsp.json()
+                            if (!rsp.ok) throw new Error(j.error || 'Upload failed')
+                            setUploadedMockup({ url: j.url, publicId: j.publicId, filename: f.name, mime: f.type, bytes: f.size })
+                          } catch (err) { setUploadError(err.message) }
+                          setUploadingMockup(false)
+                        }}/>
+                      </label>
+                    ) : (
+                      <div className="rounded-xl border border-white/10 bg-black/30 p-3">
+                        <div className="flex items-start gap-3">
+                          {uploadedMockup.mime?.startsWith('image/') ? (
+                            <img src={uploadedMockup.url} alt="" className="w-16 h-16 rounded-lg object-cover bg-black/50"/>
+                          ) : (
+                            <div className="w-16 h-16 rounded-lg bg-[#7A1028]/20 flex items-center justify-center text-[#A52443] text-xs font-semibold">PDF</div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium truncate">{uploadedMockup.filename}</div>
+                            <div className="text-[10px] text-white/40">{(uploadedMockup.bytes/1024).toFixed(0)} KB</div>
+                            <button onClick={() => { setUploadedMockup(null); setUploadConfirmed(false) }} className="mt-1 text-[10px] text-red-400 hover:underline">Remove</button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    {uploadError && <div className="text-[11px] text-red-400">{uploadError}</div>}
+                    <textarea value={uploadNotes} onChange={e => setUploadNotes(e.target.value)} placeholder="Notes (placement, size, colors)…" rows={2} className="w-full bg-black/50 border border-white/15 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
+                    <label className="flex items-start gap-2 text-[11px] text-white/70 cursor-pointer">
+                      <input type="checkbox" checked={uploadConfirmed} onChange={e => setUploadConfirmed(e.target.checked)} className="mt-0.5 accent-[#A52443]"/>
+                      <span>I confirm that the uploaded mockup represents the placement, size and design I want for my order.</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
             </motion.div>
 
             <div className="mt-4">

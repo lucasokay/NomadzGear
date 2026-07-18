@@ -204,7 +204,25 @@ export default function CheckoutPage() {
                           <div className="min-w-0">
                             <div className="font-medium truncate">{it.productName}</div>
                             <div className="text-xs text-white/60 mt-0.5">{it.colorName} · {it.size} · {it.location} · Qty {it.quantity}</div>
-                            <div className="text-xs text-white/50 mt-0.5">{it.rush ? 'Rush' : 'Standard'} · {it.pickup ? 'Local pickup' : 'Ship'} · {it.layers?.length} design{it.layers?.length!==1?'s':''}</div>
+                            <div className="text-xs text-white/50 mt-0.5">
+                              {it.rush ? 'Rush' : 'Standard'} · {it.pickup ? 'Local pickup' : 'Ship'}
+                              {(() => {
+                                const fc = (it.frontLayers || it.layers || []).length
+                                const bc = (it.backLayers || []).length
+                                const total = fc + bc
+                                const hasUpload = !!it.uploadedMockup
+                                const parts = []
+                                if (total > 0) parts.push(`${total} design${total !== 1 ? 's' : ''}${bc > 0 ? ` (${fc} front · ${bc} back)` : ''}`)
+                                if (hasUpload) parts.push('📎 Customer mockup')
+                                return parts.length ? <span className="ml-1">· {parts.join(' · ')}</span> : null
+                              })()}
+                            </div>
+                            {it.uploadedMockup && (
+                              <div className="mt-2 text-[11px] text-white/70">
+                                <a href={it.uploadedMockup.url} target="_blank" rel="noopener noreferrer" className="underline text-[#A52443]">{it.uploadedMockup.filename}</a>
+                                {it.uploadedMockup.notes && <div className="text-white/50 mt-0.5 italic">&ldquo;{it.uploadedMockup.notes}&rdquo;</div>}
+                              </div>
+                            )}
                           </div>
                           <div className="text-right">
                             <div className="font-semibold nz-orange-text">${it.quote?.total?.toFixed(2)}</div>

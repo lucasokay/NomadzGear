@@ -1,13 +1,17 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Upload, Send, Loader2, Check, X } from 'lucide-react'
 import { PRODUCTS } from '@/lib/pricing'
 import { useCustomer } from '@/lib/customer'
+
+const MAX_UPLOAD_MB = 15
+const ACCEPTED_MIMES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'application/pdf']
 
 export default function CustomMockupUpload() {
   const { customer } = useCustomer()
   const [file, setFile] = useState(null)
   const [dataUrl, setDataUrl] = useState('')
+  const [isPdf, setIsPdf] = useState(false)
   const [productId, setProductId] = useState('tshirt')
   const product = PRODUCTS[productId]
   const [colorId, setColorId] = useState(product.colors[0].id)
@@ -19,10 +23,25 @@ export default function CustomMockupUpload() {
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState(null)
 
+  // Pre-fill phone from logged-in customer if available
+  useEffect(() => {
+    if (customer?.phone && !phone) setPhone(customer.phone)
+  }, [customer]) // eslint-disable-line
+
   const onFile = (f) => {
     if (!f) return
-    if (f.size > 8 * 1024 * 1024) { setFeedback({ type: 'error', text: 'File must be under 8MB' }); return }
-    setFile(f); setFeedback(null)
+    // Only reject when the file is ACTUALLY larger than 15MB
+    if (f.size > MAX_UPLOAD_MB * 1024 * 1024) {
+      setFeedback({ type: 'error', text: `File must be under ${MAX_UPLOAD_MB}MB` })
+      return
+    }
+    // Validate mime — accept PNG, JPG, JPEG, WEBP, PDF
+    if (f.type && !ACCEPTED_MIMES.includes(f.type)) {
+      setFeedback({ type: 'error', text: 'Only PNG, JPG, JPEG, WEBP or PDF are supported.' })
+      return
+    }
+    // Clear the error immediately on a valid file
+    setFile(f); setFeedback(null); setIsPdf(f.type === 'application/pdf')
     const reader = new FileReader()
     reader.onload = () => setDataUrl(reader.result)
     reader.readAsDataURL(f)
@@ -31,6 +50,7 @@ export default function CustomMockupUpload() {
   const submit = async () => {
     if (!dataUrl) { setFeedback({ type: 'error', text: 'Please upload your mockup first' }); return }
     if (!customer && (!email || !name)) { setFeedback({ type: 'error', text: 'Please enter name + email' }); return }
+    if (!phone.trim()) { setFeedback({ type: 'error', text: 'Please enter your phone number.' }); return }
     setBusy(true); setFeedback(null)
     try {
       const r = await fetch('/api/custom-mockups', {
@@ -61,14 +81,28 @@ export default function CustomMockupUpload() {
         <label className="block cursor-pointer">
           <div className="border-2 border-dashed border-white/15 hover:border-[#A52443]/50 rounded-xl p-6 text-center text-xs text-white/50 hover:text-white transition">
             <Upload className="w-6 h-6 mx-auto mb-1"/>
-            <div>Click to upload · PNG / JPG · max 8MB</div>
+            <div>Click to upload · PNG / JPG / WEBP / PDF · max {MAX_UPLOAD_MB}MB</div>
           </div>
-          <input type="file" accept="image/*" className="hidden" onChange={e=>onFile(e.target.files?.[0])}/>
+          <input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" className="hidden" onChange={e=>onFile(e.target.files?.[0])}/>
         </label>
       ) : (
         <div className="relative rounded-xl overflow-hidden mb-3 border border-white/10">
-          <img src={dataUrl} alt="preview" className="w-full max-h-64 object-contain bg-black/40"/>
-          <button onClick={()=>{setDataUrl(''); setFile(null)}} className="absolute top-2 right-2 nz-ghost-btn rounded-full p-1.5" aria-label="remove"><X className="w-3 h-3"/></button>
+          {isPdf ? (
+            <div className="w-full h-40 bg-black/40 flex flex-col items-center justify-center gap-1 text-white/70">
+              <div className="w-14 h-14 rounded-lg bg-[#7A1028]/25 flex items-center justify-center text-[#A52443] text-xs font-semibold">PDF</div>
+              <div className="text-xs truncate max-w-[80%]">{file?.name}</div>
+              <div className="text-[10px] text-white/40">{file ? `${(file.size/1024).toFixed(0)} KB` : ''}</div>
+            </div>
+          ) : (
+            <img src={dataUrl} alt="preview" className="w-full max-h-64 object-contain bg-black/40"/>
+          )}
+          {file && !isPdf && (
+            <div className="absolute bottom-0 inset-x-0 bg-black/60 text-white/80 text-[11px] px-3 py-1.5 flex items-center justify-between">
+              <span className="truncate">{file.name}</span>
+              <span className="text-white/50 ml-2 flex-shrink-0">{(file.size/1024).toFixed(0)} KB</span>
+            </div>
+          )}
+          <button onClick={()=>{setDataUrl(''); setFile(null); setIsPdf(false); setFeedback(null)}} className="absolute top-2 right-2 nz-ghost-btn rounded-full p-1.5" aria-label="remove"><X className="w-3 h-3"/></button>
         </div>
       )}
 
@@ -91,14 +125,13 @@ export default function CustomMockupUpload() {
         <input type="number" min="1" max="500" value={quantity} onChange={e=>setQuantity(Math.max(1, Math.min(500, parseInt(e.target.value)||1)))} className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
       </div>
       {!customer && (
-        <>
-          <div className="grid grid-cols-2 gap-2 mb-2">
-            <input required value={name} onChange={e=>setName(e.target.value)} placeholder="Full name *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
-            <input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
-          </div>
-          <input required type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone number * (for order updates)" className="w-full mb-2 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
-        </>
+        <div className="grid grid-cols-2 gap-2 mb-2">
+          <input required value={name} onChange={e=>setName(e.target.value)} placeholder="Full name *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
+          <input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
+        </div>
       )}
+      {/* Phone is ALWAYS required — even for logged-in customers whose profile may not have one on file */}
+      <input required type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone number * (for order updates)" className="w-full mb-2 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
       <textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="Notes: size, placement, deadline…" rows={2} className="w-full mb-3 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
 
       {feedback && <div className={`text-xs mb-2 ${feedback.type==='ok'?'text-teal-300':'text-red-400'}`}>{feedback.text}</div>}

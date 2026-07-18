@@ -556,6 +556,27 @@ async function handleRoute(request, { params }) {
     }
 
     // ===== Product Colors (Manage Products) =====
+    // Public — customer uploads their own mockup during checkout (goes to Cloudinary)
+    if (route === '/upload-mockup' && method === 'POST') {
+      if (!process.env.CLOUDINARY_CLOUD_NAME) return handleCORS(NextResponse.json({ error: 'Uploads temporarily unavailable.' }, { status: 500 }))
+      const body = await request.json().catch(() => ({}))
+      const dataUrl = String(body.dataUrl || '')
+      if (!dataUrl.startsWith('data:')) return handleCORS(NextResponse.json({ error: 'Invalid file data.' }, { status: 400 }))
+      if (dataUrl.length > 15 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'File too large (max 15MB).' }, { status: 400 }))
+      try {
+        const res = await cloudinary.uploader.upload(dataUrl, {
+          folder: 'nomadz-gear/customer-mockups',
+          resource_type: 'auto', // image, pdf, video, raw
+          overwrite: false,
+          use_filename: true,
+          unique_filename: true,
+        })
+        return handleCORS(NextResponse.json({ ok: true, url: res.secure_url, publicId: res.public_id, format: res.format, bytes: res.bytes }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: 'Upload failed. ' + (e?.message || '') }, { status: 500 }))
+      }
+    }
+
     // Admin — upload image to Cloudinary. Accepts { dataUrl: 'data:image/png;base64,...' }.
     if (route === '/admin/upload-image' && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))

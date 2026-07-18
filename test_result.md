@@ -436,12 +436,21 @@ metadata:
   run_ui: false
 
 test_plan:
-  current_focus: []
+  current_focus:
+    - "Studio front/back separate state"
+    - "Save both Studio + Upload in same cart item"
+    - "White designs visible on dark shirts (removed multiply blend)"
+    - "Apply to Shirt per-layer toggle"
+    - "Custom mockup upload: 15MB + PDF + phone always required"
+    - "Admin orders: separate preview + download for Studio front/back mockups + originals + upload"
+    - "Studio canvas enlarged"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
 
 agent_communication:
+  - agent: "main"
+    message: "Delivered a 7-point Studio + Upload + Admin fix pack (all FRONTEND-only): (1) Studio & Upload are now saved into the SAME cart item — new fields frontLayers/backLayers/studioFrontMockup/studioBackMockup/uploadedMockup are all persisted; admin panel shows separate preview & download for each. (2) Upload size limit is a true 15MB with PNG/JPG/JPEG/WEBP/PDF accepted, error clears immediately on valid file, filename stays visible. (3) Phone number input is now ALWAYS visible & required in Have-your-own upload form (even for logged-in customers whose profile lacks a phone). (4) Studio state SPLIT into frontLayers + backLayers with independent activeId, so switching sides never copies or leaks designs; front/back toggle shows per-side count badges. (5) Removed mixBlendMode:'multiply' from ProductMockup SVG so white/light/transparent designs stay true to source on every shirt color. (6) Added per-layer 'Apply to Shirt' toggle (Sparkles button) — uses SVG feTurbulence+feDisplacementMap filter (subtle warp, NO tint/blur/opacity change/multiply); state is saved with the cart item and rendered in composite mockups. (7) Studio canvas enlarged (h-[600px] md:h-[760px] lg:h-[820px]). Backward compatibility preserved: old cart items with legacy 'layers' field still render in checkout and admin. No backend changes required. Visual smoke tests via screenshots confirm all fixes work end-to-end."
   - agent: "testing"
     message: "Completed comprehensive backend testing for Nomadz Gear Phase 1. All 8 test cases passed successfully: health check, products catalog, quote calculator (4 scenarios including invalid product), save design, and retrieve design (by id, by code, and 404 handling). All pricing calculations are accurate, MongoDB integration working, no ObjectIds leaked, code format correct (NZ-XXXXXX). Backend is fully functional and ready for production."
   - agent: "testing"

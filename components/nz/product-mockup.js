@@ -105,15 +105,25 @@ const ProductMockup = forwardRef(function ProductMockup({
       />
 
       {/* Design layer overlay — spans the FULL garment area so designs can move to chest, sleeves, hem, etc.
-          Was previously clipped to a small print-area rectangle. Now the print-area is a visual guideline only. */}
+          The svg uses NORMAL blend mode so white / light / transparent designs stay true to their source colors.
+          Per-layer "Apply to Shirt" fabric-print effect is applied via the shared SVG filter defined below
+          (feTurbulence + feDisplacementMap) — no tint, no blur, no opacity change. */}
       <div className="absolute inset-0 pointer-events-none">
         <svg
           ref={ref}
           viewBox={`0 0 ${SHIRT_VB_W} ${SHIRT_VB_H}`}
           className="w-full h-full"
           preserveAspectRatio="xMidYMid meet"
-          style={{ mixBlendMode: 'multiply', pointerEvents: 'none' }}
+          style={{ pointerEvents: 'none' }}
         >
+          <defs>
+            {/* Fabric-print effect: very subtle displacement to simulate cotton weave.
+                No color transformation, no opacity change, no blur — preserves original artwork. */}
+            <filter id="nz-fabric-print" x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
+              <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="noise"/>
+              <feDisplacementMap in="SourceGraphic" in2="noise" scale="1.4" xChannelSelector="R" yChannelSelector="G"/>
+            </filter>
+          </defs>
           {/* Children (design layers + handles) can receive pointer events; parent svg does not. */}
           <g style={{ pointerEvents: 'auto' }}>{children}</g>
         </svg>

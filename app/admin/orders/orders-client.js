@@ -20,20 +20,39 @@ const STATUS_STYLES = {
 }
 const STATUSES = ['pending_payment','pending_verification','pending_admin_approval','approved_awaiting_payment','paid','in_production','ready_for_pickup','shipped','completed','cancelled','refunded']
 
-function OrderPreview({ item }) {
+function OrderPreview({ item, side = 'front' }) {
+  const useLayers = side === 'back' ? (item.backLayers || []) : (item.frontLayers || item.layers || [])
   return (
     <div className="w-20 h-20 rounded-lg bg-black/30 border border-white/10 overflow-hidden flex-shrink-0">
-      <ProductMockup productId={item.productId} color={item.colorHex} showPrintArea={false}>
-        {item.layers?.map(l => {
-          const maxDim = Math.min(200,240)*l.scale
-          const aspect = l.width/l.height
-          const w = aspect>=1 ? maxDim : maxDim*aspect
-          const h = aspect>=1 ? maxDim/aspect : maxDim
-          const cx = 165+170*l.x, cy = 180+240*l.y
-          return (<image key={l.id} href={l.dataUrl} x={cx-w/2} y={cy-h/2} width={w} height={h} transform={`rotate(${l.rotation} ${cx} ${cy})`} preserveAspectRatio="xMidYMid meet"/>)
+      <ProductMockup productId={item.productId} color={item.colorHex} view={side} showPrintArea={false}>
+        {useLayers.map(l => {
+          // Match the studio's SHIRT_W=500, SHIRT_H=620 coordinate mapping so the preview matches what the customer saw.
+          const SHIRT_W = 500, SHIRT_H = 620
+          const printAreaMin = Math.min(170, 220) // t-shirt print-area smallest dim, matches lib/pricing default
+          const maxDim = printAreaMin * l.scale
+          const aspect = (l.width || 1) / (l.height || 1)
+          const w = aspect >= 1 ? maxDim : maxDim * aspect
+          const h = aspect >= 1 ? maxDim / aspect : maxDim
+          const cx = SHIRT_W * (l.x ?? 0.5)
+          const cy = SHIRT_H * (l.y ?? 0.5)
+          return (
+            <image key={l.id} href={l.dataUrl} x={cx - w/2} y={cy - h/2} width={w} height={h}
+              transform={`rotate(${l.rotation || 0} ${cx} ${cy})`}
+              preserveAspectRatio="xMidYMid meet"
+            />
+          )
         })}
       </ProductMockup>
     </div>
+  )
+}
+
+// Small helper for downloadable buttons.
+function DownloadPill({ href, filename, label, small }) {
+  return (
+    <a href={href} download={filename} target="_blank" rel="noopener noreferrer" className={`inline-flex items-center gap-1 rounded-full border border-[#A52443]/40 bg-[#7A1028]/15 hover:bg-[#7A1028]/30 text-[#A52443] hover:text-white transition ${small ? 'px-2 py-0.5 text-[10px]' : 'px-3 py-1 text-[11px]'}`}>
+      ↓ {label}
+    </a>
   )
 }
 
@@ -191,29 +210,126 @@ export default function OrdersClient({ initialOrders }) {
                 <div>
                   <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Items</div>
                   <div className="space-y-3">
-                    {open.items?.map((it,i) => (
-                      <div key={i} className="flex gap-3 p-3 rounded-xl bg-white/[0.03] border border-white/5">
-                        <OrderPreview item={it}/>
-                        <div className="flex-1 min-w-0">
-                          <div className="font-medium">{it.productName}</div>
-                          <div className="text-xs text-white/60 mt-0.5">{it.colorName} · {it.size} · {it.location} · Qty {it.quantity}</div>
-                          <div className="text-xs text-white/50">{it.rush?'Rush':'Standard'} · {it.pickup?'Local pickup':'Ship'}</div>
-                          {it.layers?.length > 0 && (
-                            <div className="mt-2 flex gap-1.5">
-                              {it.layers.map(l => (
-                                <a key={l.id} href={l.dataUrl} download={l.name} title="Download original" className="w-10 h-10 rounded border border-white/10 bg-white/5 overflow-hidden hover:border-[#A52443]">
-                                  <img src={l.dataUrl} className="w-full h-full object-contain"/>
+                    {open.items?.map((it,i) => {
+                      const fLayers = it.frontLayers || (it.mockupMethod === 'upload' ? [] : (it.layers || []))
+                      const bLayers = it.backLayers || []
+                      const hasStudio = fLayers.length > 0 || bLayers.length > 0
+                      const hasUpload = !!it.uploadedMockup?.url
+                      return (
+                      <div key={i} className="p-3 rounded-xl bg-white/[0.03] border border-white/5 space-y-3">
+                        <div className="flex gap-3">
+                          <OrderPreview item={it} side="front"/>
+                          <div className="flex-1 min-w-0">
+                            <div className="font-medium">{it.productName}</div>
+                            <div className="text-xs text-white/60 mt-0.5">{it.colorName} · {it.size} · {it.location} · Qty {it.quantity}</div>
+                            <div className="text-xs text-white/50">{it.rush?'Rush':'Standard'} · {it.pickup?'Local pickup':'Ship'} · <span className="text-[#A52443]">
+                              {hasStudio && hasUpload ? 'Studio + Customer Mockup' : hasUpload ? 'Customer Mockup' : 'Design Studio'}
+                            </span></div>
+                          </div>
+                          <div className="text-right text-sm">
+                            <div className="font-semibold">${(it.quote?.total||0).toFixed(2)}</div>
+                            <div className="text-xs text-white/50">${(it.quote?.unitPrice||0).toFixed(2)} ea</div>
+                          </div>
+                        </div>
+
+                        {/* ---------- STUDIO MOCKUP SCREENSHOTS (Front + Back) ---------- */}
+                        {hasStudio && (
+                          <div className="grid grid-cols-2 gap-2">
+                            {/* FRONT mockup + originals */}
+                            <div className="rounded-lg border border-white/10 bg-black/20 p-2">
+                              <div className="flex items-center justify-between mb-1.5">
+                                <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">Studio · Front</div>
+                                {it.studioFrontMockup && (
+                                  <DownloadPill href={it.studioFrontMockup} filename={`${open.code}_${i+1}_front_mockup.jpg`} label="Mockup" small/>
+                                )}
+                              </div>
+                              {it.studioFrontMockup ? (
+                                <a href={it.studioFrontMockup} target="_blank" rel="noopener noreferrer" className="block">
+                                  <img src={it.studioFrontMockup} alt="Studio front mockup" className="w-full aspect-[500/620] object-contain rounded bg-black/40 hover:opacity-90 transition"/>
                                 </a>
-                              ))}
+                              ) : (
+                                <div className="w-full aspect-[500/620]"><OrderPreview item={it} side="front"/></div>
+                              )}
+                              {fLayers.length > 0 && (
+                                <div className="mt-2">
+                                  <div className="text-[9px] uppercase text-white/40 mb-1">Original front designs ({fLayers.length})</div>
+                                  <div className="flex gap-1.5 flex-wrap">
+                                    {fLayers.map(l => (
+                                      <a key={l.id} href={l.originalDataUrl || l.dataUrl} download={l.name} title={`Download ${l.name}`} className="w-12 h-12 rounded border border-white/10 bg-white/5 overflow-hidden hover:border-[#A52443] relative group">
+                                        <img src={l.dataUrl} className="w-full h-full object-contain"/>
+                                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-[9px] text-white">↓</div>
+                                      </a>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
-                        <div className="text-right text-sm">
-                          <div className="font-semibold">${(it.quote?.total||0).toFixed(2)}</div>
-                          <div className="text-xs text-white/50">${(it.quote?.unitPrice||0).toFixed(2)} ea</div>
-                        </div>
+
+                            {/* BACK mockup + originals */}
+                            <div className="rounded-lg border border-white/10 bg-black/20 p-2">
+                              <div className="flex items-center justify-between mb-1.5">
+                                <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">Studio · Back</div>
+                                {it.studioBackMockup && (
+                                  <DownloadPill href={it.studioBackMockup} filename={`${open.code}_${i+1}_back_mockup.jpg`} label="Mockup" small/>
+                                )}
+                              </div>
+                              {it.studioBackMockup ? (
+                                <a href={it.studioBackMockup} target="_blank" rel="noopener noreferrer" className="block">
+                                  <img src={it.studioBackMockup} alt="Studio back mockup" className="w-full aspect-[500/620] object-contain rounded bg-black/40 hover:opacity-90 transition"/>
+                                </a>
+                              ) : bLayers.length > 0 ? (
+                                <div className="w-full aspect-[500/620]"><OrderPreview item={it} side="back"/></div>
+                              ) : (
+                                <div className="w-full aspect-[500/620] rounded bg-black/40 flex items-center justify-center text-[10px] text-white/30 italic">Blank back</div>
+                              )}
+                              {bLayers.length > 0 && (
+                                <div className="mt-2">
+                                  <div className="text-[9px] uppercase text-white/40 mb-1">Original back designs ({bLayers.length})</div>
+                                  <div className="flex gap-1.5 flex-wrap">
+                                    {bLayers.map(l => (
+                                      <a key={l.id} href={l.originalDataUrl || l.dataUrl} download={l.name} title={`Download ${l.name}`} className="w-12 h-12 rounded border border-white/10 bg-white/5 overflow-hidden hover:border-[#A52443] relative group">
+                                        <img src={l.dataUrl} className="w-full h-full object-contain"/>
+                                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-[9px] text-white">↓</div>
+                                      </a>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* ---------- CUSTOMER-UPLOADED MOCKUP FILE ---------- */}
+                        {hasUpload && (
+                          <div className="rounded-lg border border-[#7A1028]/40 bg-[#7A1028]/10 p-3">
+                            <div className="flex items-center justify-between mb-2">
+                              <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">Customer Upload</div>
+                              <DownloadPill href={it.uploadedMockup.url} filename={it.uploadedMockup.filename} label="Original file" small/>
+                            </div>
+                            <div className="flex items-start gap-3">
+                              {it.uploadedMockup.mime?.startsWith('image/') ? (
+                                <a href={it.uploadedMockup.url} target="_blank" rel="noopener noreferrer" className="flex-shrink-0">
+                                  <img src={it.uploadedMockup.url} className="w-20 h-20 rounded object-contain bg-black/40 hover:opacity-90 transition" alt=""/>
+                                </a>
+                              ) : (
+                                <a href={it.uploadedMockup.url} target="_blank" rel="noopener noreferrer" className="flex-shrink-0 w-20 h-20 rounded bg-[#7A1028]/25 flex items-center justify-center text-[#A52443] text-xs font-semibold hover:bg-[#7A1028]/40">PDF</a>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[11px] font-semibold text-white truncate">{it.uploadedMockup.filename}</div>
+                                <div className="text-[10px] text-white/50">
+                                  {Math.round((it.uploadedMockup.bytes||0)/1024)} KB
+                                  {it.uploadedMockup.confirmedAt && ` · confirmed ${new Date(it.uploadedMockup.confirmedAt).toLocaleDateString()}`}
+                                </div>
+                                {it.uploadedMockup.notes && (
+                                  <div className="mt-1.5 text-[10px] text-white/70 italic">Notes: {it.uploadedMockup.notes}</div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
 
