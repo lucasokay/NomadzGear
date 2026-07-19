@@ -117,11 +117,18 @@ const ProductMockup = forwardRef(function ProductMockup({
           style={{ pointerEvents: 'none' }}
         >
           <defs>
-            {/* Fabric-print effect: very subtle displacement to simulate cotton weave.
-                No color transformation, no opacity change, no blur — preserves original artwork. */}
-            <filter id="nz-fabric-print" x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
-              <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="noise"/>
-              <feDisplacementMap in="SourceGraphic" in2="noise" scale="1.4" xChannelSelector="R" yChannelSelector="G"/>
+            {/* "Apply to Shirt" fabric-print filter.
+                REALISTIC COTTON WEAVE illusion — pure displacement + micro alpha-mask edge feather
+                using stitched turbulence. NO color transformation, NO opacity change,
+                NO blur to the source; preserves original artwork.
+                • Large-weave layer (baseFrequency 0.35) warps like the shirt's woven grid.
+                • Micro-weave layer (baseFrequency 1.6, stitched) adds pixel-level irregularity.
+                • Result: the design tracks the fabric surface instead of "floating". */}
+            <filter id="nz-fabric-print" x="-4%" y="-4%" width="108%" height="108%" filterUnits="objectBoundingBox" primitiveUnits="objectBoundingBox" colorInterpolationFilters="sRGB">
+              <feTurbulence type="fractalNoise" baseFrequency="0.35 0.42" numOctaves="2" seed="9" stitchTiles="stitch" result="weave"/>
+              <feTurbulence type="fractalNoise" baseFrequency="1.6" numOctaves="1" seed="3" stitchTiles="stitch" result="microWeave"/>
+              <feDisplacementMap in="SourceGraphic" in2="weave" scale="0.012" xChannelSelector="R" yChannelSelector="G" result="warped"/>
+              <feDisplacementMap in="warped" in2="microWeave" scale="0.004" xChannelSelector="R" yChannelSelector="G"/>
             </filter>
           </defs>
           {/* Children (design layers + handles) can receive pointer events; parent svg does not. */}

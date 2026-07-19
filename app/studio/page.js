@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Link from 'next/link'
-import { Upload, RotateCw, Trash2, Move, ZoomIn, ZoomOut, Sparkles, Check, Loader2, MapPin, Zap, Truck, PackageCheck, Plus, Layers, RefreshCw, ShoppingBag, ScanEye, UserCircle2, AlertTriangle } from 'lucide-react'
+import { Upload, RotateCw, Trash2, Move, ZoomIn, ZoomOut, Sparkles, Check, Loader2, MapPin, Zap, Truck, PackageCheck, Plus, Layers, RefreshCw, ShoppingBag, ScanEye, UserCircle2, AlertTriangle, Copy, Eye, EyeOff, ChevronUp, ChevronDown } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import ProductMockup, { MOCKUP_LAYOUT, photoPathFor } from '@/components/nz/product-mockup'
 import TryOnModal from '@/components/nz/tryon-modal'
@@ -29,7 +29,7 @@ const LAYER_OFFSETS = [
 ]
 function newLayer(base, index = 0) {
   const [ox, oy] = LAYER_OFFSETS[index % LAYER_OFFSETS.length]
-  return { id: crypto.randomUUID(), x: 0.5 + ox, y: 0.5 + oy, scale: 0.55, rotation: 0, applied: false, ...base }
+  return { id: crypto.randomUUID(), x: 0.5 + ox, y: 0.5 + oy, scale: 0.55, rotation: 0, applied: false, visible: true, ...base }
 }
 
 // Convert a fetch-able URL (same-origin) into a dataURL so it can be embedded inside an SVG.
@@ -49,11 +49,12 @@ async function renderCompositeMockup({ photoUrl, layers, placementFor }) {
   const photoData = await urlToDataUrl(photoUrl)
   if (!photoData) return null
   const parts = layers.map(l => {
+    if (l.visible === false) return ''
     const pl = placementFor(l); if (!pl) return ''
     const filterAttr = l.applied ? ' filter="url(#fp)"' : ''
     return `<g transform="rotate(${l.rotation.toFixed(2)} ${(pl.cx*2).toFixed(1)} ${(pl.cy*2).toFixed(1)})"><image href="${l.dataUrl}" x="${(pl.x*2).toFixed(1)}" y="${(pl.y*2).toFixed(1)}" width="${(pl.w*2).toFixed(1)}" height="${(pl.h*2).toFixed(1)}" preserveAspectRatio="xMidYMid meet"${filterAttr}/></g>`
   }).join('')
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><filter id="fp" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="2.8" xChannelSelector="R" yChannelSelector="G"/></filter></defs><image href="${photoData}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid meet"/>${parts}</svg>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><filter id="fp" x="-4%" y="-4%" width="108%" height="108%" filterUnits="objectBoundingBox" primitiveUnits="objectBoundingBox" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.35 0.42" numOctaves="2" seed="9" stitchTiles="stitch" result="weave"/><feTurbulence type="fractalNoise" baseFrequency="1.6" numOctaves="1" seed="3" stitchTiles="stitch" result="microWeave"/><feDisplacementMap in="SourceGraphic" in2="weave" scale="0.012" xChannelSelector="R" yChannelSelector="G" result="warped"/><feDisplacementMap in="warped" in2="microWeave" scale="0.004" xChannelSelector="R" yChannelSelector="G"/></filter></defs><image href="${photoData}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid meet"/>${parts}</svg>`
   const svgBlob = new Blob([svg], { type: 'image/svg+xml' })
   const svgUrl = URL.createObjectURL(svgBlob)
   try {
@@ -303,9 +304,101 @@ export default function StudioPage() {
     setLayers(prev => prev.filter(l => l.id !== targetId))
     setActiveId(null)
   }
+
+  // ---------- Advanced Layer Manager (Phase 4) ----------
+  // duplicate the active layer — offset a bit so the copy is visible
+  const duplicateActive = () => {
+    const targetId = activeId
+    if (!targetId) { alert('Select a design layer to duplicate.'); return }
+    setLayers(prev => {
+      const l = prev.find(x => x.id === targetId)
+      if (!l) return prev
+      const copy = { ...l, id: crypto.randomUUID(), x: Math.min(1, l.x + 0.05), y: Math.min(1, l.y + 0.05) }
+      const idx = prev.findIndex(x => x.id === targetId)
+      const next = [...prev]
+      next.splice(idx + 1, 0, copy)
+      return next
+    })
+  }
+  // Toggle layer visibility. Hidden layers still exist in cart/order but skip rendering.
+  const toggleActiveVisible = () => {
+    updateActive(l => ({ visible: !l.visible }))
+  }
+  // Bring forward / send backward — reorder in array (last item renders on top).
+  const moveActive = (dir /* +1 = forward, -1 = backward */) => {
+    const targetId = activeId
+    if (!targetId) return
+    setLayers(prev => {
+      const idx = prev.findIndex(l => l.id === targetId)
+      const newIdx = idx + dir
+      if (idx === -1 || newIdx < 0 || newIdx >= prev.length) return prev
+      const next = [...prev]
+      const [l] = next.splice(idx, 1)
+      next.splice(newIdx, 0, l)
+      return next
+    })
+  }
+  // ---------- Faz 6: Studio draft persistence ----------
+  // Save the customer's work-in-progress locally so a page refresh does not lose their designs.
+  // Restore once on mount; then quietly sync on any state change.
+  const DRAFT_KEY = 'nz_studio_draft_v1'
+  const draftLoadedRef = useRef(false)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY)
+      if (!raw) { draftLoadedRef.current = true; return }
+      const d = JSON.parse(raw)
+      // Restore only fields we know are safe.
+      if (d.productId && PRODUCTS[d.productId]) setProductId(d.productId)
+      if (d.colorId) setColorId(d.colorId)
+      if (d.size) setSize(d.size)
+      if (d.printSize) setPrintSize(d.printSize)
+      if (typeof d.quantity === 'number') setQuantity(d.quantity)
+      if (typeof d.rush === 'boolean') setRush(d.rush)
+      if (typeof d.pickup === 'boolean') setPickup(d.pickup)
+      if (Array.isArray(d.frontLayers)) setFrontLayers(d.frontLayers)
+      if (Array.isArray(d.backLayers)) setBackLayers(d.backLayers)
+      if (d.view) setView(d.view)
+    } catch { /* ignore parse errors — fresh session */ }
+    draftLoadedRef.current = true
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    if (typeof window === 'undefined' || !draftLoadedRef.current) return
+    // Only persist while there is actual work. If everything is empty we clear the draft.
+    if (frontLayers.length === 0 && backLayers.length === 0) {
+      localStorage.removeItem(DRAFT_KEY); return
+    }
+    try {
+      const payload = { productId, colorId, size, printSize, quantity, rush, pickup, frontLayers, backLayers, view, savedAt: Date.now() }
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(payload))
+    } catch { /* localStorage full — skip silently */ }
+  }, [productId, colorId, size, printSize, quantity, rush, pickup, frontLayers, backLayers, view])
+
+  // ---------- Faz 5: Keyboard shortcuts ----------
+  // Delete = remove active layer · Arrow keys = nudge active layer 1% at a time · Shift+Arrow = 5%
+  useEffect(() => {
+    const onKey = (e) => {
+      // Ignore when typing in an input / textarea / select or when a modifier is pressed for zoom / paste.
+      const tag = (e.target?.tagName || '').toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey) return
+      if (!active) return
+      const step = e.shiftKey ? 0.05 : 0.01
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeActive() }
+      else if (e.key === 'ArrowLeft')  { e.preventDefault(); updateActive(l => ({ x: Math.max(-0.05, l.x - step) })) }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); updateActive(l => ({ x: Math.min(1.05, l.x + step) })) }
+      else if (e.key === 'ArrowUp')    { e.preventDefault(); updateActive(l => ({ y: Math.max(-0.05, l.y - step) })) }
+      else if (e.key === 'ArrowDown')  { e.preventDefault(); updateActive(l => ({ y: Math.min(1.05, l.y + step) })) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active]) // eslint-disable-line
+
   const resetAll = () => {
     if (!confirm('Reset all design layers on BOTH sides?')) return
     setFrontLayers([]); setBackLayers([]); setActiveIdFront(null); setActiveIdBack(null); setSavedQuote(null); setAddedToCart(false)
+    try { localStorage.removeItem(DRAFT_KEY) } catch {} // clear the persisted draft too
   }
 
   const warnings = useMemo(() => {
@@ -360,7 +453,8 @@ export default function StudioPage() {
       originalPublicId: hd?.publicId || null,
       originalBytes: hd?.bytes || null,
       width: l.natW, height: l.natH,
-      x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, applied: !!l.applied,
+      x: l.x, y: l.y, scale: l.scale, rotation: l.rotation,
+      applied: !!l.applied, visible: l.visible !== false,
     }
   }
 
@@ -459,6 +553,7 @@ export default function StudioPage() {
       }
       addToCart(cartItem)
       setAddedToCart(true)
+      try { localStorage.removeItem(DRAFT_KEY) } catch {} // clear draft after successful add-to-cart
       setTimeout(() => setAddedToCart(false), 2200)
     } catch (e) {
       console.error(e); alert('Something went wrong preparing your item. Please try again.')
@@ -532,6 +627,7 @@ export default function StudioPage() {
               onWheel={(e)=>{ if (active) { e.preventDefault(); updateActive(l=>({ scale: Math.min(1.4, Math.max(0.08, l.scale + (e.deltaY < 0 ? 0.05 : -0.05))) })) } }}>
               <ProductMockup ref={svgRef} productId={productId} color={color.hex} view={view} photoUrl={view === 'back' ? color.backImageUrl : color.frontImageUrl} showPrintArea={layers.length > 0}>
                 {layers.map(l => {
+                  if (l.visible === false) return null
                   const pl = placementFor(l)
                   if (!pl) return null
                   const isActive = l.id === activeId
@@ -597,6 +693,18 @@ export default function StudioPage() {
                 >
                   <Sparkles className="w-3.5 h-3.5"/> {active?.applied ? 'Applied to Shirt ✓' : 'Apply to Shirt'}
                 </button>
+                <button disabled={!active} onClick={toggleActiveVisible} title="Show/hide this layer" className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40">
+                  {active?.visible === false ? <><EyeOff className="w-3.5 h-3.5"/>Show</> : <><Eye className="w-3.5 h-3.5"/>Hide</>}
+                </button>
+                <button disabled={!active} onClick={duplicateActive} title="Duplicate this layer" className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40">
+                  <Copy className="w-3.5 h-3.5"/>Duplicate
+                </button>
+                <button disabled={!active} onClick={() => moveActive(+1)} title="Bring forward (render on top)" className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40">
+                  <ChevronUp className="w-3.5 h-3.5"/>Forward
+                </button>
+                <button disabled={!active} onClick={() => moveActive(-1)} title="Send backward (render behind)" className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40">
+                  <ChevronDown className="w-3.5 h-3.5"/>Back
+                </button>
                 <div className="h-5 w-px bg-white/10 mx-1"/>
                 <button disabled={!active || aiChecking} onClick={runAiQualityCheck} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1 disabled:opacity-40 text-[#A52443]">
                   {aiChecking ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <ScanEye className="w-3.5 h-3.5"/>} AI Quality Check
@@ -645,7 +753,12 @@ export default function StudioPage() {
                 <div className="flex gap-2 overflow-x-auto pb-1">
                   {layers.map((l,i) => (
                     <button key={l.id} onClick={()=>setActiveId(l.id)} className={`flex-shrink-0 w-16 h-16 rounded-lg border-2 overflow-hidden ${l.id===activeId?'border-[#A52443]':'border-white/10'} bg-white/5 relative`}>
-                      <img src={l.dataUrl} alt={l.name} className="w-full h-full object-contain"/>
+                      <img src={l.dataUrl} alt={l.name} className={`w-full h-full object-contain transition ${l.visible === false ? 'opacity-30 grayscale' : ''}`}/>
+                      {l.visible === false && (
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <EyeOff className="w-5 h-5 text-white/80 drop-shadow"/>
+                        </div>
+                      )}
                       <div className="absolute bottom-0 inset-x-0 text-[9px] bg-black/50 text-white/70 truncate px-1">{i+1}</div>
                     </button>
                   ))}
