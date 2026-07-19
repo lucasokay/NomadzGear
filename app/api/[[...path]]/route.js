@@ -175,6 +175,8 @@ async function handleRoute(request, { params }) {
       const items = body.items || []
       const contact = body.contact || {}
       const couponCode = body.couponCode || null
+      // Delivery info sent by the checkout page — includes shipping address, calculated shipping cost, and pickup preference.
+      const delivery = body.delivery || null
       if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
 
       // Recompute totals server-side
@@ -215,6 +217,10 @@ async function handleRoute(request, { params }) {
         }
       }
 
+      // If the checkout page provided a state-based shipping cost, prefer it over the rough per-item calc.
+      if (delivery?.needsShipping && typeof delivery.shippingCost === 'number' && delivery.shippingCost >= 0) {
+        shipping = delivery.shippingCost
+      }
       if (shipping > 0) {
         line_items.push({ price_data: { currency:'usd', product_data:{ name:'Shipping' }, unit_amount: Math.round(shipping*100) }, quantity: 1 })
       }
@@ -242,7 +248,7 @@ async function handleRoute(request, { params }) {
       const total = +(subtotal - discount + shipping).toFixed(2)
       const order = {
         id: orderId, code: orderCode, method: 'stripe',
-        items, contact,
+        items, contact, delivery: delivery || null,
         customerId: getCustomer()?.cid || null,
         customerEmail: (getCustomer()?.email || contact.email || '').toLowerCase() || null,
         coupon: resolvedCoupon ? { code: resolvedCoupon.code, discountPct: resolvedCoupon.discountPct, discount } : null,
@@ -277,7 +283,7 @@ async function handleRoute(request, { params }) {
     // ----- Manual payment (Venmo / Zelle / Cash App) -----
     if (route === '/checkout/manual' && method === 'POST') {
       const body = await request.json()
-      const { items = [], contact = {}, method: pm, confirmationCode, couponCode } = body
+      const { items = [], contact = {}, method: pm, confirmationCode, couponCode, delivery = null } = body
       if (!['venmo','zelle','cashapp'].includes(pm)) return handleCORS(NextResponse.json({ error: 'Invalid payment method' }, { status: 400 }))
       if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
       if (!confirmationCode || !String(confirmationCode).trim()) return handleCORS(NextResponse.json({ error: 'Confirmation code required' }, { status: 400 }))
@@ -288,6 +294,10 @@ async function handleRoute(request, { params }) {
         subtotal += q.subtotal
         if (!it.pickup) shipping += q.shipping
       }
+      // If the checkout page provided a state-based shipping cost, prefer it.
+      if (delivery?.needsShipping && typeof delivery.shippingCost === 'number' && delivery.shippingCost >= 0) {
+        shipping = delivery.shippingCost
+      }
 
       const resolvedCoupon = couponCode ? await resolveCoupon(couponCode, subtotal) : null
       const discount = resolvedCoupon?.discount || 0
@@ -297,7 +307,7 @@ async function handleRoute(request, { params }) {
       const orderId = uuidv4()
       const doc = {
         id: orderId, code: orderCode, method: pm,
-        items, contact, confirmationCode: String(confirmationCode).trim(),
+        items, contact, delivery, confirmationCode: String(confirmationCode).trim(),
         customerId: getCustomer()?.cid || null,
         customerEmail: (getCustomer()?.email || contact.email || '').toLowerCase() || null,
         coupon: resolvedCoupon ? { code: resolvedCoupon.code, discountPct: resolvedCoupon.discountPct, discount } : null,

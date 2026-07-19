@@ -114,7 +114,7 @@ const ProductMockup = forwardRef(function ProductMockup({
           viewBox={`0 0 ${SHIRT_VB_W} ${SHIRT_VB_H}`}
           className="w-full h-full"
           preserveAspectRatio="xMidYMid meet"
-          style={{ pointerEvents: 'none' }}
+          style={{ pointerEvents: 'none', touchAction: 'none' }}
         >
           <defs>
             {/* "Apply to Shirt" fabric-print filter.

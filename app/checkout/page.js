@@ -1,12 +1,13 @@
 'use client'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
-import { CreditCard, ShoppingBag, Trash2, ArrowRight, ShieldCheck, Loader2, Check, Copy, Truck, MapPin, DollarSign, LogIn, User, Tag, X as XIcon } from 'lucide-react'
+import { CreditCard, ShoppingBag, Trash2, ArrowRight, ShieldCheck, Loader2, Check, Copy, Truck, MapPin, DollarSign, LogIn, User, Tag, X as XIcon, Home, Users } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import ProductMockup from '@/components/nz/product-mockup'
 import { useCart } from '@/lib/cart'
 import { useCustomer } from '@/lib/customer'
+import { US_STATES, calcShippingCost, SHIPPING_ORIGIN, zoneLabel } from '@/lib/shipping'
 
 const METHODS = [
   { id: 'stripe',  label: 'Card / Apple Pay / Google Pay', icon: CreditCard },
@@ -35,14 +36,33 @@ function MiniPreview({ item }) {
 }
 
 export default function CheckoutPage() {
-  const { items, remove, clear, subtotal, shipping, total } = useCart()
+  const { items, remove, clear, subtotal, shipping: cartShipping, total } = useCart()
   const { customer } = useCustomer()
   const [contact, setContact] = useState({ name: '', email: '', phone: '' })
+  // Delivery: for items where pickup === false, customer must fill a shipping address.
+  // For items where pickup === true, they choose porch vs meet-up.
+  const [shippingAddress, setShippingAddress] = useState({ line1: '', line2: '', city: '', state: '', zip: '' })
+  const [pickupMethod, setPickupMethod] = useState('porch')       // 'porch' | 'meetup'
+  const [pickupNote, setPickupNote] = useState('')                // meet-up location or porch instructions
   const [method, setMethod] = useState('stripe')
   const [manualCode, setManualCode] = useState('')
   const [loading, setLoading] = useState(false)
   const [confirm, setConfirm] = useState(null) // manual payment confirmation
   const [error, setError] = useState(null)
+
+  // Derived: any item requires shipping? any item requires pickup?
+  const needsShipping = useMemo(() => items.some(it => !it.pickup), [items])
+  const needsPickup   = useMemo(() => items.some(it =>  it.pickup), [items])
+  const shipItemCount = useMemo(() => items.filter(it => !it.pickup).reduce((s, it) => s + (Number(it.quantity) || 1), 0), [items])
+
+  // Real-time shipping cost from ZIP-zone table (based on chosen state).
+  // Overrides the cart's rough shipping estimate when the customer picks a state.
+  const dynamicShipping = useMemo(() => {
+    if (!needsShipping) return 0
+    const c = calcShippingCost(shippingAddress.state, shipItemCount)
+    return c == null ? cartShipping : c
+  }, [shippingAddress.state, shipItemCount, needsShipping, cartShipping])
+  const shipping = needsShipping ? dynamicShipping : 0
 
   // Prefill contact from signed-in customer
   useEffect(() => {
@@ -96,13 +116,29 @@ export default function CheckoutPage() {
   const [customNotes, setCustomNotes] = useState('')
 
   const canPay = items.length > 0 && contact.name && contact.email
+    && (!needsShipping || (shippingAddress.line1 && shippingAddress.city && shippingAddress.state && shippingAddress.zip))
+    && (!needsPickup || pickupMethod)
+
+  // Full payload sent to any checkout endpoint (stripe/manual/custom).
+  const checkoutPayload = () => ({
+    items, contact,
+    delivery: {
+      needsShipping,
+      needsPickup,
+      shippingAddress: needsShipping ? shippingAddress : null,
+      shippingCost: needsShipping ? shipping : 0,
+      pickupMethod: needsPickup ? pickupMethod : null,
+      pickupNote: needsPickup ? pickupNote : null,
+    },
+    couponCode: applied?.code || null,
+  })
 
   const stripeCheckout = async () => {
     setError(null); setLoading(true)
     try {
       const res = await fetch('/api/checkout/stripe', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ items, contact, couponCode: applied?.code || null })
+        body: JSON.stringify(checkoutPayload())
       })
       const j = await res.json()
       if (j.url) { window.location.href = j.url; return }
@@ -117,7 +153,7 @@ export default function CheckoutPage() {
     try {
       const res = await fetch('/api/checkout/manual', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ items, contact, method, confirmationCode: manualCode, couponCode: applied?.code || null })
+        body: JSON.stringify({ ...checkoutPayload(), method, confirmationCode: manualCode })
       })
       const j = await res.json()
       if (j.orderCode) { setConfirm(j); clear() }
@@ -244,6 +280,57 @@ export default function CheckoutPage() {
                   <input placeholder="Phone (optional)" value={contact.phone} onChange={e=>setContact({...contact, phone:e.target.value})} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
                 </div>
               </div>
+
+              {/* Shipping address — REQUIRED for any item that is NOT local pickup */}
+              {needsShipping && (
+                <div className="nz-card p-5">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="text-xs uppercase tracking-widest text-white/50 inline-flex items-center gap-1.5"><Truck className="w-3.5 h-3.5 text-[#A52443]"/>Shipping address</div>
+                    <div className="text-[10px] text-white/40">ships from {SHIPPING_ORIGIN.city}, {SHIPPING_ORIGIN.state} {SHIPPING_ORIGIN.zip}</div>
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <input required placeholder="Address line 1 *" value={shippingAddress.line1} onChange={e=>setShippingAddress(s=>({...s, line1:e.target.value}))} className="sm:col-span-2 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
+                    <input placeholder="Address line 2 (apt / suite)" value={shippingAddress.line2} onChange={e=>setShippingAddress(s=>({...s, line2:e.target.value}))} className="sm:col-span-2 bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
+                    <input required placeholder="City *" value={shippingAddress.city} onChange={e=>setShippingAddress(s=>({...s, city:e.target.value}))} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
+                    <div className="grid grid-cols-2 gap-3">
+                      <select required value={shippingAddress.state} onChange={e=>setShippingAddress(s=>({...s, state:e.target.value}))} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]">
+                        <option value="" className="bg-neutral-900">State *</option>
+                        {US_STATES.map(([code, name]) => <option key={code} value={code} className="bg-neutral-900">{code} — {name}</option>)}
+                      </select>
+                      <input required placeholder="ZIP *" value={shippingAddress.zip} onChange={e=>setShippingAddress(s=>({...s, zip:e.target.value.replace(/[^0-9-]/g,'')}))} maxLength={10} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
+                    </div>
+                  </div>
+                  {shippingAddress.state && (
+                    <div className="mt-3 text-[11px] text-white/70 flex items-center gap-2">
+                      <MapPin className="w-3.5 h-3.5 text-[#A52443]"/>
+                      Zone: <span className="text-white font-medium">{zoneLabel(shippingAddress.state)}</span> · calculated shipping <span className="text-[#A52443] font-semibold">${shipping.toFixed(2)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Local pickup sub-choice — Porch Pickup vs Meet Up */}
+              {needsPickup && (
+                <div className="nz-card p-5">
+                  <div className="text-xs uppercase tracking-widest text-white/50 inline-flex items-center gap-1.5 mb-3"><MapPin className="w-3.5 h-3.5 text-[#A52443]"/>Local pickup preference</div>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    {[
+                      { id: 'porch',  label: 'Porch Pickup', icon: Home,  desc: `Pick up from ${SHIPPING_ORIGIN.street}, ${SHIPPING_ORIGIN.city}` },
+                      { id: 'meetup', label: 'Meet Up',      icon: Users, desc: 'Agree on a mutually convenient spot' },
+                    ].map(opt => (
+                      <button key={opt.id} onClick={() => setPickupMethod(opt.id)} className={`text-left p-3 rounded-xl border transition ${pickupMethod === opt.id ? 'border-[#A52443] bg-[#7A1028]/15' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'}`}>
+                        <div className="flex items-center gap-2">
+                          <opt.icon className={`w-4 h-4 ${pickupMethod === opt.id ? 'text-[#A52443]' : 'text-white/60'}`}/>
+                          <span className="text-sm font-semibold">{opt.label}</span>
+                          {pickupMethod === opt.id && <Check className="w-3.5 h-3.5 text-[#A52443] ml-auto"/>}
+                        </div>
+                        <div className="text-[11px] text-white/50 mt-1 leading-relaxed">{opt.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                  <textarea value={pickupNote} onChange={e => setPickupNote(e.target.value)} rows={2} placeholder={pickupMethod === 'meetup' ? 'Where would you like to meet? (address / landmark / preferred time)' : 'Porch pickup instructions (optional): preferred time, gate code, etc.'} className="mt-3 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+                </div>
+              )}
 
               {/* Payment methods */}
               <div className="nz-card p-5">

@@ -206,6 +206,41 @@ export default function OrdersClient({ initialOrders }) {
                   </div>
                 </div>
 
+                {/* Delivery — shipping address AND / OR local pickup preference */}
+                {(open.delivery?.needsShipping || open.delivery?.needsPickup) && (
+                  <div className="grid md:grid-cols-2 gap-4">
+                    {open.delivery?.needsShipping && (
+                      <div className="nz-glass rounded-xl p-4">
+                        <div className="text-xs uppercase tracking-widest text-white/50 mb-3 inline-flex items-center gap-1.5">📦 Shipping address</div>
+                        {open.delivery.shippingAddress ? (
+                          <div className="text-sm text-white/85 space-y-0.5">
+                            <div>{open.contact?.name}</div>
+                            <div>{open.delivery.shippingAddress.line1}</div>
+                            {open.delivery.shippingAddress.line2 && <div>{open.delivery.shippingAddress.line2}</div>}
+                            <div>{open.delivery.shippingAddress.city}, {open.delivery.shippingAddress.state} {open.delivery.shippingAddress.zip}</div>
+                          </div>
+                        ) : (
+                          <div className="text-xs text-white/50">Address on file was not captured.</div>
+                        )}
+                        <div className="mt-3 text-[11px] text-white/60">
+                          Ships from {open.delivery.shippingAddress ? 'St. Louis, MO 63125' : ''} · Calculated shipping <span className="text-[#A52443] font-semibold">${(open.totals?.shipping || 0).toFixed(2)}</span>
+                        </div>
+                      </div>
+                    )}
+                    {open.delivery?.needsPickup && (
+                      <div className="nz-glass rounded-xl p-4">
+                        <div className="text-xs uppercase tracking-widest text-white/50 mb-3 inline-flex items-center gap-1.5">📍 Local pickup</div>
+                        <div className="text-sm text-white/85">
+                          Method: <span className="font-semibold uppercase">{open.delivery.pickupMethod === 'meetup' ? 'Meet Up' : 'Porch Pickup'}</span>
+                        </div>
+                        {open.delivery.pickupNote && (
+                          <div className="mt-2 text-xs text-white/70 italic border-t border-white/5 pt-2">Note: {open.delivery.pickupNote}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Items */}
                 <div>
                   <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Items</div>
@@ -214,7 +249,12 @@ export default function OrdersClient({ initialOrders }) {
                       const fLayers = it.frontLayers || (it.mockupMethod === 'upload' ? [] : (it.layers || []))
                       const bLayers = it.backLayers || []
                       const hasStudio = fLayers.length > 0 || bLayers.length > 0
-                      const hasUpload = !!it.uploadedMockup?.url
+                      // Multi-file uploaded mockups (Social Media Order or plain upload). Fall back to legacy single-file.
+                      const uploadedMockups = it.uploadedMockups && it.uploadedMockups.length > 0
+                        ? it.uploadedMockups
+                        : (it.uploadedMockup ? [it.uploadedMockup] : [])
+                      const hasUpload = uploadedMockups.length > 0
+                      const isSocial = !!it.socialMediaOrder || it.mockupMethod === 'social'
                       // Prefer new URL fields; fall back to legacy dataUrl fields for older cart items.
                       const frontMockup = it.studioFrontMockupUrl || it.studioFrontMockup || null
                       const backMockup  = it.studioBackMockupUrl  || it.studioBackMockup  || null
@@ -224,10 +264,13 @@ export default function OrdersClient({ initialOrders }) {
                         <div className="flex gap-3">
                           <OrderPreview item={it} side="front"/>
                           <div className="flex-1 min-w-0">
-                            <div className="font-medium">{it.productName}</div>
+                            <div className="font-medium flex items-center gap-2">
+                              {it.productName}
+                              {isSocial && <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-[#A52443]/30 text-[#A52443] font-semibold">Social Media</span>}
+                            </div>
                             <div className="text-xs text-white/60 mt-0.5">{it.colorName} · {it.size} · {it.location} · Qty {it.quantity}</div>
                             <div className="text-xs text-white/50">{it.rush?'Rush':'Standard'} · {it.pickup?'Local pickup':'Ship'} · <span className="text-[#A52443]">
-                              {hasStudio && hasUpload ? 'Studio + Customer Mockup' : hasUpload ? 'Customer Mockup' : 'Design Studio'}
+                              {isSocial ? 'Social Media Order' : (hasStudio && hasUpload ? 'Studio + Customer Mockup' : hasUpload ? 'Customer Mockup' : 'Design Studio')}
                             </span></div>
                           </div>
                           <div className="text-right text-sm">
@@ -303,32 +346,41 @@ export default function OrdersClient({ initialOrders }) {
                           </div>
                         )}
 
-                        {/* ---------- CUSTOMER-UPLOADED MOCKUP FILE ---------- */}
+                        {/* ---------- CUSTOMER-UPLOADED MOCKUP FILE(S) ---------- */}
                         {hasUpload && (
-                          <div className="rounded-lg border border-[#7A1028]/40 bg-[#7A1028]/10 p-3">
-                            <div className="flex items-center justify-between mb-2">
-                              <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">Customer Upload</div>
-                              <DownloadPill href={it.uploadedMockup.url} filename={it.uploadedMockup.filename} label="Original file" small/>
-                            </div>
-                            <div className="flex items-start gap-3">
-                              {it.uploadedMockup.mime?.startsWith('image/') ? (
-                                <a href={it.uploadedMockup.url} target="_blank" rel="noopener noreferrer" className="flex-shrink-0">
-                                  <img src={it.uploadedMockup.url} className="w-20 h-20 rounded object-contain bg-black/40 hover:opacity-90 transition" alt=""/>
-                                </a>
-                              ) : (
-                                <a href={it.uploadedMockup.url} target="_blank" rel="noopener noreferrer" className="flex-shrink-0 w-20 h-20 rounded bg-[#7A1028]/25 flex items-center justify-center text-[#A52443] text-xs font-semibold hover:bg-[#7A1028]/40">PDF</a>
-                              )}
-                              <div className="min-w-0 flex-1">
-                                <div className="text-[11px] font-semibold text-white truncate">{it.uploadedMockup.filename}</div>
-                                <div className="text-[10px] text-white/50">
-                                  {Math.round((it.uploadedMockup.bytes||0)/1024)} KB
-                                  {it.uploadedMockup.confirmedAt && ` · confirmed ${new Date(it.uploadedMockup.confirmedAt).toLocaleDateString()}`}
-                                </div>
-                                {it.uploadedMockup.notes && (
-                                  <div className="mt-1.5 text-[10px] text-white/70 italic">Notes: {it.uploadedMockup.notes}</div>
-                                )}
+                          <div className="rounded-lg border border-[#7A1028]/40 bg-[#7A1028]/10 p-3 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">
+                                {isSocial ? 'Social Media Order · Uploaded files' : 'Customer Upload'} ({uploadedMockups.length})
                               </div>
                             </div>
+                            {uploadedMockups.map((m, idx) => (
+                              <div key={idx} className="rounded-md border border-white/5 bg-black/20 p-2.5">
+                                <div className="flex items-start gap-3">
+                                  {m.mime?.startsWith('image/') ? (
+                                    <a href={m.url} target="_blank" rel="noopener noreferrer" className="flex-shrink-0">
+                                      <img src={m.url} className="w-16 h-16 rounded object-contain bg-black/40 hover:opacity-90 transition" alt=""/>
+                                    </a>
+                                  ) : (
+                                    <a href={m.url} target="_blank" rel="noopener noreferrer" className="flex-shrink-0 w-16 h-16 rounded bg-[#7A1028]/25 flex items-center justify-center text-[#A52443] text-xs font-semibold hover:bg-[#7A1028]/40">PDF</a>
+                                  )}
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-[11px] font-semibold text-white truncate">{m.filename}</div>
+                                    <div className="text-[10px] text-white/50">
+                                      {Math.round((m.bytes||0)/1024)} KB
+                                      {m.confirmedAt && ` · confirmed ${new Date(m.confirmedAt).toLocaleDateString()}`}
+                                    </div>
+                                    <div className="mt-1 flex gap-1.5">
+                                      <DownloadPill href={m.url} filename={m.filename} label="Download" small/>
+                                      <a href={m.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 hover:bg-white/10 text-white/70 hover:text-white transition px-2 py-0.5 text-[10px]">Preview ↗</a>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                            {(it.uploadNotes || it.uploadedMockup?.notes) && (
+                              <div className="text-[10px] text-white/70 italic border-t border-white/5 pt-1.5">Notes: {it.uploadNotes || it.uploadedMockup?.notes}</div>
+                            )}
                           </div>
                         )}
                       </div>

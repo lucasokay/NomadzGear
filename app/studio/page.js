@@ -93,13 +93,14 @@ export default function StudioPage() {
   }, [baseProduct, dynColors, productId])
   const [colorId, setColorId] = useState(product.colors[0].id)
   const [view, setView] = useState('front')
-  // Upload Your Own Mockup flow
+  // Upload Your Own Mockup flow — supports MULTIPLE files for the Social Media Order flow.
   const [mockupMethod, setMockupMethod] = useState('studio') // 'studio' | 'upload'
-  const [uploadedMockup, setUploadedMockup] = useState(null) // { url, filename, mime, bytes }
+  const [uploadedMockups, setUploadedMockups] = useState([]) // array of { url, publicId, filename, mime, bytes }
   const [uploadNotes, setUploadNotes] = useState('')
   const [uploadConfirmed, setUploadConfirmed] = useState(false)
   const [uploadingMockup, setUploadingMockup] = useState(false)
   const [uploadError, setUploadError] = useState('')
+  const [socialMediaOrder, setSocialMediaOrder] = useState(false) // "This is a social media order — I already have my design"
   const [size, setSize] = useState(product.sizes[0])
   const [location, setLocation] = useState(product.printLocations[0])
   const [printSize, setPrintSize] = useState('small')
@@ -199,6 +200,8 @@ export default function StudioPage() {
     try { e.target.setPointerCapture?.(e.pointerId) } catch(_){}
     window.addEventListener('pointermove', onWinMove, { passive: true })
     window.addEventListener('pointerup', onWinUp)
+    window.addEventListener('pointercancel', onWinUp)
+    window.addEventListener('blur', onWinUp)
   }
   // Corner handle: uniform scale from center. corner is one of 'tl','tr','bl','br'
   const onHandlePointerDown = (e, layer, corner) => {
@@ -210,6 +213,8 @@ export default function StudioPage() {
     try { e.target.setPointerCapture?.(e.pointerId) } catch(_){}
     window.addEventListener('pointermove', onWinMove, { passive: true })
     window.addEventListener('pointerup', onWinUp)
+    window.addEventListener('pointercancel', onWinUp)
+    window.addEventListener('blur', onWinUp)
   }
   // Rotate handle: rotate around center
   const onRotateHandlePointerDown = (e, layer) => {
@@ -221,6 +226,8 @@ export default function StudioPage() {
     try { e.target.setPointerCapture?.(e.pointerId) } catch(_){}
     window.addEventListener('pointermove', onWinMove, { passive: true })
     window.addEventListener('pointerup', onWinUp)
+    window.addEventListener('pointercancel', onWinUp)
+    window.addEventListener('blur', onWinUp)
   }
   // Batch pointer events via requestAnimationFrame → smooth 60fps, no per-frame re-render storm
   const onWinMove = (e) => {
@@ -270,6 +277,8 @@ export default function StudioPage() {
     d.mode = null
     window.removeEventListener('pointermove', onWinMove)
     window.removeEventListener('pointerup', onWinUp)
+    window.removeEventListener('pointercancel', onWinUp)
+    window.removeEventListener('blur', onWinUp)
   }
 
   const placementFor = (layer) => {
@@ -526,9 +535,9 @@ export default function StudioPage() {
     // BOTH the Design Studio work AND any uploaded mockup are saved into the SAME cart item.
     // Nothing is replaced — the admin will see every artifact separately.
     const hasStudioWork = frontLayers.length > 0 || backLayers.length > 0
-    const hasUpload = !!uploadedMockup?.url
+    const hasUpload = uploadedMockups.length > 0
     if (!hasStudioWork && !hasUpload) { alert('Please add at least one design in the Studio or upload a mockup.'); return }
-    if (hasUpload && !uploadConfirmed) { alert('Please confirm the placement checkbox for the uploaded mockup.'); return }
+    if (hasUpload && !uploadConfirmed) { alert('Please confirm the placement checkbox for the uploaded mockup(s).'); return }
 
     setSaving(true)
     try {
@@ -539,21 +548,21 @@ export default function StudioPage() {
       const cartItem = {
         productId, productName: product.name, colorId, colorHex: color.hex, colorName: color.name,
         size, location, printSize, quantity, rush, pickup, locations, quote,
-        // "mockupMethod" now indicates the PRIMARY intent for legacy display, but ALL artifacts are attached below.
-        mockupMethod: hasStudioWork && hasUpload ? 'both' : (hasUpload ? 'upload' : 'studio'),
-        // Legacy single-array "layers" = the front side (kept for backward compat with admin preview).
+        mockupMethod: socialMediaOrder ? 'social' : (hasStudioWork && hasUpload ? 'both' : (hasUpload ? 'upload' : 'studio')),
+        socialMediaOrder,
         layers: bundle.compressedFront,
-        // NEW: full per-side artifacts.
         frontLayers: bundle.compressedFront,
         backLayers: bundle.compressedBack,
-        studioFrontMockupUrl: bundle.studioFrontMockupUrl,  // Cloudinary URL (or dataUrl fallback) — front photo + designs
-        studioBackMockupUrl:  bundle.studioBackMockupUrl,   // Cloudinary URL (or dataUrl fallback) — back  photo + designs
-        // Customer upload (if any) — always preserved alongside the Studio work.
-        uploadedMockup: hasUpload ? { ...uploadedMockup, notes: uploadNotes, confirmedAt: new Date().toISOString() } : null,
+        studioFrontMockupUrl: bundle.studioFrontMockupUrl,
+        studioBackMockupUrl:  bundle.studioBackMockupUrl,
+        // Multi-file customer mockups. Also keep the legacy single field for older admin/checkout code paths.
+        uploadedMockups: hasUpload ? uploadedMockups.map(m => ({ ...m, confirmedAt: new Date().toISOString() })) : [],
+        uploadedMockup: hasUpload ? { ...uploadedMockups[0], notes: uploadNotes, confirmedAt: new Date().toISOString() } : null,
+        uploadNotes: uploadNotes || null,
       }
       addToCart(cartItem)
       setAddedToCart(true)
-      try { localStorage.removeItem(DRAFT_KEY) } catch {} // clear draft after successful add-to-cart
+      try { localStorage.removeItem(DRAFT_KEY) } catch {}
       setTimeout(() => setAddedToCart(false), 2200)
     } catch (e) {
       console.error(e); alert('Something went wrong preparing your item. Please try again.')
@@ -624,7 +633,20 @@ export default function StudioPage() {
             <div className="relative h-[600px] md:h-[760px] lg:h-[820px] rounded-2xl overflow-hidden"
               style={{background:'radial-gradient(ellipse at center, rgba(255,255,255,0.04), rgba(0,0,0,0.35))'}}
               onDragOver={(e)=>e.preventDefault()} onDrop={onDrop}
-              onWheel={(e)=>{ if (active) { e.preventDefault(); updateActive(l=>({ scale: Math.min(1.4, Math.max(0.08, l.scale + (e.deltaY < 0 ? 0.05 : -0.05))) })) } }}>
+              onClick={(e) => {
+                // Empty-area click deselects the active layer.
+                // Ignore clicks that bubbled from layer/handle interactions (they call stopPropagation).
+                if (e.target === e.currentTarget && activeId) setActiveId(null)
+              }}
+              onWheel={(e)=>{
+                // Wheel scales the design ONLY when the customer holds Alt or Ctrl / Cmd.
+                // Prevents accidental scaling when the customer scrolls the page over the studio area
+                // (this was reported as the "design stuck to cursor" bug).
+                if (!active) return
+                if (!(e.altKey || e.ctrlKey || e.metaKey)) return
+                e.preventDefault()
+                updateActive(l => ({ scale: Math.min(1.4, Math.max(0.08, l.scale + (e.deltaY < 0 ? 0.05 : -0.05))) }))
+              }}>
               <ProductMockup ref={svgRef} productId={productId} color={color.hex} view={view} photoUrl={view === 'back' ? color.backImageUrl : color.frontImageUrl} showPrintArea={layers.length > 0}>
                 {layers.map(l => {
                   if (l.visible === false) return null
@@ -871,7 +893,7 @@ export default function StudioPage() {
                 {quote.discountPct > 0 && (<><div>Quantity discount</div><div className="text-right text-[#A52443]">−{Math.round(quote.discountPct*100)}%</div></>)}
               </div>
               <div className="mt-5 flex gap-2">
-                <button onClick={handleAddToCart} disabled={saving || ((frontLayers.length + backLayers.length) === 0 && !uploadedMockup) || (uploadedMockup && !uploadConfirmed)} className="flex-1 nz-orange-btn py-3 rounded-full inline-flex items-center justify-center gap-2 disabled:opacity-50">
+                <button onClick={handleAddToCart} disabled={saving || ((frontLayers.length + backLayers.length) === 0 && uploadedMockups.length === 0) || (uploadedMockups.length > 0 && !uploadConfirmed)} className="flex-1 nz-orange-btn py-3 rounded-full inline-flex items-center justify-center gap-2 disabled:opacity-50">
                   {addedToCart ? (<><Check className="w-4 h-4"/> Added</>) : saving ? (<><Loader2 className="w-4 h-4 animate-spin"/> Adding…</>) : (<><ShoppingBag className="w-4 h-4"/> Add to Cart</>)}
                 </button>
                 <button onClick={saveQuote} disabled={saving} className="nz-ghost-btn px-4 py-3 rounded-full inline-flex items-center gap-2" title="Save as quote">
@@ -889,52 +911,69 @@ export default function StudioPage() {
                 </div>
                 {mockupMethod === 'upload' && (
                   <div className="space-y-2">
-                    {!uploadedMockup ? (
-                      <label className="block relative rounded-xl border border-dashed border-white/20 bg-black/40 hover:border-[#A52443] p-4 text-center cursor-pointer transition">
-                        {uploadingMockup ? (
-                          <div className="inline-flex items-center gap-2 text-sm text-white/70"><Loader2 className="w-4 h-4 animate-spin"/> Uploading…</div>
-                        ) : (
-                          <div className="text-xs text-white/70">
-                            <div className="text-[#A52443] font-semibold text-sm">Click to upload your finished mockup</div>
-                            <div className="mt-1 text-[10px] text-white/40">PNG, JPG, WEBP, PDF · max 15MB</div>
-                          </div>
-                        )}
-                        <input type="file" accept="image/*,application/pdf" className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploadingMockup} onChange={async (e) => {
-                          const f = e.target.files?.[0]; if (!f) return
-                          if (f.size > 15 * 1024 * 1024) { setUploadError('File too large (max 15MB).'); return }
-                          setUploadError(''); setUploadingMockup(true)
-                          try {
+                    {/* Social Media Order flag — tells the admin the design was pre-approved via Instagram/DM etc. */}
+                    <label className="flex items-start gap-2 p-2.5 rounded-lg border border-white/10 bg-black/30 cursor-pointer text-[11px] text-white/80 hover:bg-black/40">
+                      <input type="checkbox" checked={socialMediaOrder} onChange={e => setSocialMediaOrder(e.target.checked)} className="mt-0.5 accent-[#A52443]"/>
+                      <span>
+                        <span className="text-[#A52443] font-semibold">Social Media Order</span> — my design was already approved via Instagram, Facebook or DM. Skip the studio and use my uploaded files as-is.
+                      </span>
+                    </label>
+
+                    {/* Multi-file upload dropzone */}
+                    <label className="block relative rounded-xl border border-dashed border-white/20 bg-black/40 hover:border-[#A52443] p-4 text-center cursor-pointer transition">
+                      {uploadingMockup ? (
+                        <div className="inline-flex items-center gap-2 text-sm text-white/70"><Loader2 className="w-4 h-4 animate-spin"/> Uploading…</div>
+                      ) : (
+                        <div className="text-xs text-white/70">
+                          <div className="text-[#A52443] font-semibold text-sm">Click to upload {uploadedMockups.length > 0 ? 'more files' : 'your finished mockup(s)'}</div>
+                          <div className="mt-1 text-[10px] text-white/40">PNG, JPG, WEBP, PDF · max 15MB each · multiple files allowed</div>
+                        </div>
+                      )}
+                      <input type="file" multiple accept="image/*,application/pdf" className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploadingMockup} onChange={async (e) => {
+                        const files = Array.from(e.target.files || []); e.target.value = ''
+                        if (!files.length) return
+                        setUploadError(''); setUploadingMockup(true)
+                        try {
+                          for (const f of files) {
+                            if (f.size > 15 * 1024 * 1024) { setUploadError(`${f.name}: file too large (max 15MB)`); continue }
                             const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f) })
                             const rsp = await fetch('/api/upload-mockup', { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify({ dataUrl }) })
                             const j = await rsp.json()
-                            if (!rsp.ok) throw new Error(j.error || 'Upload failed')
-                            setUploadedMockup({ url: j.url, publicId: j.publicId, filename: f.name, mime: f.type, bytes: f.size })
-                          } catch (err) { setUploadError(err.message) }
-                          setUploadingMockup(false)
-                        }}/>
-                      </label>
-                    ) : (
-                      <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-                        <div className="flex items-start gap-3">
-                          {uploadedMockup.mime?.startsWith('image/') ? (
-                            <img src={uploadedMockup.url} alt="" className="w-16 h-16 rounded-lg object-cover bg-black/50"/>
-                          ) : (
-                            <div className="w-16 h-16 rounded-lg bg-[#7A1028]/20 flex items-center justify-center text-[#A52443] text-xs font-semibold">PDF</div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-medium truncate">{uploadedMockup.filename}</div>
-                            <div className="text-[10px] text-white/40">{(uploadedMockup.bytes/1024).toFixed(0)} KB</div>
-                            <button onClick={() => { setUploadedMockup(null); setUploadConfirmed(false) }} className="mt-1 text-[10px] text-red-400 hover:underline">Remove</button>
+                            if (!rsp.ok) { setUploadError(j.error || 'Upload failed'); continue }
+                            setUploadedMockups(prev => [...prev, { url: j.url, publicId: j.publicId, filename: f.name, mime: f.type, bytes: f.size }])
+                          }
+                        } finally { setUploadingMockup(false) }
+                      }}/>
+                    </label>
+
+                    {/* Uploaded file list */}
+                    {uploadedMockups.length > 0 && (
+                      <div className="space-y-2 max-h-64 overflow-y-auto">
+                        {uploadedMockups.map((m, idx) => (
+                          <div key={idx} className="rounded-xl border border-white/10 bg-black/30 p-2.5 flex items-center gap-3">
+                            {m.mime?.startsWith('image/') ? (
+                              <img src={m.url} alt="" className="w-12 h-12 rounded object-cover bg-black/50 flex-shrink-0"/>
+                            ) : (
+                              <div className="w-12 h-12 rounded bg-[#7A1028]/20 flex items-center justify-center text-[#A52443] text-[10px] font-semibold flex-shrink-0">PDF</div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-medium truncate">{m.filename}</div>
+                              <div className="text-[10px] text-white/40">{(m.bytes/1024).toFixed(0)} KB</div>
+                            </div>
+                            <button onClick={() => setUploadedMockups(prev => prev.filter((_, i) => i !== idx))} className="text-red-400 hover:text-red-300 text-xs p-1" aria-label="Remove file">×</button>
                           </div>
-                        </div>
+                        ))}
                       </div>
                     )}
+
                     {uploadError && <div className="text-[11px] text-red-400">{uploadError}</div>}
-                    <textarea value={uploadNotes} onChange={e => setUploadNotes(e.target.value)} placeholder="Notes (placement, size, colors)…" rows={2} className="w-full bg-black/50 border border-white/15 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
-                    <label className="flex items-start gap-2 text-[11px] text-white/70 cursor-pointer">
-                      <input type="checkbox" checked={uploadConfirmed} onChange={e => setUploadConfirmed(e.target.checked)} className="mt-0.5 accent-[#A52443]"/>
-                      <span>I confirm that the uploaded mockup represents the placement, size and design I want for my order.</span>
-                    </label>
+                    <textarea value={uploadNotes} onChange={e => setUploadNotes(e.target.value)} placeholder={socialMediaOrder ? 'Order notes: reference the DM thread, placement, deadline…' : 'Notes (placement, size, colors)…'} rows={2} className="w-full bg-black/50 border border-white/15 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
+                    {uploadedMockups.length > 0 && (
+                      <label className="flex items-start gap-2 text-[11px] text-white/70 cursor-pointer">
+                        <input type="checkbox" checked={uploadConfirmed} onChange={e => setUploadConfirmed(e.target.checked)} className="mt-0.5 accent-[#A52443]"/>
+                        <span>I confirm that the uploaded mockup(s) represent the placement, size and design I want for my order.</span>
+                      </label>
+                    )}
                   </div>
                 )}
               </div>
