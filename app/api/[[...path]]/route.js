@@ -820,7 +820,56 @@ async function handleRoute(request, { params }) {
       }
     }
 
-    // ----- Admin: unified recipient search (registered + guest orders + quotes + contact forms) -----
+    // ----- Nomadz AI Designer (Gemini text · free tier) -----
+    // Rate-limited chat that helps customers refine design ideas, suggest slogans/palettes,
+    // and analyze uploaded reference images (multimodal vision). Image GENERATION is NOT free
+    // on Gemini, so this endpoint intentionally offers TEXT + VISION only.
+    if (route === '/ai-designer/chat' && method === 'POST') {
+      const body = await request.json()
+      const sessionId = String(body.sessionId || '').trim()
+      const userMessage = String(body.message || '').trim().slice(0, 2000)
+      const history = Array.isArray(body.history) ? body.history.slice(-10) : []
+      const imageBase64 = body.imageBase64 ? String(body.imageBase64).slice(0, 6_000_000) : null
+      const imageMime = body.imageMime || 'image/png'
+      if (!sessionId) return handleCORS(NextResponse.json({ error: 'Missing session id' }, { status: 400 }))
+      if (!userMessage && !imageBase64) return handleCORS(NextResponse.json({ error: 'Message or image required' }, { status: 400 }))
+      // Per-session daily limit (free-tier friendly)
+      const dayKey = new Date().toISOString().slice(0, 10)
+      const usage = await db.collection('ai_usage').findOne({ sessionId, day: dayKey }) || { count: 0 }
+      const settings = await db.collection('settings').findOne({ id: 'main' }) || {}
+      const dailyLimit = Number(settings.aiDesignerDailyLimit || 20)
+      if (usage.count >= dailyLimit) {
+        return handleCORS(NextResponse.json({
+          error: `Nomadz AI Designer has reached today's free creation limit (${dailyLimit}). Please try again tomorrow or continue in the Studio.`,
+          limitReached: true,
+        }, { status: 429 }))
+      }
+      try {
+        const system = `You are Nomadz Gear's AI Designer — a friendly, expert designer for a custom apparel brand based in St. Louis, MO. You help customers plan T-shirt, tote bag, wallet, and DTF-transfer designs.
+Rules:
+1. Give VISUAL DESIGN advice: layout, typography, colors, composition, print-ready checklist.
+2. Suggest slogans, taglines, and prompt refinements.
+3. If the user uploads an image, describe it and give specific feedback on how it will print (contrast, resolution, transparent background, edges).
+4. When helpful, propose a next step (e.g. "Open the Studio and I'll tell you where to place this design").
+5. NEVER claim you can generate a printable PNG for them right now — you cannot generate images. Suggest they upload their own artwork or use the Studio.
+6. Keep answers concise, friendly, and actionable. Max ~200 words unless the user asks for detail.`
+        const result = await geminiChat({ system, history, message: userMessage, imageBase64, imageMime })
+        await db.collection('ai_usage').updateOne(
+          { sessionId, day: dayKey },
+          { $inc: { count: 1 }, $set: { lastAt: new Date().toISOString() } },
+          { upsert: true }
+        )
+        return handleCORS(NextResponse.json({
+          reply: result.text || 'I got that — could you tell me a bit more about what you\'re looking for?',
+          usage: { used: (usage.count || 0) + 1, limit: dailyLimit },
+        }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({
+          error: 'The AI Designer is temporarily unavailable — please try again shortly or continue in the Studio.',
+          detail: e.message,
+        }, { status: 502 }))
+      }
+    }
     // (Item 13) Returns a de-duplicated, labeled list of contactable customers.
     if (route === '/admin/recipients/search' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))

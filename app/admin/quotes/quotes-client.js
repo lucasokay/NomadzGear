@@ -1,0 +1,255 @@
+'use client'
+import { useEffect, useMemo, useState } from 'react'
+import { FileText, Plus, Send, Loader2, Check, X, Paperclip, Upload, Eye, DollarSign, Calendar, Trash2 } from 'lucide-react'
+
+export default function QuotesClient() {
+  const [quotes, setQuotes] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [creating, setCreating] = useState(false)
+  const [preview, setPreview] = useState(null)
+
+  const load = async () => {
+    setLoading(true)
+    const r = await fetch('/api/admin/quotes', { cache: 'no-store' })
+    if (r.ok) { const j = await r.json(); setQuotes(j.quotes || []) }
+    setLoading(false)
+  }
+  useEffect(() => { load() }, [])
+
+  return (
+    <div>
+      <div className="mb-6 flex items-start justify-between flex-wrap gap-3">
+        <div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Quotes</div>
+          <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Customer quotes</h1>
+          <p className="text-white/50 text-sm mt-1">Send branded quotes to any customer — registered or not.</p>
+        </div>
+        <button onClick={()=>setCreating(true)} className="nz-orange-btn px-5 py-2.5 rounded-full inline-flex items-center gap-2 text-sm">
+          <Plus className="w-4 h-4"/>Create quote
+        </button>
+      </div>
+
+      <div className="nz-card overflow-hidden">
+        <div className="grid grid-cols-[1fr_1fr_100px_120px_100px_60px] gap-3 px-4 py-2.5 text-[10px] uppercase tracking-widest text-white/50 border-b border-white/5 bg-white/[0.02]">
+          <div>Code · Customer</div><div>Items</div><div>Total</div><div>Sent</div><div>Status</div><div></div>
+        </div>
+        {loading ? <div className="p-8 text-center text-white/50"><Loader2 className="w-4 h-4 animate-spin inline mr-1"/>Loading…</div>
+          : quotes.length === 0 ? <div className="p-8 text-center text-white/40 text-sm">No quotes yet. Click <b>Create quote</b> to send one.</div>
+          : <div className="divide-y divide-white/5 max-h-[600px] overflow-y-auto">
+            {quotes.map(q => (
+              <button key={q.id} onClick={()=>setPreview(q)} className="w-full grid grid-cols-[1fr_1fr_100px_120px_100px_60px] gap-3 px-4 py-3 items-center text-left hover:bg-white/5 transition">
+                <div className="min-w-0">
+                  <div className="font-semibold text-sm text-[#A52443]">{q.code}</div>
+                  <div className="text-xs text-white/70 truncate">{q.customerName} · {q.customerEmail}</div>
+                </div>
+                <div className="text-xs text-white/60 truncate">{q.items?.length || 0} item{q.items?.length !== 1 ? 's' : ''}: {q.items?.map(i => i.name).join(' · ').slice(0, 80)}…</div>
+                <div className="text-sm font-semibold nz-orange-text">${(q.totals?.total || 0).toFixed(2)}</div>
+                <div className="text-xs text-white/50">{new Date(q.createdAt).toLocaleDateString()}</div>
+                <div>
+                  <span className={`text-[10px] uppercase tracking-widest px-2 py-0.5 rounded-full ${q.status === 'sent' ? 'bg-emerald-500/20 text-emerald-300' : q.status === 'accepted' ? 'bg-teal-500/20 text-teal-300' : q.status === 'declined' ? 'bg-red-500/20 text-red-300' : 'bg-white/10 text-white/70'}`}>{q.status}</span>
+                </div>
+                <Eye className="w-4 h-4 text-white/40"/>
+              </button>
+            ))}
+          </div>}
+      </div>
+
+      {creating && <CreateQuoteModal onClose={()=>setCreating(false)} onCreated={()=>{ setCreating(false); load() }}/>}
+      {preview && <PreviewQuoteModal quote={preview} onClose={()=>setPreview(null)}/>}
+    </div>
+  )
+}
+
+function CreateQuoteModal({ onClose, onCreated }) {
+  const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState('')
+  const [items, setItems] = useState([{ name: '', qty: 1, price: 0 }])
+  const [discount, setDiscount] = useState(0), [shipping, setShipping] = useState(0)
+  const [note, setNote] = useState(''), [adminNote, setAdminNote] = useState('')
+  const [expiresAt, setExpiresAt] = useState('')
+  const [attachments, setAttachments] = useState([])
+  const [uploading, setUploading] = useState(false)
+  const [sendNow, setSendNow] = useState(true)
+  const [busy, setBusy] = useState(false), [err, setErr] = useState('')
+
+  const totals = useMemo(() => {
+    const subtotal = items.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.price) || 0), 0)
+    const total = Math.max(0, subtotal - (Number(discount) || 0) + (Number(shipping) || 0))
+    return { subtotal: +subtotal.toFixed(2), discount: +Number(discount || 0).toFixed(2), shipping: +Number(shipping || 0).toFixed(2), total: +total.toFixed(2) }
+  }, [items, discount, shipping])
+
+  const updateItem = (i, patch) => setItems(prev => prev.map((it, idx) => idx === i ? { ...it, ...patch } : it))
+  const removeItem = (i) => setItems(prev => prev.filter((_, idx) => idx !== i))
+
+  const uploadAtt = async (files) => {
+    setUploading(true)
+    try {
+      for (const f of files) {
+        if (f.size > 15 * 1024 * 1024) { setErr(`${f.name}: too large`); continue }
+        const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f) })
+        const rsp = await fetch('/api/upload-mockup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl }) })
+        const j = await rsp.json()
+        if (!rsp.ok) { setErr(j.error || 'Upload failed'); continue }
+        setAttachments(prev => [...prev, { url: j.url, filename: f.name, mime: f.type, bytes: f.size }])
+      }
+    } finally { setUploading(false) }
+  }
+
+  const submit = async () => {
+    if (!name.trim() || !email.trim() || items.length === 0) { setErr('Name, email and at least one item are required.'); return }
+    setBusy(true); setErr('')
+    try {
+      const r = await fetch('/api/admin/quotes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customerName: name, customerEmail: email, customerPhone: phone, items, totals, expiresAt: expiresAt || null, note, adminNote, attachments, sendNow })
+      })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      onCreated()
+    } catch (e) { setErr(e.message) }
+    setBusy(false)
+  }
+
+  return (
+    <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm p-4 overflow-y-auto flex items-start justify-center">
+      <div className="nz-card w-full max-w-3xl my-6">
+        <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between">
+          <div className="text-sm font-semibold inline-flex items-center gap-2"><FileText className="w-4 h-4 text-[#A52443]"/>New quote</div>
+          <button onClick={onClose} className="p-1 text-white/50 hover:text-white"><X className="w-4 h-4"/></button>
+        </div>
+        <div className="p-5 space-y-4">
+          <div className="grid sm:grid-cols-3 gap-2">
+            <input value={name} onChange={e=>setName(e.target.value)} placeholder="Customer name *" className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+            <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email *" type="email" className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+            <input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone (optional)" className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+          </div>
+
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Line items</div>
+            <div className="space-y-2">
+              {items.map((it, i) => (
+                <div key={i} className="grid grid-cols-[1fr_80px_100px_30px] gap-2">
+                  <input value={it.name} onChange={e=>updateItem(i, { name: e.target.value })} placeholder="Item name (e.g. Custom T-Shirt · Black · L)" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+                  <input type="number" min={1} value={it.qty} onChange={e=>updateItem(i, { qty: e.target.value })} placeholder="Qty" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+                  <input type="number" step="0.01" value={it.price} onChange={e=>updateItem(i, { price: e.target.value })} placeholder="Price" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+                  <button onClick={()=>removeItem(i)} disabled={items.length === 1} className="text-red-400/70 hover:text-red-400 disabled:opacity-30"><Trash2 className="w-3.5 h-3.5"/></button>
+                </div>
+              ))}
+              <button onClick={()=>setItems(prev => [...prev, { name:'', qty:1, price:0 }])} className="text-xs text-[#A52443] hover:underline"><Plus className="w-3 h-3 inline"/> Add line</button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Discount</div>
+              <input type="number" step="0.01" value={discount} onChange={e=>setDiscount(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Shipping</div>
+              <input type="number" step="0.01" value={shipping} onChange={e=>setShipping(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1 inline-flex items-center gap-1"><Calendar className="w-3 h-3"/>Expires</div>
+              <input type="date" value={expiresAt} onChange={e=>setExpiresAt(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+            </div>
+            <div className="flex items-end gap-2 pb-1">
+              <label className="inline-flex items-center gap-2 text-xs text-white/70 cursor-pointer">
+                <input type="checkbox" checked={sendNow} onChange={e=>setSendNow(e.target.checked)} className="accent-[#7A1028]"/>
+                Send email immediately
+              </label>
+            </div>
+          </div>
+
+          <textarea rows={2} value={note} onChange={e=>setNote(e.target.value)} placeholder="Customer-facing note (rendered inside the email)" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
+          <textarea rows={2} value={adminNote} onChange={e=>setAdminNote(e.target.value)} placeholder="Internal admin note (never sent to customer)" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
+
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1 inline-flex items-center gap-1"><Paperclip className="w-3 h-3"/>Attachments ({attachments.length})</div>
+            <label className="block rounded-lg border border-dashed border-white/15 hover:border-[#A52443] bg-black/20 p-3 text-center cursor-pointer text-xs text-white/60 transition relative">
+              {uploading ? <><Loader2 className="w-3 h-3 animate-spin inline"/> Uploading…</> : <><Upload className="w-3 h-3 inline"/> Attach mockups / files</>}
+              <input type="file" multiple accept="image/*,application/pdf,image/svg+xml" className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploading} onChange={e=>{ uploadAtt(Array.from(e.target.files||[])); e.target.value='' }}/>
+            </label>
+            {attachments.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {attachments.map((a, i) => (
+                  <span key={i} className="inline-flex items-center gap-1 text-[10px] bg-white/5 border border-white/10 rounded px-2 py-1">
+                    <Paperclip className="w-2.5 h-2.5 text-[#A52443]"/>{a.filename}
+                    <button onClick={()=>setAttachments(prev => prev.filter((_, idx) => idx !== i))}><X className="w-2.5 h-2.5"/></button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-white/5 pt-3 grid grid-cols-2 gap-4">
+            <div className="text-sm text-white/70 space-y-0.5">
+              <div>Subtotal: <span className="text-white">${totals.subtotal.toFixed(2)}</span></div>
+              {totals.discount > 0 && <div className="text-[#A52443]">Discount: −${totals.discount.toFixed(2)}</div>}
+              {totals.shipping > 0 && <div>Shipping: ${totals.shipping.toFixed(2)}</div>}
+              <div className="text-lg font-bold nz-orange-text inline-flex items-center gap-1"><DollarSign className="w-4 h-4"/>{totals.total.toFixed(2)}</div>
+            </div>
+            <div className="flex items-end justify-end">
+              {err && <div className="text-xs text-red-400 mr-3 self-center">{err}</div>}
+              <button onClick={submit} disabled={busy} className="nz-orange-btn px-5 py-2.5 rounded-full inline-flex items-center gap-2 text-sm">
+                {busy ? <><Loader2 className="w-4 h-4 animate-spin"/>Creating…</> : <><Send className="w-4 h-4"/>{sendNow ? 'Create & email' : 'Save as draft'}</>}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function PreviewQuoteModal({ quote, onClose }) {
+  const site = typeof window !== 'undefined' ? window.location.origin : ''
+  return (
+    <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm p-4 overflow-y-auto flex items-start justify-center">
+      <div className="nz-card w-full max-w-2xl my-6">
+        <div className="px-5 py-3 border-b border-white/10 flex items-center justify-between">
+          <div className="text-sm font-semibold">Quote {quote.code} · Preview</div>
+          <button onClick={onClose} className="p-1 text-white/50 hover:text-white"><X className="w-4 h-4"/></button>
+        </div>
+        <div className="p-5 space-y-3">
+          <div className="rounded-xl bg-gradient-to-br from-[#0a0a0a] to-[#1a1a1a] p-5 text-white">
+            <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-bold">Quote</div>
+            <div className="text-3xl font-extrabold tracking-wider">{quote.code}</div>
+            <div className="text-xs text-white/60 mt-1">To: {quote.customerName} · {quote.customerEmail}</div>
+            {quote.expiresAt && <div className="text-xs text-white/60">Valid until {new Date(quote.expiresAt).toLocaleDateString()}</div>}
+          </div>
+          <table className="w-full text-sm">
+            <thead className="border-b border-white/10 text-white/50 text-xs uppercase">
+              <tr><th className="text-left py-2">Item</th><th className="text-right">Qty</th><th className="text-right">Price</th></tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {quote.items?.map((it, i) => (
+                <tr key={i}><td className="py-2">{it.name}</td><td className="text-right">{it.qty}</td><td className="text-right">${Number(it.price).toFixed(2)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="border-t border-white/10 pt-3 space-y-1 text-sm">
+            <div className="flex justify-between"><span className="text-white/60">Subtotal</span><span>${(quote.totals?.subtotal || 0).toFixed(2)}</span></div>
+            {quote.totals?.discount > 0 && <div className="flex justify-between text-[#A52443]"><span>Discount</span><span>−${quote.totals.discount.toFixed(2)}</span></div>}
+            {quote.totals?.shipping > 0 && <div className="flex justify-between"><span className="text-white/60">Shipping</span><span>${quote.totals.shipping.toFixed(2)}</span></div>}
+            <div className="flex justify-between font-bold text-lg border-t border-white/10 pt-2"><span>Total</span><span className="nz-orange-text">${(quote.totals?.total || 0).toFixed(2)}</span></div>
+          </div>
+          {quote.note && <div className="p-3 rounded-lg border-l-4 border-[#A52443] bg-white/[0.03] text-sm text-white/80">{quote.note}</div>}
+          {quote.attachments?.length > 0 && (
+            <div className="p-3 rounded-lg bg-white/[0.03]">
+              <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold mb-1.5">Attachments</div>
+              <div className="space-y-1">{quote.attachments.map((a, i) => <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" className="block text-xs text-[#A52443] hover:underline">↓ {a.filename}</a>)}</div>
+            </div>
+          )}
+          {quote.adminNote && <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300"><b>Admin note (not visible to customer):</b> {quote.adminNote}</div>}
+          {quote.lastEmailStatus && (
+            <div className="text-xs text-white/50">
+              {quote.lastEmailStatus.sent ? <span className="text-teal-300"><Check className="w-3 h-3 inline"/> Email sent {quote.lastEmailedAt && `on ${new Date(quote.lastEmailedAt).toLocaleString()}`}</span> : <span className="text-red-400">Email failed: {quote.lastEmailStatus.error}</span>}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

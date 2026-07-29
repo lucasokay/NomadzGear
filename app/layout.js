@@ -4,6 +4,7 @@ import { Inter, Bebas_Neue } from 'next/font/google'
 import ChatGate from '@/components/nz/chat-gate'
 import MusicGate from '@/components/nz/music-gate'
 import ThemeToggle from '@/components/nz/theme-toggle'
+import AiDesigner from '@/components/nz/ai-designer'
 
 const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--font-inter' })
 const bebas = Bebas_Neue({ subsets: ['latin'], weight: '400', display: 'swap', variable: '--font-bebas' })
@@ -67,6 +68,7 @@ export default function RootLayout({ children }) {
         <ChatGate/>
         <MusicGate/>
         <ThemeToggle/>
+        <AiDesigner/>
       </body>
     </html>
   )
