@@ -107,7 +107,15 @@ export default function StudioPage() {
   const [quantity, setQuantity] = useState(1)
   const [rush, setRush] = useState(false)
   const [pickup, setPickup] = useState(true)
-  const [locations, setLocations] = useState(1)  // number of print locations (+$2 each additional)
+  const [locations, setLocations] = useState(1)  // number of print locations (+$3 each additional)
+
+  // Auto-sync `locations` with the total number of design layers the customer has added.
+  // First design is included in the base price; every additional design adds +$3 (handled by calcQuote).
+  const totalDesignCount = frontLayers.length + backLayers.length
+  useEffect(() => {
+    const target = Math.max(1, totalDesignCount || 1)
+    if (target !== locations) setLocations(target)
+  }, [totalDesignCount]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Multi-layer artwork — SEPARATE state per side (front/back).
   // Switching sides never copies designs. Deleting/editing one side does not affect the other.
@@ -853,7 +861,7 @@ export default function StudioPage() {
 
             <div className="nz-card p-5 space-y-3">
               <label className="flex items-center justify-between cursor-pointer">
-                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Layers className="w-4 h-4 text-[#A52443]"/>Print locations</div><div className="text-xs text-white/50">Each extra location +${product.extraLocationFee ?? 2} {productId === 'tote' ? '(Front + Back)' : '(front + back etc.)'}</div></div>
+                <div><div className="text-sm font-medium inline-flex items-center gap-2"><Layers className="w-4 h-4 text-[#A52443]"/>Print locations</div><div className="text-xs text-white/50">Auto-syncs with your designs · Each extra design +${product.extraLocationFee ?? 3}</div></div>
                 <div className="flex items-center gap-2">
                   <button onClick={()=>setLocations(l=>Math.max(1, l-1))} className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 text-sm">−</button>
                   <span className="w-6 text-center font-semibold">{locations}</span>
@@ -884,11 +892,22 @@ export default function StudioPage() {
                   {quote.discountPct > 0 && <div className="text-[#A52443]">-{Math.round(quote.discountPct*100)}% qty discount</div>}
                 </div>
               </div>
+              {/* Design Counter — live breakdown of designs + additional design cost */}
+              <div className="mt-3 pt-3 border-t border-white/5">
+                <div className="text-[10px] uppercase tracking-widest text-white/40 mb-2 inline-flex items-center gap-1.5"><Layers className="w-3 h-3 text-[#A52443]"/>Design counter</div>
+                <div className="grid grid-cols-2 gap-y-1 gap-x-3 text-[11px]">
+                  <div className="text-white/60">Total designs</div><div className="text-right font-semibold text-white">{totalDesignCount || 1}</div>
+                  <div className="text-white/60">Included</div><div className="text-right text-white/70">1 (in base)</div>
+                  <div className="text-white/60">Extra designs</div><div className="text-right text-white/70">{Math.max(0, (totalDesignCount || 1) - 1)}</div>
+                  <div className="text-white/60">Additional cost</div><div className="text-right text-[#A52443] font-semibold">+${(Math.max(0, (totalDesignCount || 1) - 1) * (product.extraLocationFee ?? 3)).toFixed(2)}</div>
+                  <div className="text-white/85 pt-1 border-t border-white/5 col-span-2 flex items-center justify-between"><span className="uppercase tracking-widest text-[10px] text-white/60">Updated total</span><span className="text-sm font-semibold nz-orange-text">${quote.total.toFixed(2)}</span></div>
+                </div>
+              </div>
               {/* Price breakdown */}
               <div className="mt-3 pt-3 border-t border-white/5 text-[11px] text-white/50 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
                 <div>Base ({product.name.split(' ').slice(-1)[0]})</div><div className="text-right">${quote.basePrice.toFixed(2)}</div>
                 {quote.printFee > 0 && (<><div>{quote.printSize.split(' (')[0]} print size</div><div className="text-right">+${quote.printFee.toFixed(2)}</div></>)}
-                {quote.locFee > 0 && (<><div>{locations - 1} extra location{locations > 2 ? 's' : ''} × ${product.extraLocationFee ?? 2}</div><div className="text-right">+${quote.locFee.toFixed(2)}</div></>)}
+                {quote.locFee > 0 && (<><div>{locations - 1} extra design{locations > 2 ? 's' : ''} × ${product.extraLocationFee ?? 3}</div><div className="text-right">+${quote.locFee.toFixed(2)}</div></>)}
                 {rush && (<><div>Rush upcharge</div><div className="text-right">×1.30</div></>)}
                 {quote.discountPct > 0 && (<><div>Quantity discount</div><div className="text-right text-[#A52443]">−{Math.round(quote.discountPct*100)}%</div></>)}
               </div>

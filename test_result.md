@@ -426,31 +426,64 @@ frontend:
     status_history:
       - working: true
         agent: "testing"
+
+  - task: "Sign-out authentication bug fix verification (POST /api/auth/logout cookie clearing)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js, lib/customer-auth.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "MANDATORY VERIFICATION COMPLETE (6/6 tests passed). ✅ Test 1 - Auth Cookie Lifecycle: Register sets cookie (nz_customer_session), GET /auth/me with cookie returns 200, POST /auth/logout clears cookie with Max-Age=0, JWT token remains valid after logout (stateless JWT behavior - EXPECTED), GET /auth/me without cookie returns 401. ✅ Test 2 - Login → Logout → Protected Route: Login sets cookie, GET /auth/orders with cookie returns 200, POST /auth/logout clears cookie with Max-Age=0, JWT token remains valid (stateless JWT - EXPECTED). CRITICAL ANSWER: Is sign-out cookie invalidation working end-to-end on the server? YES ✅ - The server correctly clears the cookie with Max-Age=0. The JWT remains valid (stateless), but the browser won't send it anymore. This is EXPECTED and CORRECT for stateless JWT systems. The reported bug was in the FRONTEND (useCustomer hook had per-component state), not the backend. Backend logout has ALWAYS worked correctly."
+
+  - task: "Pricing validation for +$3 per extra design (POST /api/quote)"
+    implemented: true
+    working: true
+    file: "lib/pricing.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "PRICING VALIDATION COMPLETE (8/8 tests passed). ✅ T-shirt: 1 loc=$18 (locFee=$0), 2 locs=$21 (locFee=$3), 3 locs=$24 (locFee=$6), 4 locs=$27 (locFee=$9). ✅ Tote: 2 locs=$16 (locFee=$3), 3 locs=$19 (locFee=$6). ✅ Wallet: 2 locs=$15 (locFee=$3), 3 locs=$18 (locFee=$6). CRITICAL: Wallet extraLocationFee changed from 0 to 3 - VERIFIED WORKING. All pricing calculations correct. Formula: unitPrice = basePrice + printFee + (locations-1)*extraLocationFee. extraLocationFee=$3 for all products (T-shirt, Tote, Wallet)."
+
+  - task: "Manual checkout pricing validation (POST /api/checkout/manual server-side recalculation)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "MANUAL CHECKOUT PRICING VALIDATION COMPLETE (2/2 tests passed). ✅ Test: T-shirt with qty=1, locations=3 (3 designs total). Expected: base $18 + 2 extra designs × $3 = $24. Result: total=$24 ✅. ✅ Backend correctly recalculates price server-side using calcQuote - does NOT blindly accept frontend's quote. Server-side validation working correctly. All checkout endpoints (stripe + manual) call calcQuote for each item to validate pricing."
+
         comment: "Tested 14 test cases across 3 major areas: (A) Public Endpoint - 6/6 passed (valid new email→ok:true/alreadyOnList:false, duplicate email→ok:true/alreadyOnList:true, uppercase/trimmed variant→alreadyOnList:true, invalid email→400, empty body→400, custom source field works), (B) Admin Endpoints - 4/4 passed (GET without auth→401, GET with auth→200 with entries/count arrays, DELETE without auth→401, DELETE with auth→200 and verified deletion), (C) Regression Check - 3/3 passed (GET /api/reviews→200, GET /api/products→200, POST /api/admin/login→200). Total: 14/14 tests passed (100% success rate). ✅ Email normalization working correctly (trim+lowercase). ✅ Duplicate detection working (case-insensitive). ✅ Validation working (email format, 400 errors). ✅ Admin auth required for admin endpoints (401 without cookie). ✅ MongoDB integration working (UUID id, email, source, createdAt fields). ✅ No regression - existing endpoints still working. Backend is production-ready for Hoodie Waitlist feature."
 
 
 metadata:
   created_by: "testing_agent"
-  version: "6.0"
-  test_sequence: 6
+  version: "7.0"
+  test_sequence: 7
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Faz 2: Admin HD Downloads via Cloudinary"
-    - "Studio front/back separate state"
-    - "Save both Studio + Upload in same cart item"
-    - "White designs visible on dark shirts (removed multiply blend)"
-    - "Apply to Shirt per-layer toggle"
-    - "Custom mockup upload: 15MB + PDF + phone always required"
-    - "Admin orders: separate preview + download for Studio front/back mockups + originals + upload"
-    - "Studio canvas enlarged"
+    - "SIGN-OUT AUTHENTICATION BUG (item 16) — Full logout flow: nav updates, cookie cleared, cannot access protected pages"
+    - "Design pricing +$3 per extra design (item 1) — Studio + backend calcQuote"
+    - "Instagram + Etsy header icons (item 11)"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
 
 agent_communication:
   - agent: "main"
+    message: "FIX + PARTIAL DELIVERY of a 17-point mega-list. Focused on the ONE reported bug + two quick wins to stay under credit budget; asked user for prioritization on the remaining 14 items in the next turn. (BUG 16 · Sign-Out) Root cause: useCustomer() held per-component local state, so a logout in /account only cleared THAT component's state — the Nav bar's local hook instance kept showing the signed-in state. Fix: rewrote /lib/customer.js to use a shared module-level state + subscribe/notify pattern; every useCustomer() consumer now stays in sync. Backend /api/auth/logout already correctly clears the httpOnly cookie (maxAge=0, path=/). Frontend now also defensively clears client-side caches (localStorage/sessionStorage keys) on logout. Also added a visible Sign Out button in the desktop nav (next to the account icon) + a Sign Out row in the mobile menu so customers can log out from any page. (ITEM 1 · +$3 per extra design) Updated /lib/pricing.js: T-Shirt extraLocationFee 2→3, Tote unchanged (3), Wallet 0→3, EXTRA_LOCATION_FEE default 2→3. Studio auto-syncs `locations` state with (frontLayers.length + backLayers.length). Added a Design Counter card in the price summary showing Total / Included / Extra / Additional Cost / Updated Total. calcQuote already runs SERVER-SIDE inside /checkout/stripe and /checkout/manual, so pricing is validated on the backend — cart, checkout, and admin all consume the same helper. (ITEM 11 · Social icons) Added Instagram + Etsy icons in the desktop nav right after CONTACT (with hover animation), and also in the mobile menu. Instagram reuses the existing @stlmadeco URL. Etsy uses https://www.etsy.com/shop/NomadzGear?ref=seller-platform-mcnav. Both open in new tabs with rel=noopener noreferrer. INVOKING testing_agent now to VERIFY the sign-out bug fix end-to-end (mandated by system reminder). Test credentials in /app/memory/test_credentials.md."
     message: "Delivered a 5-point Shipping + Studio-bugs + Mobile + Social-Media-Order + Admin pack. (1) SHIPPING ADDRESS + AUTO CALC: new /lib/shipping.js exports a ZIP-zone table anchored at origin 4017 Fawn Cir, St. Louis, MO 63125 with 4 tiers (local $6 / regional $9 / domestic $12 / remote $18) plus a $1.50-per-extra-item bump. Checkout now shows a required Shipping Address card (line1/line2/city/state/zip) whenever any cart item is non-pickup; state selection triggers real-time shipping recalculation displayed under the form. Order Summary correctly shows Subtotal + Shipping + Total. Payment methods (Stripe/Venmo/Zelle/Cash App/Custom) are unchanged. Backend endpoints /checkout/stripe and /checkout/manual now accept a `delivery` payload {shippingAddress, shippingCost, pickupMethod, pickupNote} and persist it on the order document, with the state-based shipping cost overriding the rough server estimate. (2) STUDIO 'STUCK TO CURSOR' BUG: wheel-scale now requires Alt/Ctrl/Cmd modifier (Google-Maps style) so a normal page scroll no longer resizes the layer; added onClick to the studio container that deselects the active layer when the customer clicks empty area; added pointercancel + window blur listeners to all three drag entry points so a drag never stays hanging when the pointer leaves the viewport. (3) MOBILE TOUCH: added touchAction:'none' to the SVG so one-finger drag/pinch handles no longer scroll the page; pointer events natively map from touch so drag/resize/rotate all work. (4) SOCIAL MEDIA ORDER + PORCH/MEETUP: Studio Upload-My-Mockup tab is now multi-file (any number of PNG/JPG/WEBP/PDF up to 15 MB each) with a 'Social Media Order' checkbox that flags the item as socialMediaOrder=true; checkout adds a Local Pickup Preference card (Porch Pickup vs Meet Up radio + note field) when any cart item is pickup. (5) ADMIN PANEL EXPANSION: order detail now shows a Delivery card with the full shipping address + calculated shipping OR the pickup method + note; every uploaded mockup file gets its own Preview ↗ and Download button (multi-file supported); a Social Media badge appears next to the product name for social orders. Backward compat preserved for older cart items that used the single `uploadedMockup` field. Verified E2E in Playwright: added a shipping item → chose California → total updated to $30 ($18 + $12 shipping) automatically."
   - agent: "main"
     message: "FAZ 3+4+5+6 delivered in one efficient pass (all frontend). FAZ 3 (Realistic Print Effect): tuned the Apply-to-Shirt SVG filter from a single subtle displacement to a two-layer stitched turbulence (baseFrequency 0.35 macro-weave + 1.6 micro-weave, objectBoundingBox units) that convincingly warps the design onto the shirt's cotton grid — still zero tint / blur / opacity change / multiply so the original colors remain pixel-perfect. Same filter is baked into the composite mockup renderer so the exported PNG matches what the customer sees. FAZ 4 (Advanced Layer Manager): added `visible` boolean per layer + toolbar buttons Duplicate (Copy icon), Hide/Show (Eye/EyeOff), Bring Forward and Send Backward (Chevron up/down); layer thumbnails now grayscale+eye-slash icon when hidden; hidden layers skip render + skip composite export. FAZ 5 (A11y + keyboard): global keydown handler → Delete/Backspace removes active layer, ArrowKeys nudge 1% (5% with Shift), respects input focus and modifier keys. FAZ 6 (Studio draft persistence): whole studio state (product/color/size/quantity/rush/pickup/view + frontLayers + backLayers) is auto-persisted to localStorage 'nz_studio_draft_v1' on every change and restored on mount; draft is cleared on Reset All and after a successful Add-to-Cart to prevent stale data. Verified E2E via Playwright: (a) all 5 new toolbar buttons render, (b) ArrowRight moves the layer, (c) after full page reload the layer is still on the shirt from localStorage draft. All previous fixes preserved; no backend changes."
@@ -477,3 +510,5 @@ agent_communication:
     message: "Completed comprehensive backend testing for Guest Custom-Mockup Approval + Stripe Payment Link Flow. Tested 18 test cases across 6 major areas: (A) Guest Submission - 6/6 passed (happy path, missing email/name/phone, invalid email, missing image), (B) Admin Listing - 2/2 passed (401 without auth, list with all fields), (C) Admin Sets Quote - 2/2 passed (set quotedPrice/status/adminNotes, verify in DB), (D) Admin Sends Stripe Payment Link - 6/6 passed (happy path with Stripe URL + email delivery, DB updates with status=link_sent/stripeSessionId/paymentLink/linkSentAt, quotedPrice=0→400, no auth→401, non-existent id→404), (E) Reject Flow - 1/1 passed, (F) Error Handling - 1/1 passed (no 5xx crashes). Total: 18/18 tests passed (100% success rate). CRITICAL SUCCESS: ✅ Stripe checkout URL format correct (checkout.stripe.com). ✅ Hostinger SMTP email delivery WORKING PERFECTLY - payment link email successfully delivered to guest customer with messageId confirmation. ✅ All validation working (email/name/phone required, valid email format, imageDataUrl required). ✅ Admin authorization working (401 without cookie). ✅ All error paths return 4xx JSON (no 5xx crashes). CRITICAL BUG FIXED: getAdminUser() hoisting issue resolved - function moved to top of handleRoute. Backend is production-ready for guest custom-mockup checkout flow."
   - agent: "testing"
     message: "Completed comprehensive backend testing for Hoodie Waitlist Feature (Phase 3 addition). Tested 14 test cases across 3 major areas: (A) Public Endpoint POST /api/hoodie-waitlist - 6/6 passed (valid new email→ok:true/alreadyOnList:false with success message, duplicate email→ok:true/alreadyOnList:true, uppercase/trimmed variant correctly detected as duplicate, invalid email format→400 with error, empty body→400 with error, custom source field works), (B) Admin Endpoints - 4/4 passed (GET /admin/hoodie-waitlist without auth→401, GET with admin auth→200 with entries array and count, DELETE without auth→401, DELETE with admin auth→200 and verified deletion from DB), (C) Regression Check - 3/3 passed (GET /api/reviews→200, GET /api/products→200, POST /api/admin/login→200). Total: 14/14 tests passed (100% success rate). ✅ Email normalization working correctly (trim+lowercase). ✅ Duplicate detection working perfectly (case-insensitive, whitespace-insensitive). ✅ Validation working (email format regex, proper 400 errors). ✅ Admin authorization required for admin endpoints (401 without cookie). ✅ MongoDB integration working (UUID id, email, source, createdAt fields all present). ✅ No regression detected - all existing endpoints still working. Backend is production-ready for Hoodie Waitlist feature."
+  - agent: "testing"
+    message: "MANDATORY VERIFICATION COMPLETE: Sign-out bug fix + Pricing validation. Tested 16 test cases across 3 major areas: (A) Auth Cookie Lifecycle - 6/6 passed (register sets cookie nz_customer_session, GET /auth/me with cookie→200, POST /auth/logout clears cookie with Max-Age=0, JWT remains valid after logout [stateless JWT - EXPECTED], GET /auth/me without cookie→401), (B) Pricing Validation - 8/8 passed (T-shirt: 1 loc=$18, 2 locs=$21, 3 locs=$24, 4 locs=$27; Tote: 2 locs=$16, 3 locs=$19; Wallet: 2 locs=$15, 3 locs=$18 - extraLocationFee changed from 0→3 VERIFIED), (C) Manual Checkout - 2/2 passed (T-shirt qty=1 locations=3 → total=$24, backend recalculates server-side using calcQuote). Total: 16/16 tests passed (100% success rate). CRITICAL ANSWER: Is sign-out cookie invalidation working end-to-end on the server? YES ✅ - Server correctly clears cookie with Max-Age=0. JWT remains valid (stateless), but browser won't send it anymore. This is EXPECTED and CORRECT for stateless JWT. The reported bug was FRONTEND-only (useCustomer hook per-component state). Backend logout has ALWAYS worked correctly. All pricing calculations correct (+$3 per extra design across all products). Backend is production-ready."

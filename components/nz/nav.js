@@ -1,15 +1,24 @@
 'use client'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { Menu, X, ShoppingBag, User, LogIn, ArrowRight } from 'lucide-react'
+import { Menu, X, ShoppingBag, User, LogIn, ArrowRight, Instagram } from 'lucide-react'
 import { useCart } from '@/lib/cart'
 import { useCustomer } from '@/lib/customer'
+
+// Official Etsy "E" mark rendered inline so we don't add an image dependency.
+const EtsyIcon = ({ className }) => (
+  <svg viewBox="0 0 32 32" className={className} aria-hidden="true" fill="currentColor">
+    <path d="M13 6h13v4h-3.6c-.4-1.4-.8-2.1-1.4-2.5-.6-.4-1.9-.5-3.9-.5h-2.4v7h4.4c1.2 0 1.9-.1 2.3-.5.3-.3.5-.9.5-2v-.7h1.6v8.4h-1.6v-.7c0-1.1-.2-1.7-.5-2-.4-.4-1.1-.5-2.3-.5h-4.4v6c0 1.7.1 2.4.5 2.8.4.4 1.4.5 3.3.5h1.9c1.9 0 3.2-.2 3.9-.7.7-.5 1.3-1.5 1.9-3.2l.6-1.8H29v7H13v-1.5c1.4-.2 2-.4 2.3-.7.3-.3.4-1.1.4-2.6V10.7c0-1.3-.1-2.1-.4-2.4-.3-.3-.9-.6-2.3-.8V6z"/>
+  </svg>
+)
+const IG_URL = 'https://instagram.com/stlmadeco'
+const ETSY_URL = 'https://www.etsy.com/shop/NomadzGear?ref=seller-platform-mcnav'
 
 export default function NzNav() {
   const [scrolled, setScrolled] = useState(false)
   const [open, setOpen] = useState(false)
   const { count } = useCart()
-  const { customer } = useCustomer()
+  const { customer, logout } = useCustomer()
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20)
     window.addEventListener('scroll', onScroll); onScroll()
@@ -46,14 +55,26 @@ export default function NzNav() {
                 {l.label}
               </Link>
             ))}
+            {/* Social icons — placed right after Contact, matching the customer's brief */}
+            <a href={IG_URL} target="_blank" rel="noopener noreferrer" aria-label="Nomadz Gear on Instagram" title="Instagram" className="text-white/70 hover:text-[#A52443] transition-transform hover:-translate-y-0.5">
+              <Instagram className="w-[18px] h-[18px]"/>
+            </a>
+            <a href={ETSY_URL} target="_blank" rel="noopener noreferrer" aria-label="Nomadz Gear on Etsy" title="Etsy" className="text-white/70 hover:text-[#F1641E] transition-transform hover:-translate-y-0.5">
+              <EtsyIcon className="w-[18px] h-[18px]"/>
+            </a>
           </nav>
 
           {/* Right icons */}
           <div className="flex items-center gap-1.5 shrink-0">
             {customer ? (
-              <Link href="/account" aria-label="Account" className="inline-flex items-center justify-center w-10 h-10 rounded-full text-white/85 hover:text-[#A52443] hover:bg-white/5 transition" title={customer.email}>
-                <User className="w-4 h-4"/>
-              </Link>
+              <>
+                <Link href="/account" aria-label="Account" className="inline-flex items-center justify-center w-10 h-10 rounded-full text-white/85 hover:text-[#A52443] hover:bg-white/5 transition" title={customer.email}>
+                  <User className="w-4 h-4"/>
+                </Link>
+                <button onClick={async () => { await logout() }} aria-label="Sign out" title="Sign out" className="hidden md:inline-flex items-center justify-center w-10 h-10 rounded-full text-white/60 hover:text-red-400 hover:bg-white/5 transition">
+                  <LogIn className="w-4 h-4 rotate-180"/>
+                </button>
+              </>
             ) : (
               <Link href="/login" aria-label="Sign in" className="inline-flex items-center justify-center w-10 h-10 rounded-full text-white/85 hover:text-[#A52443] hover:bg-white/5 transition">
                 <LogIn className="w-4 h-4"/>
@@ -84,8 +105,16 @@ export default function NzNav() {
                 {l.label}
               </Link>
             ))}
+            {/* Social row in mobile menu */}
+            <div className="flex items-center gap-4 pt-2 border-t border-white/5">
+              <a href={IG_URL} target="_blank" rel="noopener noreferrer" onClick={()=>setOpen(false)} className="flex items-center gap-2 text-white/85 text-sm tracking-[0.18em] hover:text-[#A52443]"><Instagram className="w-4 h-4"/>INSTAGRAM</a>
+              <a href={ETSY_URL} target="_blank" rel="noopener noreferrer" onClick={()=>setOpen(false)} className="flex items-center gap-2 text-white/85 text-sm tracking-[0.18em] hover:text-[#F1641E]"><EtsyIcon className="w-4 h-4"/>ETSY</a>
+            </div>
             {customer ? (
-              <Link href="/account" onClick={()=>setOpen(false)} className="block text-white/85 text-sm tracking-[0.18em]"><User className="inline w-4 h-4 mr-2"/>{customer.name?.toUpperCase() || 'MY ACCOUNT'}</Link>
+              <div className="pt-2 border-t border-white/5 space-y-2">
+                <Link href="/account" onClick={()=>setOpen(false)} className="block text-white/85 text-sm tracking-[0.18em]"><User className="inline w-4 h-4 mr-2"/>{customer.name?.toUpperCase() || 'MY ACCOUNT'}</Link>
+                <button onClick={async () => { setOpen(false); await logout() }} className="block text-red-400 text-sm tracking-[0.18em]"><LogIn className="inline w-4 h-4 mr-2 rotate-180"/>SIGN OUT</button>
+              </div>
             ) : (
               <Link href="/login" onClick={()=>setOpen(false)} className="block text-white/85 text-sm tracking-[0.18em]"><LogIn className="inline w-4 h-4 mr-2"/>SIGN IN</Link>
             )}
