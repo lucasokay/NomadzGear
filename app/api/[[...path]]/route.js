@@ -975,6 +975,118 @@ Rules:
       return handleCORS(NextResponse.json({ quotes: raw.map(q => ({ ...q, _id: undefined })) }))
     }
 
+    // Admin sends a Stripe "Pay Now" link for a quote (also emails Venmo/Cash App/Zelle info).
+    const quotePayLinkMatch = route.match(/^\/admin\/quotes\/([\w-]+)\/send-payment-link$/)
+    if (quotePayLinkMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 500 }))
+      const quoteId = quotePayLinkMatch[1]
+      const q = await db.collection('quotes').findOne({ id: quoteId })
+      if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      const totalUsd = Number(q.totals?.total || 0)
+      if (!(totalUsd > 0)) return handleCORS(NextResponse.json({ error: 'Quote total must be > $0 to send a payment link' }, { status: 400 }))
+      const base = process.env.NEXT_PUBLIC_BASE_URL
+      let session
+      try {
+        session = await stripe.checkout.sessions.create({
+          mode: 'payment',
+          line_items: [{
+            price_data: {
+              currency: 'usd',
+              product_data: { name: `Nomadz Gear · Quote ${q.code}`, description: (q.items || []).slice(0,3).map(i => i.name).join(' · ').slice(0, 200) || 'Custom quote' },
+              unit_amount: Math.round(totalUsd * 100),
+            },
+            quantity: 1,
+          }],
+          customer_email: q.customerEmail,
+          success_url: `${base}/quote/paid?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${base}/`,
+          metadata: { quoteId: q.id, quoteCode: q.code, kind: 'quote' },
+        })
+      } catch (err) {
+        return handleCORS(NextResponse.json({ error: 'Stripe error', detail: err?.message }, { status: 400 }))
+      }
+      const paymentLink = session.url
+      await db.collection('quotes').updateOne({ id: q.id }, { $set: { stripeSessionId: session.id, paymentLink, paymentLinkSentAt: new Date().toISOString(), status: 'link_sent' } })
+
+      // Build a branded pay-now email — includes Stripe link + Venmo / Cash App / Zelle backup
+      const firstName = (q.customerName || '').split(' ')[0] || 'there'
+      const bodyHtml = `
+        <p style="margin:0 0 12px 0;font-size:16px;">Hi ${String(firstName).replace(/[<>]/g,'')},</p>
+        <p style="margin:0 0 14px 0;">Your quote <b>${q.code}</b> is ready for payment. Here are the total and options:</p>
+
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 18px 0;padding:16px 18px;background:linear-gradient(135deg,#0a0a0a,#171717);border-radius:12px;color:#fff;">
+          <tr><td>
+            <div style="font-size:10px;letter-spacing:0.24em;text-transform:uppercase;color:#A52443;font-weight:700;">Amount Due</div>
+            <div style="font-size:32px;font-weight:800;letter-spacing:0.02em;margin-top:4px;">$${totalUsd.toFixed(2)}</div>
+            <div style="font-size:12px;color:#B7B7B7;margin-top:6px;">Quote ${q.code}</div>
+          </td></tr>
+        </table>
+
+        <div style="text-align:center;margin:20px 0;">
+          <a href="${paymentLink}" style="display:inline-block;padding:14px 32px;background:linear-gradient(135deg,#7A1028,#A52443);color:#fff;text-decoration:none;font-weight:700;border-radius:999px;font-size:15px;box-shadow:0 8px 22px rgba(122,16,40,0.35);">Pay Now · $${totalUsd.toFixed(2)}</a>
+          <div style="font-size:11px;color:#888;margin-top:8px;">Secure checkout via Stripe · Cards, Apple Pay, Google Pay</div>
+        </div>
+
+        <div style="margin:24px 0 12px 0;padding:14px 16px;border-radius:10px;background:#f9f6f2;border-left:3px solid #A52443;">
+          <div style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#7A1028;font-weight:700;margin-bottom:8px;">Prefer to pay a different way?</div>
+          <div style="font-size:13px;color:#4a4a4a;line-height:1.7;">
+            <b>Venmo:</b> @ashleyvvhite<br/>
+            <b>Cash App:</b> $techsnooty<br/>
+            <b>Zelle:</b> 714-914-1272<br/>
+          </div>
+          <div style="font-size:11px;color:#7a7a7a;margin-top:8px;">Include quote <b>${q.code}</b> in your payment note and reply with the confirmation number — we'll mark you paid within 1 business hour.</div>
+        </div>
+
+        ${q.note ? `<div style="margin-top:14px;padding:12px 14px;border-left:3px solid #A52443;background:#fff7f0;border-radius:0 8px 8px 0;font-size:14px;color:#4a4a4a;">${String(q.note).replace(/[<>]/g,'')}</div>` : ''}
+
+        <p style="margin:22px 0 0 0;color:#666;font-size:13px;">Questions? Just reply to this email.</p>
+      `
+      const html = wrapHtmlEmail({ subject: `Pay your Nomadz Gear quote · ${q.code}`, bodyHtml, previewText: `Pay $${totalUsd.toFixed(2)} for quote ${q.code}` })
+      const r = await sendEmail({ to: q.customerEmail, subject: `Pay your Nomadz Gear quote · ${q.code} — $${totalUsd.toFixed(2)}`, html })
+      const emailStatus = { sent: !!r.ok, error: r.ok ? null : r.error }
+      await db.collection('quotes').updateOne({ id: q.id }, { $set: { lastEmailedAt: new Date().toISOString(), lastEmailStatus: emailStatus } })
+      return handleCORS(NextResponse.json({ ok: true, paymentLink, emailStatus, quoteCode: q.code }))
+    }
+
+    // Public: verify a quote payment (called from /quote/paid page)
+    if (route === '/quote/verify' && method === 'GET') {
+      if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 500 }))
+      const url = new URL(request.url)
+      const sid = url.searchParams.get('session_id')
+      if (!sid) return handleCORS(NextResponse.json({ error: 'Missing session_id' }, { status: 400 }))
+      try {
+        const session = await stripe.checkout.sessions.retrieve(sid)
+        const quote = await db.collection('quotes').findOne({ stripeSessionId: sid })
+        if (quote && session.payment_status === 'paid' && quote.status !== 'paid') {
+          await db.collection('quotes').updateOne({ id: quote.id }, { $set: { status: 'paid', paidAt: new Date().toISOString(), stripePaymentIntent: session.payment_intent } })
+          // Notify admin so they know a quote was paid
+          try {
+            const adminHtml = wrapHtmlEmail({
+              subject: `Quote paid · ${quote.code} · $${Number(quote.totals?.total || 0).toFixed(2)}`,
+              bodyHtml: `<p style="font-size:16px;margin:0 0 10px 0;">A customer just paid a quote.</p>
+                <table style="width:100%;font-size:14px;margin-top:10px;">
+                  <tr><td><b>Quote:</b></td><td>${quote.code}</td></tr>
+                  <tr><td><b>Customer:</b></td><td>${quote.customerName} · ${quote.customerEmail}</td></tr>
+                  <tr><td><b>Total:</b></td><td>$${Number(quote.totals?.total || 0).toFixed(2)}</td></tr>
+                  <tr><td><b>Paid at:</b></td><td>${new Date().toLocaleString()}</td></tr>
+                </table>`,
+              previewText: `Quote ${quote.code} paid`,
+            })
+            const adminTo = process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER
+            if (adminTo) await sendEmail({ to: adminTo, subject: `[Nomadz] Quote paid · ${quote.code}`, html: adminHtml })
+          } catch {}
+        }
+        return handleCORS(NextResponse.json({
+          quoteCode: quote?.code,
+          total: quote?.totals?.total,
+          paid: session.payment_status === 'paid',
+        }))
+      } catch (err) {
+        return handleCORS(NextResponse.json({ error: 'Session retrieval failed', detail: err?.message }, { status: 400 }))
+      }
+    }
+
     // ----- In-app notifications (admin broadcast / DM to specific customer) -----
     if (route === '/admin/notifications' && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))

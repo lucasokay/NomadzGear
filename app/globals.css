@@ -215,7 +215,7 @@ html[data-theme="purple"] .nz-orange-btn {
   background: linear-gradient(135deg, #4A20B8 0%, #6D3BFF 100%) !important;
 }
 html[data-theme="purple"] .nz-orange-text {
-  background: linear-gradient(90deg, #6D3BFF, #4A20B8) !important;
+  background: linear-gradient(90deg, #C7B4FF, #8F6BFF) !important;
   -webkit-background-clip: text;
           background-clip: text;
   color: transparent;

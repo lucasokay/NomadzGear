@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
-import { FileText, Plus, Send, Loader2, Check, X, Paperclip, Upload, Eye, DollarSign, Calendar, Trash2 } from 'lucide-react'
+import { FileText, Plus, Send, Loader2, Check, X, Paperclip, Upload, Eye, DollarSign, Calendar, Trash2, ExternalLink, Link as LinkIcon, Copy } from 'lucide-react'
 
 export default function QuotesClient() {
   const [quotes, setQuotes] = useState([])
@@ -55,7 +55,7 @@ export default function QuotesClient() {
       </div>
 
       {creating && <CreateQuoteModal onClose={()=>setCreating(false)} onCreated={()=>{ setCreating(false); load() }}/>}
-      {preview && <PreviewQuoteModal quote={preview} onClose={()=>setPreview(null)}/>}
+      {preview && <PreviewQuoteModal quote={preview} onClose={()=>setPreview(null)} onReload={load}/>}
     </div>
   )
 }
@@ -203,8 +203,42 @@ function CreateQuoteModal({ onClose, onCreated }) {
   )
 }
 
-function PreviewQuoteModal({ quote, onClose }) {
+function PreviewQuoteModal({ quote: initialQuote, onClose, onReload }) {
   const site = typeof window !== 'undefined' ? window.location.origin : ''
+  const [quote, setQuote] = useState(initialQuote)
+  const [sendingLink, setSendingLink] = useState(false)
+  const [linkFeedback, setLinkFeedback] = useState(null)
+  const [copied, setCopied] = useState(false)
+
+  const total = Number(quote.totals?.total || 0)
+  const isPaid = quote.status === 'paid'
+
+  const sendPayLink = async () => {
+    setSendingLink(true)
+    setLinkFeedback(null)
+    try {
+      const r = await fetch(`/api/admin/quotes/${quote.id}/send-payment-link`, { method: 'POST' })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      setQuote(q => ({ ...q, paymentLink: j.paymentLink, status: 'link_sent', lastEmailStatus: j.emailStatus, lastEmailedAt: new Date().toISOString() }))
+      setLinkFeedback({ type: 'ok', text: j.emailStatus?.sent ? 'Payment link created & email sent!' : 'Link created — email failed. Copy link and send manually.' })
+      onReload && onReload()
+    } catch (e) {
+      setLinkFeedback({ type: 'error', text: e.message })
+    } finally {
+      setSendingLink(false)
+    }
+  }
+
+  const copyLink = async () => {
+    if (!quote.paymentLink) return
+    try {
+      await navigator.clipboard.writeText(quote.paymentLink)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {}
+  }
+
   return (
     <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm p-4 overflow-y-auto flex items-start justify-center">
       <div className="nz-card w-full max-w-2xl my-6">
@@ -214,10 +248,20 @@ function PreviewQuoteModal({ quote, onClose }) {
         </div>
         <div className="p-5 space-y-3">
           <div className="rounded-xl bg-gradient-to-br from-[#0a0a0a] to-[#1a1a1a] p-5 text-white">
-            <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-bold">Quote</div>
-            <div className="text-3xl font-extrabold tracking-wider">{quote.code}</div>
-            <div className="text-xs text-white/60 mt-1">To: {quote.customerName} · {quote.customerEmail}</div>
-            {quote.expiresAt && <div className="text-xs text-white/60">Valid until {new Date(quote.expiresAt).toLocaleDateString()}</div>}
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-bold">Quote</div>
+                <div className="text-3xl font-extrabold tracking-wider">{quote.code}</div>
+                <div className="text-xs text-white/60 mt-1">To: {quote.customerName} · {quote.customerEmail}</div>
+                {quote.expiresAt && <div className="text-xs text-white/60">Valid until {new Date(quote.expiresAt).toLocaleDateString()}</div>}
+              </div>
+              <span className={`text-[10px] uppercase tracking-widest px-2 py-1 rounded-full flex-shrink-0 ${
+                isPaid ? 'bg-teal-500/20 text-teal-300' :
+                quote.status === 'link_sent' ? 'bg-emerald-500/20 text-emerald-300' :
+                quote.status === 'declined' ? 'bg-red-500/20 text-red-300' :
+                'bg-white/10 text-white/70'
+              }`}>{quote.status}</span>
+            </div>
           </div>
           <table className="w-full text-sm">
             <thead className="border-b border-white/10 text-white/50 text-xs uppercase">
@@ -233,7 +277,7 @@ function PreviewQuoteModal({ quote, onClose }) {
             <div className="flex justify-between"><span className="text-white/60">Subtotal</span><span>${(quote.totals?.subtotal || 0).toFixed(2)}</span></div>
             {quote.totals?.discount > 0 && <div className="flex justify-between text-[#A52443]"><span>Discount</span><span>−${quote.totals.discount.toFixed(2)}</span></div>}
             {quote.totals?.shipping > 0 && <div className="flex justify-between"><span className="text-white/60">Shipping</span><span>${quote.totals.shipping.toFixed(2)}</span></div>}
-            <div className="flex justify-between font-bold text-lg border-t border-white/10 pt-2"><span>Total</span><span className="nz-orange-text">${(quote.totals?.total || 0).toFixed(2)}</span></div>
+            <div className="flex justify-between font-bold text-lg border-t border-white/10 pt-2"><span>Total</span><span className="nz-orange-text">${total.toFixed(2)}</span></div>
           </div>
           {quote.note && <div className="p-3 rounded-lg border-l-4 border-[#A52443] bg-white/[0.03] text-sm text-white/80">{quote.note}</div>}
           {quote.attachments?.length > 0 && (
@@ -243,7 +287,50 @@ function PreviewQuoteModal({ quote, onClose }) {
             </div>
           )}
           {quote.adminNote && <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300"><b>Admin note (not visible to customer):</b> {quote.adminNote}</div>}
-          {quote.lastEmailStatus && (
+
+          {/* PAY NOW LINK · Admin action */}
+          <div className="mt-4 rounded-xl border border-[#A52443]/40 bg-gradient-to-br from-[#7A1028]/15 to-transparent p-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: 'linear-gradient(135deg,#7A1028,#A52443)' }}>
+                <DollarSign className="w-5 h-5 text-white"/>
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-semibold">Stripe Pay Now link</div>
+                <div className="text-[11px] text-white/60 mt-0.5">
+                  {isPaid ? 'Customer has paid this quote in full.' :
+                   quote.paymentLink ? 'Link already generated — you can email it again or copy it manually.' :
+                   'Generate a secure Stripe checkout link (Venmo / Cash App / Zelle also included in the email).'}
+                </div>
+
+                {quote.paymentLink && (
+                  <div className="mt-2 flex items-center gap-2 flex-wrap">
+                    <a href={quote.paymentLink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-[#A52443] hover:underline break-all"><ExternalLink className="w-3 h-3 flex-shrink-0"/>Open link</a>
+                    <button onClick={copyLink} className="inline-flex items-center gap-1 text-xs text-white/70 hover:text-white nz-ghost-btn px-2.5 py-1 rounded-full">
+                      {copied ? <><Check className="w-3 h-3 text-teal-300"/>Copied</> : <><Copy className="w-3 h-3"/>Copy link</>}
+                    </button>
+                    {quote.lastEmailedAt && <span className="text-[10px] text-white/40">last sent {new Date(quote.lastEmailedAt).toLocaleString()}</span>}
+                  </div>
+                )}
+
+                {!isPaid && (
+                  <button
+                    onClick={sendPayLink}
+                    disabled={sendingLink || total <= 0}
+                    className="mt-3 nz-orange-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {sendingLink ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Sending…</> : <><Send className="w-3.5 h-3.5"/>{quote.paymentLink ? 'Resend Pay Now link' : `Send Pay Now Link · $${total.toFixed(2)}`}</>}
+                  </button>
+                )}
+
+                {linkFeedback && (
+                  <div className={`mt-2 text-[11px] ${linkFeedback.type === 'ok' ? 'text-teal-300' : 'text-red-400'}`}>{linkFeedback.text}</div>
+                )}
+                {total <= 0 && !isPaid && <div className="mt-2 text-[10px] text-amber-400">Set a quote total &gt; $0 to send a link.</div>}
+              </div>
+            </div>
+          </div>
+
+          {quote.lastEmailStatus && !linkFeedback && (
             <div className="text-xs text-white/50">
               {quote.lastEmailStatus.sent ? <span className="text-teal-300"><Check className="w-3 h-3 inline"/> Email sent {quote.lastEmailedAt && `on ${new Date(quote.lastEmailedAt).toLocaleString()}`}</span> : <span className="text-red-400">Email failed: {quote.lastEmailStatus.error}</span>}
             </div>

@@ -109,6 +109,11 @@ export default function StudioPage() {
   const [pickup, setPickup] = useState(true)
   const [locations, setLocations] = useState(1)  // number of print locations (+$3 each additional)
 
+  // Multi-layer artwork — SEPARATE state per side (front/back).
+  // Switching sides never copies designs. Deleting/editing one side does not affect the other.
+  const [frontLayers, setFrontLayers] = useState([]) // {id, name, dataUrl, natW, natH, x, y, scale, rotation, applied}
+  const [backLayers, setBackLayers] = useState([])
+
   // Auto-sync `locations` with the total number of design layers the customer has added.
   // First design is included in the base price; every additional design adds +$3 (handled by calcQuote).
   const totalDesignCount = frontLayers.length + backLayers.length
@@ -117,10 +122,6 @@ export default function StudioPage() {
     if (target !== locations) setLocations(target)
   }, [totalDesignCount]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Multi-layer artwork — SEPARATE state per side (front/back).
-  // Switching sides never copies designs. Deleting/editing one side does not affect the other.
-  const [frontLayers, setFrontLayers] = useState([]) // {id, name, dataUrl, natW, natH, x, y, scale, rotation, applied}
-  const [backLayers, setBackLayers] = useState([])
   const layers = view === 'back' ? backLayers : frontLayers
   const setLayers = (updater) => {
     if (view === 'back') setBackLayers(updater)

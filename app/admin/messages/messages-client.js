@@ -16,6 +16,7 @@ export default function MessagesClient() {
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [selectedRecipients, setSelectedRecipients] = useState([]) // list of { email, name, phone, sources, orderCodes }
+  const [customEmail, setCustomEmail] = useState('')  // NEW · arbitrary email input (not from DB)
 
   // NEW · attachments (uploaded to Cloudinary → URLs sent with the message)
   const [attachments, setAttachments] = useState([]) // { url, filename, mime, bytes }
@@ -37,6 +38,16 @@ export default function MessagesClient() {
 
   const toggleRecipient = (r) => {
     setSelectedRecipients(prev => prev.some(x => x.email === r.email) ? prev.filter(x => x.email !== r.email) : [...prev, r])
+  }
+
+  const isValidEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((e || '').trim())
+  const addCustomEmail = () => {
+    const raw = customEmail.trim().toLowerCase()
+    if (!isValidEmail(raw)) { setFeedback({ type: 'error', text: 'Enter a valid email address.' }); return }
+    if (selectedRecipients.some(x => x.email === raw)) { setCustomEmail(''); return }
+    setSelectedRecipients(prev => [...prev, { email: raw, name: '', phone: '', sources: ['custom'], orderCodes: [] }])
+    setCustomEmail('')
+    setFeedback(null)
   }
 
   const uploadAttachments = async (files) => {
@@ -90,8 +101,8 @@ export default function MessagesClient() {
     setBusy(false)
   }
 
-  const sourceLabel = (s) => ({ registered: 'Registered', guest_order: 'Guest', quote: 'Quote', contact_form: 'Contact', previous_order: 'Order' }[s] || s)
-  const sourceColor = (s) => ({ registered: 'bg-emerald-500/20 text-emerald-300', guest_order: 'bg-amber-500/20 text-amber-300', quote: 'bg-sky-500/20 text-sky-300', contact_form: 'bg-purple-500/20 text-purple-300', previous_order: 'bg-rose-500/20 text-rose-300' }[s] || 'bg-white/10 text-white/70')
+  const sourceLabel = (s) => ({ registered: 'Registered', guest_order: 'Guest', quote: 'Quote', contact_form: 'Contact', previous_order: 'Order', custom: 'Custom' }[s] || s)
+  const sourceColor = (s) => ({ registered: 'bg-emerald-500/20 text-emerald-300', guest_order: 'bg-amber-500/20 text-amber-300', quote: 'bg-sky-500/20 text-sky-300', contact_form: 'bg-purple-500/20 text-purple-300', previous_order: 'bg-rose-500/20 text-rose-300', custom: 'bg-fuchsia-500/20 text-fuchsia-300' }[s] || 'bg-white/10 text-white/70')
 
   return (
     <div>
@@ -144,6 +155,23 @@ export default function MessagesClient() {
                     </button>
                   )
                 })}
+              </div>
+
+              {/* NEW · Add a custom email address that's not in the DB */}
+              <div className="rounded-lg border border-dashed border-white/15 bg-black/20 p-2.5">
+                <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1.5 inline-flex items-center gap-1"><Mail className="w-3 h-3"/>Add a custom email (not in database)</div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="email"
+                    value={customEmail}
+                    onChange={e=>setCustomEmail(e.target.value)}
+                    onKeyDown={e=>{ if (e.key === 'Enter') { e.preventDefault(); addCustomEmail() } }}
+                    placeholder="lead@example.com"
+                    className="flex-1 bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443]"
+                  />
+                  <button onClick={addCustomEmail} disabled={!customEmail.trim()} className="nz-ghost-btn px-3 py-1.5 rounded-lg text-[11px] inline-flex items-center gap-1 disabled:opacity-40"><Send className="w-3 h-3"/>Add</button>
+                </div>
+                <div className="mt-1 text-[9px] text-white/40">Perfect for manual leads or contacts outside the system.</div>
               </div>
             </div>
           )}
