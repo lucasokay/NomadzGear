@@ -820,6 +820,112 @@ async function handleRoute(request, { params }) {
       }
     }
 
+    // ----- Admin: unified recipient search (registered + guest orders + quotes + contact forms) -----
+    // (Item 13) Returns a de-duplicated, labeled list of contactable customers.
+    if (route === '/admin/recipients/search' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const url = new URL(request.url)
+      const q = String(url.searchParams.get('q') || '').toLowerCase().trim()
+      const emailMap = new Map() // email → { email, name, phone, sources: Set, orderCodes: Set }
+      const push = (email, name, phone, source, orderCode) => {
+        if (!email) return
+        const key = String(email).toLowerCase()
+        if (!emailMap.has(key)) emailMap.set(key, { email: key, name: name || '', phone: phone || '', sources: new Set(), orderCodes: new Set() })
+        const r = emailMap.get(key)
+        if (name && !r.name) r.name = name
+        if (phone && !r.phone) r.phone = phone
+        if (source) r.sources.add(source)
+        if (orderCode) r.orderCodes.add(orderCode)
+      }
+      // Registered customers
+      const custs = await db.collection('customers').find({}).limit(2000).toArray()
+      for (const c of custs) push(c.email, c.name, c.phone, 'registered')
+      // Guest checkouts (from orders)
+      const orders = await db.collection('orders').find({}).sort({ createdAt: -1 }).limit(1000).toArray()
+      for (const o of orders) push(o.contact?.email, o.contact?.name, o.contact?.phone, o.customerId ? 'registered' : 'guest_order', o.code)
+      // Quote requests (custom_mockups)
+      const mocks = await db.collection('custom_mockups').find({}).limit(500).toArray()
+      for (const m of mocks) push(m.customerEmail, m.customerName, m.customerPhone, 'quote')
+      // Contact form submissions
+      const contacts = await db.collection('contact_submissions').find({}).limit(500).toArray()
+      for (const c of contacts) push(c.email, c.name, c.phone, 'contact_form')
+      // Filter + serialize
+      const all = Array.from(emailMap.values()).map(r => ({
+        email: r.email, name: r.name, phone: r.phone,
+        sources: Array.from(r.sources), orderCodes: Array.from(r.orderCodes),
+      }))
+      const filtered = q ? all.filter(r =>
+        r.email.includes(q) ||
+        (r.name || '').toLowerCase().includes(q) ||
+        (r.phone || '').toLowerCase().includes(q) ||
+        r.orderCodes.some(oc => (oc || '').toLowerCase().includes(q))
+      ) : all
+      return handleCORS(NextResponse.json({ recipients: filtered.slice(0, 200), total: filtered.length }))
+    }
+
+    // ----- Admin: send a customer quote (item 14) -----
+    if (route === '/admin/quotes' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json()
+      const { customerName, customerEmail, customerPhone, items = [], totals = {}, expiresAt, note, adminNote, attachments = [], sendNow = true } = body
+      if (!customerEmail || !customerName || !Array.isArray(items) || items.length === 0) {
+        return handleCORS(NextResponse.json({ error: 'customerName, customerEmail, and items[] are required' }, { status: 400 }))
+      }
+      const quoteId = uuidv4()
+      const quoteCode = `NZ-Q-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+      const doc = {
+        id: quoteId, code: quoteCode,
+        customerName, customerEmail: customerEmail.toLowerCase(), customerPhone: customerPhone || null,
+        items, totals, expiresAt: expiresAt || null,
+        note: note || null, adminNote: adminNote || null,
+        attachments: (attachments || []).filter(a => a?.url).map(a => ({ url: a.url, filename: a.filename || 'attachment', mime: a.mime || 'application/octet-stream', bytes: a.bytes || 0 })),
+        status: 'sent', createdAt: new Date().toISOString(),
+      }
+      await db.collection('quotes').insertOne(doc)
+      // Build a professional branded quote email
+      let emailStatus = { sent: false, error: null }
+      if (sendNow) {
+        const firstName = customerName.split(' ')[0]
+        const rows = items.map(it => `<tr><td style="padding:8px 0;border-bottom:1px solid #eee;">${String(it.name || 'Item').replace(/[<>]/g,'')}</td><td style="padding:8px 0;border-bottom:1px solid #eee;text-align:right;">${String(it.qty || 1)}</td><td style="padding:8px 0;border-bottom:1px solid #eee;text-align:right;">$${(Number(it.price)||0).toFixed(2)}</td></tr>`).join('')
+        const attachHtml = doc.attachments.length ? `<div style="margin-top:18px;padding:12px 14px;border-radius:10px;background:#f9f6f2;"><div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#7A1028;font-weight:700;margin-bottom:6px;">Attached files</div>${doc.attachments.map(a => `<div style="font-size:12px;margin-top:4px;"><a href="${a.url}" style="color:#7A1028;">${String(a.filename).replace(/[<>]/g,'')}</a></div>`).join('')}</div>` : ''
+        const bodyHtml = `
+          <p style="margin:0 0 12px 0;font-size:16px;">Hi ${String(firstName).replace(/[<>]/g,'')},</p>
+          <p style="margin:0 0 12px 0;">Here's your custom quote from Nomadz Gear:</p>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 8px 0;padding:12px 16px;background:linear-gradient(135deg,#0a0a0a,#171717);border-radius:12px;color:#fff;">
+            <tr><td>
+              <div style="font-size:10px;letter-spacing:0.24em;text-transform:uppercase;color:#A52443;font-weight:700;">Quote</div>
+              <div style="font-size:22px;font-weight:800;letter-spacing:0.06em;">${quoteCode}</div>
+              ${expiresAt ? `<div style="font-size:12px;color:#B7B7B7;margin-top:4px;">Valid until ${new Date(expiresAt).toLocaleDateString('en-US', { year:'numeric', month:'short', day:'numeric' })}</div>` : ''}
+            </td></tr>
+          </table>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:12px;font-size:13px;">
+            <thead><tr><th align="left" style="padding:6px 0;border-bottom:2px solid #0a0a0a;">Item</th><th align="right" style="padding:6px 0;border-bottom:2px solid #0a0a0a;">Qty</th><th align="right" style="padding:6px 0;border-bottom:2px solid #0a0a0a;">Price</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:12px;">
+            ${(totals.subtotal||0)>0 ? `<tr><td>Subtotal</td><td align="right">$${Number(totals.subtotal).toFixed(2)}</td></tr>` : ''}
+            ${(totals.discount||0)>0 ? `<tr><td>Discount</td><td align="right">−$${Number(totals.discount).toFixed(2)}</td></tr>` : ''}
+            ${(totals.shipping||0)>0 ? `<tr><td>Shipping</td><td align="right">$${Number(totals.shipping).toFixed(2)}</td></tr>` : ''}
+            <tr><td style="padding-top:8px;font-weight:700;border-top:2px solid #0a0a0a;">Total</td><td style="padding-top:8px;text-align:right;font-weight:700;font-size:16px;border-top:2px solid #0a0a0a;">$${Number(totals.total||0).toFixed(2)}</td></tr>
+          </table>
+          ${note ? `<div style="margin-top:16px;padding:12px 14px;border-left:3px solid #A52443;background:#fff7f0;border-radius:0 8px 8px 0;font-size:14px;color:#4a4a4a;">${String(note).replace(/[<>]/g,'')}</div>` : ''}
+          ${attachHtml}
+          <p style="margin:20px 0 0 0;color:#666;font-size:13px;">To accept this quote, simply reply to this email — we'll send you a secure payment link.</p>
+        `
+        const html = wrapHtmlEmail({ subject: `Your quote from Nomadz Gear · ${quoteCode}`, bodyHtml, previewText: `Quote ${quoteCode} — $${Number(totals.total||0).toFixed(2)}` })
+        const r = await sendEmail({ to: customerEmail, subject: `Your quote from Nomadz Gear · ${quoteCode}`, html })
+        emailStatus = { sent: !!r.ok, error: r.ok ? null : r.error }
+        await db.collection('quotes').updateOne({ id: quoteId }, { $set: { lastEmailedAt: new Date().toISOString(), lastEmailStatus: emailStatus } })
+      }
+      return handleCORS(NextResponse.json({ ok: true, quoteId, quoteCode, emailStatus }))
+    }
+
+    if (route === '/admin/quotes' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const raw = await db.collection('quotes').find({}).sort({ createdAt: -1 }).limit(200).toArray()
+      return handleCORS(NextResponse.json({ quotes: raw.map(q => ({ ...q, _id: undefined })) }))
+    }
+
     // ----- In-app notifications (admin broadcast / DM to specific customer) -----
     if (route === '/admin/notifications' && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
@@ -828,6 +934,9 @@ async function handleRoute(request, { params }) {
       const title = String(body.title || '').trim()
       const message = String(body.message || '').trim()
       const sendEmailToo = body.sendEmail !== false
+      // NEW: accept guest emails (item 13) + attachments (item 15)
+      const guestEmails = Array.isArray(body.guestEmails) ? body.guestEmails.filter(e => /.+@.+/.test(String(e || ''))) : []
+      const attachments = Array.isArray(body.attachments) ? body.attachments.filter(a => a?.url).map(a => ({ url: a.url, filename: a.filename || 'attachment', mime: a.mime || 'application/octet-stream', bytes: a.bytes || 0 })) : []
       if (!title || !message) return handleCORS(NextResponse.json({ error: 'Title and message required' }, { status: 400 }))
 
       let recipients = []
@@ -835,12 +944,15 @@ async function handleRoute(request, { params }) {
         const c = await db.collection('customers').findOne({ id: body.customerId })
         if (!c) return handleCORS(NextResponse.json({ error: 'Customer not found' }, { status: 404 }))
         recipients = [c]
+      } else if (guestEmails.length > 0) {
+        // Guest-only send — build synthetic "recipient" records so we log a message even though there's no customer doc.
+        recipients = guestEmails.map(email => ({ id: null, email: String(email).toLowerCase(), name: '' }))
       } else {
         recipients = await db.collection('customers').find({}).toArray()
       }
 
       const now = new Date().toISOString()
-      const notifDocs = recipients.map(r => ({
+      const notifDocs = recipients.filter(r => r.id).map(r => ({
         id: uuidv4(), customerId: r.id, title, message,
         read: false, createdAt: now,
       }))
@@ -849,8 +961,10 @@ async function handleRoute(request, { params }) {
       let emailStats = { sent: 0, failed: 0, errors: [] }
       const escName = (n) => String(n || 'there').replace(/[<>&"']/g, s => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[s]))
       if (sendEmailToo) {
+        // Build a small "attachments" block that lists inline download links (email-safe).
+        const attachHtml = attachments.length ? `<div style="margin-top:18px;padding:12px 14px;border-radius:10px;background:#f9f6f2;"><div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#7A1028;font-weight:700;margin-bottom:6px;">Attached files</div>${attachments.map(a => `<div style="font-size:12px;margin-top:4px;"><a href="${a.url}" style="color:#7A1028;">${escName(a.filename)}</a></div>`).join('')}</div>` : ''
         const results = await Promise.allSettled(recipients.map(async r => {
-          const html = wrapHtmlEmail({ subject: title, bodyHtml: `<p style="margin:0 0 12px 0;">Hi ${escName(r.name?.split(' ')[0] || 'there')},</p>` + textToHtml(message) })
+          const html = wrapHtmlEmail({ subject: title, bodyHtml: `<p style="margin:0 0 12px 0;">Hi ${escName(r.name?.split(' ')[0] || 'there')},</p>` + textToHtml(message) + attachHtml })
           return sendEmail({ to: r.email, subject: title, html })
         }))
         for (const res of results) {
@@ -859,11 +973,10 @@ async function handleRoute(request, { params }) {
         }
       }
 
-      // Record broadcast in a message_log for admin history
       await db.collection('message_log').insertOne({
         id: uuidv4(), title, message, sentAt: now,
-        target: body.customerId ? { customerId: body.customerId, email: recipients[0]?.email } : { broadcast: true, count: recipients.length },
-        emailStats,
+        target: body.customerId ? { customerId: body.customerId, email: recipients[0]?.email } : guestEmails.length ? { guests: guestEmails } : { broadcast: true, count: recipients.length },
+        attachments, emailStats,
       })
 
       return handleCORS(NextResponse.json({ ok: true, deliveredNotifications: notifDocs.length, emailStats }))
@@ -945,6 +1058,15 @@ async function handleRoute(request, { params }) {
       upd.updatedAt = new Date().toISOString()
       const r = await db.collection('orders').updateOne({ id }, { $set: upd })
       if (r.matchedCount === 0) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      // Auto-send a branded status email when the admin sets a customer-facing status (item 12).
+      if (body.status && body.notifyCustomer !== false) {
+        const order = await db.collection('orders').findOne({ id })
+        const labelMap = { paid:'Payment received', in_production:'Your order is in production', ready_for_pickup:'Ready for pickup', shipped:'Your order has shipped', delivered:'Delivered', cancelled:'Order cancelled' }
+        const label = labelMap[body.status] || `Order update: ${body.status}`
+        if (order && labelMap[body.status]) {
+          sendOrderStatusEmail({ order, statusLabel: label, note: body.customerNote || body.internalNotes || '' }).catch(() => {})
+        }
+      }
       return handleCORS(NextResponse.json({ ok: true, ...upd }))
     }
 

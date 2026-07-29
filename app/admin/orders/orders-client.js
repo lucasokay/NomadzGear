@@ -266,6 +266,11 @@ export default function OrdersClient({ initialOrders }) {
                           <div className="flex-1 min-w-0">
                             <div className="font-medium flex items-center gap-2">
                               {it.productName}
+                              {(it.productId === 'transfer' || it.productId === 'transfer-gang') && (
+                                <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-[#A52443]/25 text-[#A52443] font-semibold">
+                                  {it.productId === 'transfer-gang' ? 'Gang Sheet' : 'DTF Transfer'}
+                                </span>
+                              )}
                               {isSocial && <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-[#A52443]/30 text-[#A52443] font-semibold">Social Media</span>}
                             </div>
                             <div className="text-xs text-white/60 mt-0.5">{it.colorName} · {it.size} · {it.location} · Qty {it.quantity}</div>
