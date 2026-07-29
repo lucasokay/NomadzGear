@@ -27,6 +27,7 @@ export default function NzNav() {
   const links = [
     { href: '/',          label: 'HOME' },
     { href: '/studio',    label: 'DESIGN STUDIO' },
+    { href: '/transfers', label: 'TRANSFER SHEETS' },
     { href: '/#products', label: 'SHOP' },
     { href: '/#how',      label: 'HOW IT WORKS' },
     { href: '/#faq',      label: 'FAQ' },

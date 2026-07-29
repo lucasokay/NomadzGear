@@ -3,6 +3,7 @@ import { Providers } from './providers'
 import { Inter, Bebas_Neue } from 'next/font/google'
 import ChatGate from '@/components/nz/chat-gate'
 import MusicGate from '@/components/nz/music-gate'
+import ThemeToggle from '@/components/nz/theme-toggle'
 
 const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--font-inter' })
 const bebas = Bebas_Neue({ subsets: ['latin'], weight: '400', display: 'swap', variable: '--font-bebas' })
@@ -17,6 +18,15 @@ export default function RootLayout({ children }) {
     <html lang="en" translate="no" className={`dark notranslate ${inter.variable} ${bebas.variable}`}>
       <head>
         <meta name="google" content="notranslate" />
+        {/* Apply saved theme BEFORE hydration to prevent flash of default theme */}
+        <script dangerouslySetInnerHTML={{__html:`
+          (function(){
+            try {
+              var t = localStorage.getItem('nz_theme_v1')
+              if (t === 'purple') document.documentElement.setAttribute('data-theme','purple')
+            } catch(_) {}
+          })();
+        `}}/>
         <script dangerouslySetInnerHTML={{__html:`
           (function(){
             // Suppress harmless async DOM errors from browser extensions (Google Translate, Grammarly, etc.)
@@ -56,6 +66,7 @@ export default function RootLayout({ children }) {
         <Providers>{children}</Providers>
         <ChatGate/>
         <MusicGate/>
+        <ThemeToggle/>
       </body>
     </html>
   )

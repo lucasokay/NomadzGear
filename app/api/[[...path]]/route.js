@@ -3,10 +3,11 @@ import { v4 as uuidv4 } from 'uuid'
 import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { calcQuote, PRODUCTS, PRINT_SIZES } from '@/lib/pricing'
+import { priceTransfer, priceGangSheet } from '@/lib/transfers'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
-import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml } from '@/lib/mailer'
+import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml, sendOrderConfirmationEmail, sendOrderStatusEmail } from '@/lib/mailer'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 import { v2 as cloudinary } from 'cloudinary'
@@ -183,6 +184,29 @@ async function handleRoute(request, { params }) {
       let subtotal = 0, shipping = 0, allPickup = true
       const line_items = []
       for (const it of items) {
+        // Handle DTF Transfer items separately — their pricing is different (size × qty tiers or gang-sheet flat).
+        if (it.productId === 'transfer' && it.transferMode === 'individual') {
+          const p = priceTransfer(it.transferSizeId, it.quantity)
+          if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
+          subtotal += p.total
+          if (!it.pickup) allPickup = false
+          line_items.push({
+            price_data: { currency:'usd', product_data:{ name: `${it.productName || 'DTF Transfer'} · Qty ${it.quantity}` }, unit_amount: Math.round((p.total / it.quantity) * 100) },
+            quantity: it.quantity,
+          })
+          continue
+        }
+        if (it.productId === 'transfer-gang' && it.transferMode === 'gang') {
+          const p = priceGangSheet(it.transferSizeId)
+          if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
+          subtotal += p.total
+          if (!it.pickup) allPickup = false
+          line_items.push({
+            price_data: { currency:'usd', product_data:{ name: it.productName || 'DTF Gang Sheet' }, unit_amount: Math.round(p.total * 100) },
+            quantity: 1,
+          })
+          continue
+        }
         const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: it.locations || 1, rush: it.rush, pickup: it.pickup })
         if (q.error) return handleCORS(NextResponse.json({ error: q.error }, { status: 400 }))
         subtotal += q.subtotal
@@ -273,6 +297,8 @@ async function handleRoute(request, { params }) {
         const order = await db.collection('orders').findOne({ stripeSessionId: sid })
         if (order && session.payment_status === 'paid' && order.status !== 'paid') {
           await db.collection('orders').updateOne({ id: order.id }, { $set: { status: 'paid', paidAt: new Date().toISOString(), stripePaymentIntent: session.payment_intent } })
+          // Send branded confirmation email now that Stripe has confirmed payment.
+          sendOrderConfirmationEmail({ order: { ...order, status: 'paid' }, paidNow: true }).catch(() => {})
         }
         return handleCORS(NextResponse.json({ orderCode: order?.code, total: order?.totals?.total, paid: session.payment_status === 'paid' }))
       } catch (err) {
@@ -290,6 +316,16 @@ async function handleRoute(request, { params }) {
 
       let subtotal = 0, shipping = 0
       for (const it of items) {
+        if (it.productId === 'transfer' && it.transferMode === 'individual') {
+          const p = priceTransfer(it.transferSizeId, it.quantity)
+          if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
+          subtotal += p.total; continue
+        }
+        if (it.productId === 'transfer-gang' && it.transferMode === 'gang') {
+          const p = priceGangSheet(it.transferSizeId)
+          if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
+          subtotal += p.total; continue
+        }
         const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: it.locations || 1, rush: it.rush, pickup: it.pickup })
         subtotal += q.subtotal
         if (!it.pickup) shipping += q.shipping
@@ -317,6 +353,8 @@ async function handleRoute(request, { params }) {
       }
       await db.collection('orders').insertOne(doc)
       if (resolvedCoupon) await consumeCoupon(resolvedCoupon, orderId)
+      // Fire-and-forget confirmation email so a failing SMTP doesn't block checkout.
+      sendOrderConfirmationEmail({ order: doc, paidNow: false }).catch(() => {})
       return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total, discount }))
     }
 

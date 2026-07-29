@@ -170,3 +170,92 @@ input[type="number"], input[type="text"], input[type="email"], input[type="passw
   * { @apply border-border; }
   body { @apply bg-background text-foreground; }
 }
+
+/* ============================================================
+   THEME 2 · PURPLE MODE (optional — toggled via data-theme="purple" on <html>)
+   Redefines the maroon palette + overrides Tailwind arbitrary hex classes.
+   The default (maroon/black/cream) theme stays exactly as-is when
+   the attribute is absent.
+   ============================================================ */
+
+html[data-theme="purple"] {
+  --nz-maroon:       #4A20B8;
+  --nz-maroon-light: #6D3BFF;
+  --nz-maroon-dark:  #2A0F70;
+  --nz-orange:       #4A20B8;
+  --nz-orange-2:     #6D3BFF;
+  --nz-bg:           #0D0818;
+  --nz-bg-2:         #150C24;
+  --nz-card:         #1C1030;
+  --nz-border:        rgba(155,120,255,0.14);
+  --nz-border-strong: rgba(109,59,255,0.60);
+}
+
+/* Body / ambient background reworked for the purple night sky look */
+html[data-theme="purple"] body { background: var(--nz-bg); }
+html[data-theme="purple"] .nz-ambient {
+  background:
+    radial-gradient(ellipse 80% 60% at 15% 5%,  rgba(109,59,255,0.26),  transparent 60%),
+    radial-gradient(ellipse 60% 50% at 92% 15%, rgba(155,90,255,0.20),  transparent 60%),
+    radial-gradient(ellipse 55% 45% at 50% 100%,rgba(74,32,184,0.20),   transparent 60%),
+    linear-gradient(180deg, #0D0818 0%, #150C24 100%);
+}
+html[data-theme="purple"] .nz-glass {
+  background: rgba(155,120,255,0.06);
+  border-color: rgba(155,120,255,0.14);
+}
+html[data-theme="purple"] .nz-card {
+  background: linear-gradient(180deg, rgba(155,120,255,0.07), rgba(155,120,255,0.02));
+  border-color: rgba(155,120,255,0.16);
+}
+
+/* Buttons & primary CTAs — swap the maroon gradient for the new purple one */
+html[data-theme="purple"] .nz-primary-btn,
+html[data-theme="purple"] .nz-orange-btn {
+  background: linear-gradient(135deg, #4A20B8 0%, #6D3BFF 100%) !important;
+}
+html[data-theme="purple"] .nz-orange-text {
+  background: linear-gradient(90deg, #6D3BFF, #4A20B8) !important;
+  -webkit-background-clip: text;
+          background-clip: text;
+  color: transparent;
+}
+html[data-theme="purple"] .nz-ghost-btn {
+  border-color: rgba(109,59,255,0.35);
+}
+
+/* Tailwind arbitrary hex overrides — covers the ~15 most-used maroon variants */
+html[data-theme="purple"] .bg-\[\#A52443\]     { background-color: #6D3BFF !important; }
+html[data-theme="purple"] .text-\[\#A52443\]   { color: #6D3BFF !important; }
+html[data-theme="purple"] .border-\[\#A52443\] { border-color: #6D3BFF !important; }
+html[data-theme="purple"] .fill-\[\#A52443\]   { fill: #6D3BFF !important; }
+html[data-theme="purple"] .stroke-\[\#A52443\] { stroke: #6D3BFF !important; }
+html[data-theme="purple"] .from-\[\#A52443\]   { --tw-gradient-from: #6D3BFF var(--tw-gradient-from-position) !important; --tw-gradient-to: rgb(109 59 255 / 0) var(--tw-gradient-to-position) !important; --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important; }
+html[data-theme="purple"] .to-\[\#A52443\]     { --tw-gradient-to: #6D3BFF var(--tw-gradient-to-position) !important; }
+html[data-theme="purple"] .via-\[\#A52443\]    { --tw-gradient-via: #6D3BFF var(--tw-gradient-via-position) !important; }
+
+html[data-theme="purple"] .bg-\[\#7A1028\]     { background-color: #4A20B8 !important; }
+html[data-theme="purple"] .text-\[\#7A1028\]   { color: #4A20B8 !important; }
+html[data-theme="purple"] .border-\[\#7A1028\] { border-color: #4A20B8 !important; }
+html[data-theme="purple"] .from-\[\#7A1028\]   { --tw-gradient-from: #4A20B8 var(--tw-gradient-from-position) !important; }
+html[data-theme="purple"] .to-\[\#7A1028\]     { --tw-gradient-to: #4A20B8 var(--tw-gradient-to-position) !important; }
+
+/* Common opacity variants (Tailwind escape → /10, /15, /20, /25, /30, /40, /50, /60) */
+html[data-theme="purple"] .bg-\[\#A52443\]\/10  { background-color: rgb(109 59 255 / 0.10) !important; }
+html[data-theme="purple"] .bg-\[\#A52443\]\/15  { background-color: rgb(109 59 255 / 0.15) !important; }
+html[data-theme="purple"] .bg-\[\#A52443\]\/20  { background-color: rgb(109 59 255 / 0.20) !important; }
+html[data-theme="purple"] .bg-\[\#A52443\]\/25  { background-color: rgb(109 59 255 / 0.25) !important; }
+html[data-theme="purple"] .bg-\[\#A52443\]\/30  { background-color: rgb(109 59 255 / 0.30) !important; }
+html[data-theme="purple"] .bg-\[\#A52443\]\/40  { background-color: rgb(109 59 255 / 0.40) !important; }
+html[data-theme="purple"] .border-\[\#A52443\]\/40 { border-color: rgb(109 59 255 / 0.40) !important; }
+html[data-theme="purple"] .border-\[\#A52443\]\/50 { border-color: rgb(109 59 255 / 0.50) !important; }
+html[data-theme="purple"] .bg-\[\#7A1028\]\/10  { background-color: rgb(74 32 184 / 0.10) !important; }
+html[data-theme="purple"] .bg-\[\#7A1028\]\/15  { background-color: rgb(74 32 184 / 0.15) !important; }
+html[data-theme="purple"] .bg-\[\#7A1028\]\/20  { background-color: rgb(74 32 184 / 0.20) !important; }
+html[data-theme="purple"] .bg-\[\#7A1028\]\/25  { background-color: rgb(74 32 184 / 0.25) !important; }
+html[data-theme="purple"] .bg-\[\#7A1028\]\/30  { background-color: rgb(74 32 184 / 0.30) !important; }
+html[data-theme="purple"] .border-\[\#7A1028\]\/40 { border-color: rgb(74 32 184 / 0.40) !important; }
+
+/* Smooth transition when toggling themes */
+html { transition: background-color 0.4s ease, color 0.4s ease; }
+* { transition: background-color 0.25s ease, border-color 0.25s ease, color 0.15s ease; }
