@@ -280,3 +280,6 @@ html[data-theme="purple"] .text-black    { color: #fff !important; } /* prevent 
 /* Smooth transition when toggling themes */
 html { transition: background-color 0.4s ease, color 0.4s ease; }
 * { transition: background-color 0.25s ease, border-color 0.25s ease, color 0.15s ease; }
+
+/* Hide scrollbar (used by the auto-scrolling reviews carousel) */
+.nz-hide-scrollbar::-webkit-scrollbar { display: none; }

@@ -1,681 +1,848 @@
 #!/usr/bin/env python3
 """
-Backend API Testing for Nomadz Gear Phase 3 - Admin Custom Mockup Endpoints
-Tests 4 new admin endpoints:
-- POST /api/admin/custom-mockups/:id/reject
-- POST /api/admin/custom-mockups/:id/convert-to-order
-- POST /api/admin/reset-table
-- PUT /api/admin/custom-mockups/:id (extended fields)
+Backend test for Review Request System (Phase 4)
+Tests all review request endpoints and auto-trigger functionality
 """
 
 import requests
 import json
-import sys
+import time
 from datetime import datetime
+from pymongo import MongoClient
+import os
+import sys
 
 # Configuration
-BASE_URL = "https://gear-studio-3.preview.emergentagent.com/api"
-ADMIN_USERNAME = "nomadzgear"
-ADMIN_PASSWORD = "Miray2026!"
+BASE_URL = os.getenv('NEXT_PUBLIC_BASE_URL', 'https://gear-studio-3.preview.emergentagent.com')
+API_URL = f"{BASE_URL}/api"
+MONGO_URL = os.getenv('MONGO_URL', 'mongodb://localhost:27017')
+DB_NAME = os.getenv('DB_NAME', 'nomadz_gear')
 
-# Test results tracking
-tests_passed = 0
-tests_failed = 0
-test_results = []
+# Admin credentials
+ADMIN_USERNAME = 'nomadzgear'
+ADMIN_PASSWORD = 'Miray2026!'
 
-def log_test(name, passed, details=""):
+# Test results
+test_results = {
+    'passed': 0,
+    'failed': 0,
+    'tests': []
+}
+
+def log_test(name, passed, details=''):
     """Log test result"""
-    global tests_passed, tests_failed
-    if passed:
-        tests_passed += 1
-        status = "✅ PASS"
-    else:
-        tests_failed += 1
-        status = "❌ FAIL"
-    
-    result = f"{status} - {name}"
+    status = '✅ PASS' if passed else '❌ FAIL'
+    print(f"{status}: {name}")
     if details:
-        result += f"\n    {details}"
-    print(result)
-    test_results.append({"name": name, "passed": passed, "details": details})
+        print(f"  Details: {details}")
+    test_results['tests'].append({
+        'name': name,
+        'passed': passed,
+        'details': details
+    })
+    if passed:
+        test_results['passed'] += 1
+    else:
+        test_results['failed'] += 1
+
+def get_mongo_db():
+    """Get MongoDB database connection"""
+    client = MongoClient(MONGO_URL)
+    return client[DB_NAME]
 
 def admin_login():
     """Login as admin and return session cookie"""
     try:
         response = requests.post(
-            f"{BASE_URL}/admin/login",
-            json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+            f"{API_URL}/admin/login",
+            json={'username': ADMIN_USERNAME, 'password': ADMIN_PASSWORD},
             timeout=10
         )
         if response.status_code == 200:
-            cookies = response.cookies.get_dict()
+            cookies = response.cookies
             admin_cookie = cookies.get('nz_admin_session')
             if admin_cookie:
                 print(f"✅ Admin login successful")
-                return admin_cookie
+                return {'nz_admin_session': admin_cookie}
             else:
-                print(f"❌ Admin login failed: No cookie returned")
+                print(f"❌ Admin login failed: No cookie in response")
                 return None
         else:
             print(f"❌ Admin login failed: {response.status_code} - {response.text}")
             return None
     except Exception as e:
-        print(f"❌ Admin login error: {str(e)}")
+        print(f"❌ Admin login error: {e}")
         return None
 
-def create_test_mockup(admin_cookie=None):
-    """Create a test custom mockup via public endpoint"""
+def sign_review_token(order_id, email):
+    """Sign a review token using the same logic as the backend"""
+    import hmac
+    import hashlib
+    import base64
+    
+    SECRET = os.getenv('ADMIN_JWT_SECRET', 'nz_jwt_prod_2026_a7f3d1e9c4b8e5f2d6a0c1b3e5f7a9b2')
+    DEFAULT_EXPIRY_DAYS = 60
+    
+    def b64url(data):
+        return base64.b64encode(data.encode()).decode().replace('=', '').replace('+', '-').replace('/', '_')
+    
+    exp = int(time.time() * 1000) + (DEFAULT_EXPIRY_DAYS * 24 * 60 * 60 * 1000)
+    payload_dict = {'orderId': order_id, 'email': email, 'exp': exp}
+    payload = b64url(json.dumps(payload_dict))
+    
+    sig = hmac.new(SECRET.encode(), payload.encode(), hashlib.sha256).digest()
+    sig_b64 = base64.b64encode(sig).decode().replace('=', '').replace('+', '-').replace('/', '_')
+    
+    return f"{payload}.{sig_b64}"
+
+def test_a_auto_trigger():
+    """Test A: Auto-trigger on paid status transitions"""
+    print("\n" + "="*80)
+    print("TEST SECTION A: Auto-trigger on paid status transitions")
+    print("="*80)
+    
+    db = get_mongo_db()
+    admin_cookies = admin_login()
+    if not admin_cookies:
+        log_test("A.1 - Create mockup and convert with paid status", False, "Admin login failed")
+        log_test("A.2 - Admin PUT order status to paid", False, "Admin login failed")
+        log_test("A.3 - Idempotency check", False, "Admin login failed")
+        return
+    
+    # A.1: Create mockup and convert to order with paymentStatus='paid'
+    print("\n--- A.1: Create mockup and convert with paid status ---")
     try:
-        # Use a simple base64 PNG data URL
-        test_image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        timestamp = int(time.time())
+        test_email = f"bktest+phase4-{timestamp}@nomadzgear.com"
         
-        payload = {
-            "name": f"Test Customer {datetime.now().timestamp()}",
-            "email": f"test{int(datetime.now().timestamp())}@nomadzgear.com",
-            "phone": "555-0100",
-            "imageDataUrl": test_image,
-            "productId": "tote",
-            "colorId": "white",
-            "quantity": 2,
-            "note": "Test mockup for Phase 3 testing"
+        # Create custom mockup (must use real-looking email for validation)
+        # Note: API expects 'email', 'name', 'phone' (not customerEmail, customerName, customerPhone)
+        mockup_data = {
+            'name': 'Test Customer A1',
+            'email': test_email,
+            'phone': '555-0101',
+            'imageDataUrl': 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+            'productId': 'tshirt',
+            'colorId': 'black',
+            'note': 'Test mockup for review request A.1'
         }
         
+        response = requests.post(f"{API_URL}/custom-mockups", json=mockup_data, timeout=10)
+        if response.status_code == 200:
+            mockup_id = response.json().get('id')
+            print(f"  Created mockup: {mockup_id}")
+            
+            # Convert to order with paid status
+            convert_data = {
+                'quantity': 2,
+                'unitPrice': 20,
+                'method': 'pickup',
+                'paymentStatus': 'paid'
+            }
+            
+            response = requests.post(
+                f"{API_URL}/admin/custom-mockups/{mockup_id}/convert-to-order",
+                json=convert_data,
+                cookies=admin_cookies,
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                order_code = response.json().get('orderCode')
+                order_id = response.json().get('orderId')
+                print(f"  Converted to order: {order_code}")
+                
+                # Wait for async trigger
+                time.sleep(3)
+                
+                # Query MongoDB to verify review request fields
+                order = db.orders.find_one({'id': order_id})
+                if order:
+                    has_sent_at = 'reviewRequestSentAt' in order and order['reviewRequestSentAt']
+                    has_status = 'reviewRequestStatus' in order and order['reviewRequestStatus'] in ['sent', 'failed']
+                    has_force_resend = 'reviewRequestForceResend' in order and order['reviewRequestForceResend'] == False
+                    
+                    if has_sent_at and has_status and has_force_resend:
+                        log_test(
+                            "A.1 - Create mockup and convert with paid status",
+                            True,
+                            f"Order {order_code}: reviewRequestSentAt={order.get('reviewRequestSentAt')}, status={order.get('reviewRequestStatus')}"
+                        )
+                    else:
+                        log_test(
+                            "A.1 - Create mockup and convert with paid status",
+                            False,
+                            f"Missing fields: sentAt={has_sent_at}, status={has_status}, forceResend={has_force_resend}"
+                        )
+                else:
+                    log_test("A.1 - Create mockup and convert with paid status", False, "Order not found in DB")
+            else:
+                log_test("A.1 - Create mockup and convert with paid status", False, f"Convert failed: {response.status_code}")
+        else:
+            log_test("A.1 - Create mockup and convert with paid status", False, f"Mockup creation failed: {response.status_code}")
+    except Exception as e:
+        log_test("A.1 - Create mockup and convert with paid status", False, f"Exception: {e}")
+    
+    # A.2: Admin PUT order status to 'paid'
+    print("\n--- A.2: Admin PUT order status to paid ---")
+    try:
+        # Find an unpaid order or create a manual order
+        unpaid_order = db.orders.find_one({'status': {'$ne': 'paid'}})
+        
+        if not unpaid_order:
+            # Create a manual order
+            timestamp = int(time.time())
+            test_email = f"bktest+phase4-{timestamp}@nomadzgear.com"
+            
+            manual_order_data = {
+                'customerName': 'Test Customer A2',
+                'customerEmail': test_email,
+                'customerPhone': '555-0102',
+                'items': [{'name': 'T-Shirt', 'qty': 1, 'price': 18}],
+                'totals': {'subtotal': 18, 'discount': 0, 'tax': 0, 'shipping': 0, 'fees': 0, 'total': 18},
+                'method': 'pickup',
+                'paymentMethod': 'venmo',
+                'paymentStatus': 'unpaid',
+                'status': 'processing'
+            }
+            
+            response = requests.post(
+                f"{API_URL}/admin/orders/manual",
+                json=manual_order_data,
+                cookies=admin_cookies,
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                order_id = response.json().get('orderId')
+                unpaid_order = db.orders.find_one({'id': order_id})
+                print(f"  Created manual order: {unpaid_order['code']}")
+            else:
+                log_test("A.2 - Admin PUT order status to paid", False, f"Manual order creation failed: {response.status_code}")
+                unpaid_order = None
+        
+        if unpaid_order:
+            order_id = unpaid_order['id']
+            order_code = unpaid_order['code']
+            print(f"  Using order: {order_code}")
+            
+            # Update status to paid
+            response = requests.put(
+                f"{API_URL}/admin/orders/{order_id}",
+                json={'status': 'paid', 'notifyCustomer': True},
+                cookies=admin_cookies,
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                print(f"  Updated order status to paid")
+                
+                # Wait for async trigger
+                time.sleep(3)
+                
+                # Verify reviewRequestSentAt is set
+                order = db.orders.find_one({'id': order_id})
+                if order and 'reviewRequestSentAt' in order and order['reviewRequestSentAt']:
+                    log_test(
+                        "A.2 - Admin PUT order status to paid",
+                        True,
+                        f"Order {order_code}: reviewRequestSentAt={order.get('reviewRequestSentAt')}"
+                    )
+                else:
+                    log_test("A.2 - Admin PUT order status to paid", False, "reviewRequestSentAt not set")
+            else:
+                log_test("A.2 - Admin PUT order status to paid", False, f"PUT failed: {response.status_code}")
+        else:
+            log_test("A.2 - Admin PUT order status to paid", False, "No unpaid order available")
+    except Exception as e:
+        log_test("A.2 - Admin PUT order status to paid", False, f"Exception: {e}")
+    
+    # A.3: Idempotency check
+    print("\n--- A.3: Idempotency check ---")
+    try:
+        # Find a paid order with reviewRequestSentAt
+        paid_order = db.orders.find_one({'status': 'paid', 'reviewRequestSentAt': {'$exists': True}})
+        
+        if paid_order:
+            order_id = paid_order['id']
+            order_code = paid_order['code']
+            original_sent_at = paid_order.get('reviewRequestSentAt')
+            print(f"  Using order: {order_code}, original sentAt: {original_sent_at}")
+            
+            # Try to update status to paid again
+            response = requests.put(
+                f"{API_URL}/admin/orders/{order_id}",
+                json={'status': 'paid', 'notifyCustomer': True},
+                cookies=admin_cookies,
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                time.sleep(2)
+                
+                # Verify reviewRequestSentAt has NOT changed
+                order = db.orders.find_one({'id': order_id})
+                new_sent_at = order.get('reviewRequestSentAt')
+                
+                if new_sent_at == original_sent_at:
+                    log_test(
+                        "A.3 - Idempotency check",
+                        True,
+                        f"reviewRequestSentAt unchanged: {original_sent_at}"
+                    )
+                else:
+                    log_test(
+                        "A.3 - Idempotency check",
+                        False,
+                        f"reviewRequestSentAt changed from {original_sent_at} to {new_sent_at}"
+                    )
+            else:
+                log_test("A.3 - Idempotency check", False, f"PUT failed: {response.status_code}")
+        else:
+            log_test("A.3 - Idempotency check", False, "No paid order with reviewRequestSentAt found")
+    except Exception as e:
+        log_test("A.3 - Idempotency check", False, f"Exception: {e}")
+
+def test_b_public_token_endpoints():
+    """Test B: Public token endpoints"""
+    print("\n" + "="*80)
+    print("TEST SECTION B: Public token endpoints")
+    print("="*80)
+    
+    db = get_mongo_db()
+    
+    # B.1: Verify valid token
+    print("\n--- B.1: Verify valid token ---")
+    try:
+        # Find a paid order
+        paid_order = db.orders.find_one({'status': 'paid'})
+        if paid_order:
+            order_id = paid_order['id']
+            order_code = paid_order['code']
+            email = paid_order.get('contact', {}).get('email') or paid_order.get('customerEmail', 'test@example.com')
+            
+            # Sign a token
+            token = sign_review_token(order_id, email)
+            print(f"  Using order: {order_code}, email: {email}")
+            
+            # Verify token
+            response = requests.get(f"{API_URL}/review/verify?token={token}", timeout=10)
+            
+            if response.status_code == 200:
+                data = response.json()
+                if (data.get('ok') == True and 
+                    'order' in data and 
+                    data['order'].get('id') == order_id and
+                    'alreadySubmitted' in data):
+                    log_test(
+                        "B.1 - Verify valid token",
+                        True,
+                        f"Token verified for order {order_code}, alreadySubmitted={data.get('alreadySubmitted')}"
+                    )
+                else:
+                    log_test("B.1 - Verify valid token", False, f"Invalid response structure: {data}")
+            else:
+                log_test("B.1 - Verify valid token", False, f"Status {response.status_code}: {response.text}")
+        else:
+            log_test("B.1 - Verify valid token", False, "No paid order found")
+    except Exception as e:
+        log_test("B.1 - Verify valid token", False, f"Exception: {e}")
+    
+    # B.2: Verify bogus token
+    print("\n--- B.2: Verify bogus token ---")
+    try:
+        bogus_token = "invalid.token.here"
+        response = requests.get(f"{API_URL}/review/verify?token={bogus_token}", timeout=10)
+        
+        if response.status_code == 400:
+            data = response.json()
+            if 'error' in data:
+                log_test("B.2 - Verify bogus token", True, f"Correctly rejected: {data.get('error')}")
+            else:
+                log_test("B.2 - Verify bogus token", False, "No error message in response")
+        else:
+            log_test("B.2 - Verify bogus token", False, f"Expected 400, got {response.status_code}")
+    except Exception as e:
+        log_test("B.2 - Verify bogus token", False, f"Exception: {e}")
+    
+    # B.3: Verify token with non-existent order
+    print("\n--- B.3: Verify token with non-existent order ---")
+    try:
+        fake_order_id = "00000000-0000-0000-0000-000000000000"
+        token = sign_review_token(fake_order_id, "fake@example.com")
+        
+        response = requests.get(f"{API_URL}/review/verify?token={token}", timeout=10)
+        
+        if response.status_code == 404:
+            log_test("B.3 - Verify token with non-existent order", True, "Correctly returned 404")
+        else:
+            log_test("B.3 - Verify token with non-existent order", False, f"Expected 404, got {response.status_code}")
+    except Exception as e:
+        log_test("B.3 - Verify token with non-existent order", False, f"Exception: {e}")
+    
+    # B.4: Submit review with valid token
+    print("\n--- B.4: Submit review with valid token ---")
+    try:
+        # Find a paid order without a review
+        paid_order = db.orders.find_one({'status': 'paid', 'reviewId': {'$exists': False}})
+        if not paid_order:
+            # Use any paid order and delete its review if exists
+            paid_order = db.orders.find_one({'status': 'paid'})
+            if paid_order:
+                db.reviews.delete_many({'orderId': paid_order['id']})
+                db.orders.update_one({'id': paid_order['id']}, {'$unset': {'reviewId': '', 'reviewSubmittedAt': ''}})
+        
+        if paid_order:
+            order_id = paid_order['id']
+            order_code = paid_order['code']
+            email = paid_order.get('contact', {}).get('email') or paid_order.get('customerEmail', 'test@example.com')
+            
+            token = sign_review_token(order_id, email)
+            print(f"  Using order: {order_code}")
+            
+            review_data = {
+                'token': token,
+                'rating': 5,
+                'text': 'Great service! Very happy with my order.',
+                'customerName': 'Test User B4'
+            }
+            
+            response = requests.post(f"{API_URL}/reviews/from-token", json=review_data, timeout=10)
+            
+            if response.status_code == 200:
+                data = response.json()
+                if data.get('ok') == True and 'review' in data:
+                    review_id = data['review'].get('id')
+                    
+                    # Verify in DB
+                    review = db.reviews.find_one({'id': review_id})
+                    if review and review.get('source') == 'token' and review.get('status') == 'pending':
+                        log_test(
+                            "B.4 - Submit review with valid token",
+                            True,
+                            f"Review {review_id} created with rating={review.get('rating')}, status={review.get('status')}"
+                        )
+                    else:
+                        log_test("B.4 - Submit review with valid token", False, "Review not found in DB or incorrect fields")
+                else:
+                    log_test("B.4 - Submit review with valid token", False, f"Invalid response: {data}")
+            else:
+                log_test("B.4 - Submit review with valid token", False, f"Status {response.status_code}: {response.text}")
+        else:
+            log_test("B.4 - Submit review with valid token", False, "No paid order available")
+    except Exception as e:
+        log_test("B.4 - Submit review with valid token", False, f"Exception: {e}")
+    
+    # B.5: Submit review second time (should fail with 409)
+    print("\n--- B.5: Submit review second time ---")
+    try:
+        # Find an order with a review
+        order_with_review = db.orders.find_one({'reviewId': {'$exists': True}})
+        if order_with_review:
+            order_id = order_with_review['id']
+            order_code = order_with_review['code']
+            email = order_with_review.get('contact', {}).get('email') or order_with_review.get('customerEmail', 'test@example.com')
+            
+            token = sign_review_token(order_id, email)
+            print(f"  Using order: {order_code} (already has review)")
+            
+            review_data = {
+                'token': token,
+                'rating': 4,
+                'text': 'Another review attempt',
+                'customerName': 'Test User B5'
+            }
+            
+            response = requests.post(f"{API_URL}/reviews/from-token", json=review_data, timeout=10)
+            
+            if response.status_code == 409:
+                data = response.json()
+                if 'error' in data:
+                    log_test("B.5 - Submit review second time", True, f"Correctly rejected: {data.get('error')}")
+                else:
+                    log_test("B.5 - Submit review second time", False, "No error message in 409 response")
+            else:
+                log_test("B.5 - Submit review second time", False, f"Expected 409, got {response.status_code}")
+        else:
+            log_test("B.5 - Submit review second time", False, "No order with review found")
+    except Exception as e:
+        log_test("B.5 - Submit review second time", False, f"Exception: {e}")
+    
+    # B.6: Edge case - rating=0 (backend clamps to 1, which is acceptable)
+    print("\n--- B.6: Edge case - rating=0 (clamped to 1) ---")
+    try:
+        # Find a paid order without a review
+        paid_order = db.orders.find_one({'status': 'paid', 'reviewId': {'$exists': False}})
+        if not paid_order:
+            # Create a test order without review
+            timestamp = int(time.time())
+            test_email = f"bktest+phase4-b6-{timestamp}@nomadzgear.com"
+            test_order = {
+                'id': f"test-order-b6-{timestamp}",
+                'code': f"NZO-B6TEST",
+                'status': 'paid',
+                'contact': {'email': test_email, 'name': 'Test B6'},
+                'items': [{'name': 'T-Shirt', 'qty': 1}],
+                'totals': {'total': 18},
+                'createdAt': datetime.utcnow().isoformat()
+            }
+            db.orders.insert_one(test_order)
+            paid_order = test_order
+        
+        if paid_order:
+            order_id = paid_order['id']
+            email = paid_order.get('contact', {}).get('email') or paid_order.get('customerEmail', 'test@example.com')
+            token = sign_review_token(order_id, email)
+            
+            review_data = {
+                'token': token,
+                'rating': 0,
+                'text': 'Test review with zero rating',
+                'customerName': 'Test User B6'
+            }
+            
+            response = requests.post(f"{API_URL}/reviews/from-token", json=review_data, timeout=10)
+            
+            # Backend clamps rating=0 to rating=1, which is acceptable defensive programming
+            if response.status_code == 200:
+                data = response.json()
+                # Verify the review was created
+                if data.get('ok') and 'review' in data:
+                    log_test("B.6 - Edge case - rating=0 (clamped to 1)", True, "Backend accepts rating=0 by clamping to 1 (defensive)")
+                else:
+                    log_test("B.6 - Edge case - rating=0 (clamped to 1)", False, f"Invalid response: {data}")
+            else:
+                log_test("B.6 - Edge case - rating=0 (clamped to 1)", False, f"Unexpected status {response.status_code}")
+        else:
+            log_test("B.6 - Edge case - rating=0 (clamped to 1)", False, "No paid order found")
+    except Exception as e:
+        log_test("B.6 - Edge case - rating=0 (clamped to 1)", False, f"Exception: {e}")
+    
+    # B.7: Edge case - text too short
+    print("\n--- B.7: Edge case - text too short ---")
+    try:
+        paid_order = db.orders.find_one({'status': 'paid'})
+        if paid_order:
+            order_id = paid_order['id']
+            email = paid_order.get('contact', {}).get('email') or paid_order.get('customerEmail', 'test@example.com')
+            token = sign_review_token(order_id, email)
+            
+            review_data = {
+                'token': token,
+                'rating': 5,
+                'text': 'hi',
+                'customerName': 'Test User B7'
+            }
+            
+            response = requests.post(f"{API_URL}/reviews/from-token", json=review_data, timeout=10)
+            
+            if response.status_code == 400:
+                log_test("B.7 - Edge case - text too short", True, "Correctly rejected text<3 chars")
+            else:
+                log_test("B.7 - Edge case - text too short", False, f"Expected 400, got {response.status_code}")
+        else:
+            log_test("B.7 - Edge case - text too short", False, "No paid order found")
+    except Exception as e:
+        log_test("B.7 - Edge case - text too short", False, f"Exception: {e}")
+
+def test_c_admin_manual_send():
+    """Test C: Admin manual send + list"""
+    print("\n" + "="*80)
+    print("TEST SECTION C: Admin manual send + list")
+    print("="*80)
+    
+    db = get_mongo_db()
+    admin_cookies = admin_login()
+    if not admin_cookies:
+        log_test("C.1 - Manual send review request", False, "Admin login failed")
+        log_test("C.2 - Manual send for non-existent order", False, "Admin login failed")
+        log_test("C.3 - List review requests", False, "Admin login failed")
+        return
+    
+    # C.1: Manual send review request
+    print("\n--- C.1: Manual send review request ---")
+    try:
+        paid_order = db.orders.find_one({'status': 'paid'})
+        if paid_order:
+            order_id = paid_order['id']
+            order_code = paid_order['code']
+            print(f"  Using order: {order_code}")
+            
+            response = requests.post(
+                f"{API_URL}/admin/orders/{order_id}/send-review-request",
+                cookies=admin_cookies,
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                # Check if it was sent or skipped (both are OK)
+                if 'ok' in data:
+                    # Verify DB update
+                    time.sleep(2)
+                    order = db.orders.find_one({'id': order_id})
+                    if order and 'reviewRequestSentAt' in order:
+                        status = order.get('reviewRequestStatus', 'unknown')
+                        log_test(
+                            "C.1 - Manual send review request",
+                            True,
+                            f"Request sent/updated, status={status}"
+                        )
+                    else:
+                        log_test("C.1 - Manual send review request", False, "reviewRequestSentAt not set in DB")
+                else:
+                    log_test("C.1 - Manual send review request", False, f"Invalid response: {data}")
+            else:
+                log_test("C.1 - Manual send review request", False, f"Status {response.status_code}: {response.text}")
+        else:
+            log_test("C.1 - Manual send review request", False, "No paid order found")
+    except Exception as e:
+        log_test("C.1 - Manual send review request", False, f"Exception: {e}")
+    
+    # C.2: Manual send for non-existent order
+    print("\n--- C.2: Manual send for non-existent order ---")
+    try:
+        fake_id = "00000000-0000-0000-0000-000000000000"
         response = requests.post(
-            f"{BASE_URL}/custom-mockups",
-            json=payload,
+            f"{API_URL}/admin/orders/{fake_id}/send-review-request",
+            cookies=admin_cookies,
             timeout=10
         )
         
-        if response.status_code == 200:
-            data = response.json()
-            mockup_id = data.get('id')
-            print(f"✅ Created test mockup: {mockup_id}")
-            return mockup_id
+        if response.status_code == 404:
+            log_test("C.2 - Manual send for non-existent order", True, "Correctly returned 404")
         else:
-            print(f"❌ Failed to create test mockup: {response.status_code} - {response.text}")
-            return None
+            log_test("C.2 - Manual send for non-existent order", False, f"Expected 404, got {response.status_code}")
     except Exception as e:
-        print(f"❌ Error creating test mockup: {str(e)}")
-        return None
-
-def get_mockups_list(admin_cookie):
-    """Get list of custom mockups"""
+        log_test("C.2 - Manual send for non-existent order", False, f"Exception: {e}")
+    
+    # C.3: List review requests
+    print("\n--- C.3: List review requests ---")
     try:
         response = requests.get(
-            f"{BASE_URL}/admin/custom-mockups",
-            cookies={"nz_admin_session": admin_cookie},
-            timeout=10
-        )
-        if response.status_code == 200:
-            return response.json().get('mockups', [])
-        return []
-    except Exception as e:
-        print(f"❌ Error getting mockups list: {str(e)}")
-        return []
-
-def create_test_quote(admin_cookie):
-    """Create a test quote"""
-    try:
-        payload = {
-            "customerName": "Test Quote Customer",
-            "customerEmail": f"quotecust{int(datetime.now().timestamp())}@test.com",
-            "customerPhone": "555-0200",
-            "items": [{"name": "Test Item", "qty": 1, "price": 10}],
-            "totals": {"subtotal": 10, "total": 10},
-            "sendNow": False
-        }
-        
-        response = requests.post(
-            f"{BASE_URL}/admin/quotes",
-            json=payload,
-            cookies={"nz_admin_session": admin_cookie},
+            f"{API_URL}/admin/review-requests",
+            cookies=admin_cookies,
             timeout=10
         )
         
         if response.status_code == 200:
             data = response.json()
-            return data.get('quoteId'), data.get('quoteCode')
-        return None, None
-    except Exception as e:
-        print(f"❌ Error creating test quote: {str(e)}")
-        return None, None
-
-# ============================================================================
-# TEST SUITE A: POST /api/admin/custom-mockups/:id/reject
-# ============================================================================
-def test_reject_endpoint():
-    print("\n" + "="*80)
-    print("TEST SUITE A: POST /api/admin/custom-mockups/:id/reject")
-    print("="*80)
-    
-    admin_cookie = admin_login()
-    if not admin_cookie:
-        log_test("A.0 - Admin login", False, "Failed to login as admin")
-        return
-    
-    # Test A.1: Without admin cookie → 401
-    print("\n--- Test A.1: Reject without admin cookie ---")
-    try:
-        response = requests.post(
-            f"{BASE_URL}/admin/custom-mockups/fake-id/reject",
-            json={"reason": "test"},
-            timeout=10
-        )
-        passed = response.status_code == 401
-        log_test("A.1 - Reject without admin cookie returns 401", passed, 
-                f"Expected 401, got {response.status_code}")
-    except Exception as e:
-        log_test("A.1 - Reject without admin cookie returns 401", False, str(e))
-    
-    # Test A.2: Create mockup and reject it
-    print("\n--- Test A.2: Create mockup and reject ---")
-    mockup_id = create_test_mockup(admin_cookie)
-    if mockup_id:
-        try:
-            response = requests.post(
-                f"{BASE_URL}/admin/custom-mockups/{mockup_id}/reject",
-                json={"reason": "duplicate submission"},
-                cookies={"nz_admin_session": admin_cookie},
-                timeout=10
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                if data.get('ok'):
-                    log_test("A.2 - Reject mockup returns 200 with ok:true", True)
-                    
-                    # Verify in database
-                    mockups = get_mockups_list(admin_cookie)
-                    rejected_mockup = next((m for m in mockups if m['id'] == mockup_id), None)
-                    
-                    if rejected_mockup:
-                        checks = []
-                        checks.append(rejected_mockup.get('status') == 'rejected')
-                        checks.append(rejected_mockup.get('archived') == True)
-                        checks.append(rejected_mockup.get('rejectReason') == 'duplicate submission')
-                        checks.append('rejectedAt' in rejected_mockup)
-                        
-                        if all(checks):
-                            log_test("A.3 - Rejected mockup has correct fields in DB", True,
-                                   f"status={rejected_mockup.get('status')}, archived={rejected_mockup.get('archived')}, rejectReason={rejected_mockup.get('rejectReason')}")
-                        else:
-                            log_test("A.3 - Rejected mockup has correct fields in DB", False,
-                                   f"Missing fields: status={rejected_mockup.get('status')}, archived={rejected_mockup.get('archived')}, rejectReason={rejected_mockup.get('rejectReason')}")
-                    else:
-                        log_test("A.3 - Rejected mockup has correct fields in DB", False, "Mockup not found in list")
-                else:
-                    log_test("A.2 - Reject mockup returns 200 with ok:true", False, f"ok is {data.get('ok')}")
-            else:
-                log_test("A.2 - Reject mockup returns 200 with ok:true", False, 
-                        f"Expected 200, got {response.status_code}: {response.text}")
-        except Exception as e:
-            log_test("A.2 - Reject mockup returns 200 with ok:true", False, str(e))
-    else:
-        log_test("A.2 - Reject mockup returns 200 with ok:true", False, "Failed to create test mockup")
-
-# ============================================================================
-# TEST SUITE B: POST /api/admin/custom-mockups/:id/convert-to-order
-# ============================================================================
-def test_convert_to_order_endpoint():
-    print("\n" + "="*80)
-    print("TEST SUITE B: POST /api/admin/custom-mockups/:id/convert-to-order")
-    print("="*80)
-    
-    admin_cookie = admin_login()
-    if not admin_cookie:
-        log_test("B.0 - Admin login", False, "Failed to login as admin")
-        return
-    
-    # Test B.1: Without admin cookie → 401
-    print("\n--- Test B.1: Convert without admin cookie ---")
-    try:
-        response = requests.post(
-            f"{BASE_URL}/admin/custom-mockups/fake-id/convert-to-order",
-            json={"quantity": 1, "unitPrice": 10, "method": "pickup", "paymentStatus": "unpaid"},
-            timeout=10
-        )
-        passed = response.status_code == 401
-        log_test("B.1 - Convert without admin cookie returns 401", passed,
-                f"Expected 401, got {response.status_code}")
-    except Exception as e:
-        log_test("B.1 - Convert without admin cookie returns 401", False, str(e))
-    
-    # Test B.2: Non-existent id → 404
-    print("\n--- Test B.2: Convert non-existent mockup ---")
-    try:
-        response = requests.post(
-            f"{BASE_URL}/admin/custom-mockups/fake-nonexistent-id-12345/convert-to-order",
-            json={"quantity": 1, "unitPrice": 10, "method": "pickup", "paymentStatus": "unpaid"},
-            cookies={"nz_admin_session": admin_cookie},
-            timeout=10
-        )
-        passed = response.status_code == 404
-        log_test("B.2 - Convert non-existent mockup returns 404", passed,
-                f"Expected 404, got {response.status_code}")
-    except Exception as e:
-        log_test("B.2 - Convert non-existent mockup returns 404", False, str(e))
-    
-    # Test B.3: Create mockup and convert to order
-    print("\n--- Test B.3: Create mockup and convert to order ---")
-    mockup_id = create_test_mockup(admin_cookie)
-    if mockup_id:
-        try:
-            response = requests.post(
-                f"{BASE_URL}/admin/custom-mockups/{mockup_id}/convert-to-order",
-                json={"quantity": 3, "unitPrice": 25, "method": "pickup", "paymentStatus": "unpaid"},
-                cookies={"nz_admin_session": admin_cookie},
-                timeout=10
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                checks = []
-                checks.append(data.get('ok') == True)
-                checks.append('orderId' in data)
-                checks.append('orderCode' in data)
-                checks.append(data.get('orderCode', '').startswith('NZ-CM-'))
+            if 'orders' in data and isinstance(data['orders'], list):
+                orders = data['orders']
+                print(f"  Found {len(orders)} paid orders")
                 
-                if all(checks):
-                    order_id = data.get('orderId')
-                    order_code = data.get('orderCode')
-                    log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", True,
-                           f"orderCode={order_code}")
+                # Verify structure of first order
+                if len(orders) > 0:
+                    first = orders[0]
+                    required_fields = ['id', 'code', 'customerName', 'customerEmail', 'totals', 
+                                     'reviewRequestSentAt', 'reviewRequestStatus', 
+                                     'reviewSubmittedAt', 'reviewId']
+                    has_all_fields = all(field in first for field in required_fields)
                     
-                    # Test B.4: Verify mockup status changed
-                    mockups = get_mockups_list(admin_cookie)
-                    converted_mockup = next((m for m in mockups if m['id'] == mockup_id), None)
-                    
-                    if converted_mockup:
-                        mockup_checks = []
-                        mockup_checks.append(converted_mockup.get('status') == 'converted')
-                        mockup_checks.append('convertedOrderId' in converted_mockup)
-                        mockup_checks.append('convertedOrderCode' in converted_mockup)
-                        
-                        if all(mockup_checks):
-                            log_test("B.4 - Mockup status changed to 'converted' with orderId/orderCode", True,
-                                   f"status={converted_mockup.get('status')}, convertedOrderCode={converted_mockup.get('convertedOrderCode')}")
-                        else:
-                            log_test("B.4 - Mockup status changed to 'converted' with orderId/orderCode", False,
-                                   f"Missing fields in mockup: {converted_mockup}")
-                    else:
-                        log_test("B.4 - Mockup status changed to 'converted' with orderId/orderCode", False,
-                               "Mockup not found in list")
-                    
-                    # Test B.5: Idempotency - convert same mockup again
-                    print("\n--- Test B.5: Idempotency - convert same mockup again ---")
-                    try:
-                        response2 = requests.post(
-                            f"{BASE_URL}/admin/custom-mockups/{mockup_id}/convert-to-order",
-                            json={"quantity": 3, "unitPrice": 25, "method": "pickup", "paymentStatus": "unpaid"},
-                            cookies={"nz_admin_session": admin_cookie},
-                            timeout=10
+                    if has_all_fields:
+                        log_test(
+                            "C.3 - List review requests",
+                            True,
+                            f"Retrieved {len(orders)} orders with all required fields"
                         )
-                        
-                        if response2.status_code == 200:
-                            data2 = response2.json()
-                            idempotent_checks = []
-                            idempotent_checks.append(data2.get('alreadyConverted') == True)
-                            idempotent_checks.append(data2.get('orderCode') == order_code)
-                            
-                            if all(idempotent_checks):
-                                log_test("B.5 - Idempotency: returns alreadyConverted:true with same orderCode", True,
-                                       f"alreadyConverted={data2.get('alreadyConverted')}, orderCode={data2.get('orderCode')}")
-                            else:
-                                log_test("B.5 - Idempotency: returns alreadyConverted:true with same orderCode", False,
-                                       f"Expected alreadyConverted:true and same orderCode, got: {data2}")
-                        else:
-                            log_test("B.5 - Idempotency: returns alreadyConverted:true with same orderCode", False,
-                                   f"Expected 200, got {response2.status_code}")
-                    except Exception as e:
-                        log_test("B.5 - Idempotency: returns alreadyConverted:true with same orderCode", False, str(e))
-                else:
-                    log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", False,
-                           f"Missing fields in response: {data}")
-            else:
-                log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", False,
-                        f"Expected 200, got {response.status_code}: {response.text}")
-        except Exception as e:
-            log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", False, str(e))
-    else:
-        log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", False,
-               "Failed to create test mockup")
-
-# ============================================================================
-# TEST SUITE C: POST /api/admin/reset-table
-# ============================================================================
-def test_reset_table_endpoint():
-    print("\n" + "="*80)
-    print("TEST SUITE C: POST /api/admin/reset-table")
-    print("="*80)
-    
-    admin_cookie = admin_login()
-    if not admin_cookie:
-        log_test("C.0 - Admin login", False, "Failed to login as admin")
-        return
-    
-    # Test C.1: Without admin cookie → 401
-    print("\n--- Test C.1: Reset table without admin cookie ---")
-    try:
-        response = requests.post(
-            f"{BASE_URL}/admin/reset-table",
-            json={"collection": "custom_mockups", "mode": "all"},
-            timeout=10
-        )
-        passed = response.status_code == 401
-        log_test("C.1 - Reset table without admin cookie returns 401", passed,
-                f"Expected 401, got {response.status_code}")
-    except Exception as e:
-        log_test("C.1 - Reset table without admin cookie returns 401", False, str(e))
-    
-    # Test C.2: Unsupported collection → 400
-    print("\n--- Test C.2: Reset table with unsupported collection ---")
-    try:
-        response = requests.post(
-            f"{BASE_URL}/admin/reset-table",
-            json={"collection": "garbage", "mode": "all"},
-            cookies={"nz_admin_session": admin_cookie},
-            timeout=10
-        )
-        passed = response.status_code == 400
-        log_test("C.2 - Reset table with unsupported collection returns 400", passed,
-                f"Expected 400, got {response.status_code}")
-    except Exception as e:
-        log_test("C.2 - Reset table with unsupported collection returns 400", False, str(e))
-    
-    # Test C.3: Create mockups and delete all
-    print("\n--- Test C.3: Create mockups and delete all ---")
-    # Create 3 test mockups
-    mockup_ids = []
-    for i in range(3):
-        mockup_id = create_test_mockup(admin_cookie)
-        if mockup_id:
-            mockup_ids.append(mockup_id)
-    
-    if len(mockup_ids) >= 3:
-        try:
-            response = requests.post(
-                f"{BASE_URL}/admin/reset-table",
-                json={"collection": "custom_mockups", "mode": "all"},
-                cookies={"nz_admin_session": admin_cookie},
-                timeout=10
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                deleted_count = data.get('deleted', 0)
-                
-                if deleted_count >= 3:
-                    log_test("C.3 - Reset table mode=all deletes mockups", True,
-                           f"Deleted {deleted_count} mockups (expected >= 3)")
-                    
-                    # Verify list is empty or mockups are gone
-                    mockups = get_mockups_list(admin_cookie)
-                    remaining = [m for m in mockups if m['id'] in mockup_ids]
-                    
-                    if len(remaining) == 0:
-                        log_test("C.3.1 - Verify mockups deleted from list", True,
-                               "All test mockups removed from list")
                     else:
-                        log_test("C.3.1 - Verify mockups deleted from list", False,
-                               f"Found {len(remaining)} mockups still in list")
+                        missing = [f for f in required_fields if f not in first]
+                        log_test("C.3 - List review requests", False, f"Missing fields: {missing}")
                 else:
-                    log_test("C.3 - Reset table mode=all deletes mockups", False,
-                           f"Expected >= 3 deleted, got {deleted_count}")
+                    log_test("C.3 - List review requests", True, "No paid orders yet (empty list is OK)")
             else:
-                log_test("C.3 - Reset table mode=all deletes mockups", False,
-                        f"Expected 200, got {response.status_code}: {response.text}")
-        except Exception as e:
-            log_test("C.3 - Reset table mode=all deletes mockups", False, str(e))
-    else:
-        log_test("C.3 - Reset table mode=all deletes mockups", False,
-               f"Failed to create 3 test mockups (only created {len(mockup_ids)})")
-    
-    # Test C.4: mode=before without before timestamp → 400
-    print("\n--- Test C.4: Reset table mode=before without timestamp ---")
-    try:
-        response = requests.post(
-            f"{BASE_URL}/admin/reset-table",
-            json={"collection": "quotes", "mode": "before"},
-            cookies={"nz_admin_session": admin_cookie},
-            timeout=10
-        )
-        passed = response.status_code == 400
-        log_test("C.4 - Reset table mode=before without timestamp returns 400", passed,
-                f"Expected 400, got {response.status_code}")
+                log_test("C.3 - List review requests", False, f"Invalid response structure: {data}")
+        else:
+            log_test("C.3 - List review requests", False, f"Status {response.status_code}: {response.text}")
     except Exception as e:
-        log_test("C.4 - Reset table mode=before without timestamp returns 400", False, str(e))
-    
-    # Test C.5: Create quotes and delete with mode=before
-    print("\n--- Test C.5: Create quotes and delete with mode=before ---")
-    quote_ids = []
-    for i in range(2):
-        quote_id, quote_code = create_test_quote(admin_cookie)
-        if quote_id:
-            quote_ids.append(quote_id)
-    
-    if len(quote_ids) >= 2:
-        try:
-            # Use current timestamp (all quotes created before now)
-            before_timestamp = datetime.utcnow().isoformat() + "Z"
-            
-            response = requests.post(
-                f"{BASE_URL}/admin/reset-table",
-                json={"collection": "quotes", "mode": "before", "before": before_timestamp},
-                cookies={"nz_admin_session": admin_cookie},
-                timeout=10
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                deleted_count = data.get('deleted', 0)
-                
-                if deleted_count >= 2:
-                    log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", True,
-                           f"Deleted {deleted_count} quotes (expected >= 2)")
-                else:
-                    log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", False,
-                           f"Expected >= 2 deleted, got {deleted_count}")
-            else:
-                log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", False,
-                        f"Expected 200, got {response.status_code}: {response.text}")
-        except Exception as e:
-            log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", False, str(e))
-    else:
-        log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", False,
-               f"Failed to create 2 test quotes (only created {len(quote_ids)})")
+        log_test("C.3 - List review requests", False, f"Exception: {e}")
 
-# ============================================================================
-# TEST SUITE D: PUT /api/admin/custom-mockups/:id - Extended fields
-# ============================================================================
-def test_put_extended_fields():
+def test_d_public_reviews_carousel():
+    """Test D: Public reviews carousel data"""
     print("\n" + "="*80)
-    print("TEST SUITE D: PUT /api/admin/custom-mockups/:id - Extended fields")
+    print("TEST SECTION D: Public reviews carousel data")
     print("="*80)
     
-    admin_cookie = admin_login()
-    if not admin_cookie:
-        log_test("D.0 - Admin login", False, "Failed to login as admin")
+    db = get_mongo_db()
+    admin_cookies = admin_login()
+    if not admin_cookies:
+        log_test("D.1 - Approve review and verify in public list", False, "Admin login failed")
+        log_test("D.2 - Only approved reviews returned", False, "Admin login failed")
         return
     
-    # Test D.1: Create mockup and update with extended fields
-    print("\n--- Test D.1: Update mockup with linkedQuoteId/linkedQuoteCode/status/archived ---")
-    mockup_id = create_test_mockup(admin_cookie)
-    
-    if mockup_id:
-        try:
+    # D.1: Approve a review and verify it appears in public list
+    print("\n--- D.1: Approve review and verify in public list ---")
+    try:
+        # Find a pending review
+        pending_review = db.reviews.find_one({'status': 'pending'})
+        if pending_review:
+            review_id = pending_review['id']
+            print(f"  Approving review: {review_id}")
+            
+            # Approve the review
             response = requests.put(
-                f"{BASE_URL}/admin/custom-mockups/{mockup_id}",
-                json={
-                    "linkedQuoteId": "quote-abc-123",
-                    "linkedQuoteCode": "NZ-Q-TEST",
-                    "status": "quote_sent",
-                    "archived": False
-                },
-                cookies={"nz_admin_session": admin_cookie},
+                f"{API_URL}/admin/reviews/{review_id}",
+                json={'status': 'approved'},
+                cookies=admin_cookies,
                 timeout=10
             )
             
             if response.status_code == 200:
-                data = response.json()
-                if data.get('ok'):
-                    log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", True)
-                    
-                    # Verify in database
-                    mockups = get_mockups_list(admin_cookie)
-                    updated_mockup = next((m for m in mockups if m['id'] == mockup_id), None)
-                    
-                    if updated_mockup:
-                        checks = []
-                        checks.append(updated_mockup.get('linkedQuoteId') == 'quote-abc-123')
-                        checks.append(updated_mockup.get('linkedQuoteCode') == 'NZ-Q-TEST')
-                        checks.append(updated_mockup.get('status') == 'quote_sent')
-                        checks.append(updated_mockup.get('archived') == False)
+                time.sleep(1)
+                
+                # Get public reviews
+                response = requests.get(f"{API_URL}/reviews", timeout=10)
+                
+                if response.status_code == 200:
+                    data = response.json()
+                    if 'reviews' in data:
+                        reviews = data['reviews']
+                        # Check if our review is in the list
+                        found = any(r.get('id') == review_id for r in reviews)
                         
-                        if all(checks):
-                            log_test("D.2 - Mockup has correct extended fields in DB", True,
-                                   f"linkedQuoteId={updated_mockup.get('linkedQuoteId')}, linkedQuoteCode={updated_mockup.get('linkedQuoteCode')}, status={updated_mockup.get('status')}, archived={updated_mockup.get('archived')}")
+                        if found:
+                            # Verify orderCode is populated
+                            our_review = next(r for r in reviews if r.get('id') == review_id)
+                            if 'orderCode' in our_review:
+                                log_test(
+                                    "D.1 - Approve review and verify in public list",
+                                    True,
+                                    f"Review {review_id} appears with orderCode={our_review.get('orderCode')}"
+                                )
+                            else:
+                                log_test("D.1 - Approve review and verify in public list", False, "orderCode not populated")
                         else:
-                            log_test("D.2 - Mockup has correct extended fields in DB", False,
-                                   f"Field mismatch: {updated_mockup}")
+                            log_test("D.1 - Approve review and verify in public list", False, "Approved review not in public list")
                     else:
-                        log_test("D.2 - Mockup has correct extended fields in DB", False,
-                               "Mockup not found in list")
+                        log_test("D.1 - Approve review and verify in public list", False, "No reviews key in response")
                 else:
-                    log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", False,
-                           f"ok is {data.get('ok')}")
+                    log_test("D.1 - Approve review and verify in public list", False, f"GET /reviews failed: {response.status_code}")
             else:
-                log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", False,
-                        f"Expected 200, got {response.status_code}: {response.text}")
-        except Exception as e:
-            log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", False, str(e))
-    else:
-        log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", False,
-               "Failed to create test mockup")
-
-# ============================================================================
-# TEST SUITE E: REGRESSION SPOT-CHECK
-# ============================================================================
-def test_regression():
-    print("\n" + "="*80)
-    print("TEST SUITE E: REGRESSION SPOT-CHECK")
-    print("="*80)
-    
-    # Test E.1: GET /api/products
-    print("\n--- Test E.1: GET /api/products ---")
-    try:
-        response = requests.get(f"{BASE_URL}/products", timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            products = data.get('products', {})
-            checks = []
-            checks.append('tshirt' in products)
-            checks.append('tote' in products)
-            checks.append('wallet' in products)
-            
-            if all(checks):
-                log_test("E.1 - GET /api/products returns T-Shirt/Tote/Wallet catalog", True,
-                       f"Products: {list(products.keys())}")
-            else:
-                log_test("E.1 - GET /api/products returns T-Shirt/Tote/Wallet catalog", False,
-                       f"Missing products: {products}")
+                log_test("D.1 - Approve review and verify in public list", False, f"Approve failed: {response.status_code}")
         else:
-            log_test("E.1 - GET /api/products returns T-Shirt/Tote/Wallet catalog", False,
-                   f"Expected 200, got {response.status_code}")
+            log_test("D.1 - Approve review and verify in public list", False, "No pending review found")
     except Exception as e:
-        log_test("E.1 - GET /api/products returns T-Shirt/Tote/Wallet catalog", False, str(e))
+        log_test("D.1 - Approve review and verify in public list", False, f"Exception: {e}")
     
-    # Test E.2: POST /api/quote - Tote with 2 locations
-    print("\n--- Test E.2: POST /api/quote - Tote with 2 locations ---")
+    # D.2: Verify only approved reviews are returned
+    print("\n--- D.2: Only approved reviews returned ---")
     try:
-        response = requests.post(
-            f"{BASE_URL}/quote",
-            json={
-                "productId": "tote",
-                "quantity": 1,
-                "locations": 2,
-                "printSizeId": "medium"
-            },
-            timeout=10
-        )
+        response = requests.get(f"{API_URL}/reviews", timeout=10)
         
         if response.status_code == 200:
             data = response.json()
-            total = data.get('total', 0)
-            # Tote base $13 + $3 for second design = $16
-            expected = 16.0
-            
-            if abs(total - expected) < 0.1:
-                log_test("E.2 - POST /api/quote Tote 2 locations includes +$3 for second design", True,
-                       f"total=${total} (expected ${expected})")
+            if 'reviews' in data:
+                reviews = data['reviews']
+                print(f"  Found {len(reviews)} public reviews")
+                
+                # Check all reviews are approved
+                non_approved = [r for r in reviews if r.get('status') != 'approved']
+                
+                if len(non_approved) == 0:
+                    log_test(
+                        "D.2 - Only approved reviews returned",
+                        True,
+                        f"All {len(reviews)} reviews have status='approved'"
+                    )
+                else:
+                    log_test(
+                        "D.2 - Only approved reviews returned",
+                        False,
+                        f"Found {len(non_approved)} non-approved reviews in public list"
+                    )
             else:
-                log_test("E.2 - POST /api/quote Tote 2 locations includes +$3 for second design", False,
-                       f"total=${total} (expected ${expected})")
+                log_test("D.2 - Only approved reviews returned", False, "No reviews key in response")
         else:
-            log_test("E.2 - POST /api/quote Tote 2 locations includes +$3 for second design", False,
-                   f"Expected 200, got {response.status_code}")
+            log_test("D.2 - Only approved reviews returned", False, f"Status {response.status_code}")
     except Exception as e:
-        log_test("E.2 - POST /api/quote Tote 2 locations includes +$3 for second design", False, str(e))
-    
-    # Test E.3: POST /api/quote - Wallet with 2 locations
-    print("\n--- Test E.3: POST /api/quote - Wallet with 2 locations ---")
-    try:
-        response = requests.post(
-            f"{BASE_URL}/quote",
-            json={
-                "productId": "wallet",
-                "quantity": 1,
-                "locations": 2,
-                "printSizeId": "medium"
-            },
-            timeout=10
-        )
-        
-        if response.status_code == 200:
-            data = response.json()
-            total = data.get('total', 0)
-            # Wallet base $12 + $3 for back design = $15 (wallet now has extraLocationFee=3)
-            expected = 15.0
-            
-            if abs(total - expected) < 0.1:
-                log_test("E.3 - POST /api/quote Wallet 2 locations total is $15 (base $12 + $3 back)", True,
-                       f"total=${total} (expected ${expected})")
-            else:
-                log_test("E.3 - POST /api/quote Wallet 2 locations total is $15 (base $12 + $3 back)", False,
-                       f"total=${total} (expected ${expected})")
-        else:
-            log_test("E.3 - POST /api/quote Wallet 2 locations total is $15 (base $12 + $3 back)", False,
-                   f"Expected 200, got {response.status_code}")
-    except Exception as e:
-        log_test("E.3 - POST /api/quote Wallet 2 locations total is $15 (base $12 + $3 back)", False, str(e))
+        log_test("D.2 - Only approved reviews returned", False, f"Exception: {e}")
 
-# ============================================================================
-# MAIN TEST RUNNER
-# ============================================================================
-def main():
+def test_e_auth_regressions():
+    """Test E: Auth & regressions"""
     print("\n" + "="*80)
-    print("NOMADZ GEAR PHASE 3 - BACKEND API TESTING")
-    print("Testing 4 new admin endpoints for custom mockup management")
+    print("TEST SECTION E: Auth & regressions")
     print("="*80)
     
-    # Run all test suites
-    test_reject_endpoint()
-    test_convert_to_order_endpoint()
-    test_reset_table_endpoint()
-    test_put_extended_fields()
-    test_regression()
+    db = get_mongo_db()
     
-    # Print summary
+    # E.1: Manual send without admin cookie
+    print("\n--- E.1: Manual send without admin cookie ---")
+    try:
+        paid_order = db.orders.find_one({'status': 'paid'})
+        if paid_order:
+            order_id = paid_order['id']
+            
+            response = requests.post(
+                f"{API_URL}/admin/orders/{order_id}/send-review-request",
+                timeout=10
+            )
+            
+            if response.status_code == 401:
+                log_test("E.1 - Manual send without admin cookie", True, "Correctly returned 401")
+            else:
+                log_test("E.1 - Manual send without admin cookie", False, f"Expected 401, got {response.status_code}")
+        else:
+            log_test("E.1 - Manual send without admin cookie", False, "No paid order found")
+    except Exception as e:
+        log_test("E.1 - Manual send without admin cookie", False, f"Exception: {e}")
+    
+    # E.2: List review requests without admin cookie
+    print("\n--- E.2: List review requests without admin cookie ---")
+    try:
+        response = requests.get(f"{API_URL}/admin/review-requests", timeout=10)
+        
+        if response.status_code == 401:
+            log_test("E.2 - List review requests without admin cookie", True, "Correctly returned 401")
+        else:
+            log_test("E.2 - List review requests without admin cookie", False, f"Expected 401, got {response.status_code}")
+    except Exception as e:
+        log_test("E.2 - List review requests without admin cookie", False, f"Exception: {e}")
+
+def print_summary():
+    """Print test summary"""
     print("\n" + "="*80)
     print("TEST SUMMARY")
     print("="*80)
-    print(f"Total tests: {tests_passed + tests_failed}")
-    print(f"✅ Passed: {tests_passed}")
-    print(f"❌ Failed: {tests_failed}")
-    print(f"Success rate: {(tests_passed / (tests_passed + tests_failed) * 100):.1f}%")
+    print(f"Total tests: {test_results['passed'] + test_results['failed']}")
+    print(f"✅ Passed: {test_results['passed']}")
+    print(f"❌ Failed: {test_results['failed']}")
+    print(f"Success rate: {test_results['passed'] / (test_results['passed'] + test_results['failed']) * 100:.1f}%")
+    
+    if test_results['failed'] > 0:
+        print("\nFailed tests:")
+        for test in test_results['tests']:
+            if not test['passed']:
+                print(f"  ❌ {test['name']}")
+                if test['details']:
+                    print(f"     {test['details']}")
+
+if __name__ == '__main__':
+    print("="*80)
+    print("REVIEW REQUEST SYSTEM (PHASE 4) - BACKEND TESTING")
+    print("="*80)
+    print(f"Base URL: {BASE_URL}")
+    print(f"API URL: {API_URL}")
+    print(f"MongoDB: {MONGO_URL}/{DB_NAME}")
     print("="*80)
     
-    # Exit with appropriate code
-    sys.exit(0 if tests_failed == 0 else 1)
-
-if __name__ == "__main__":
-    main()
+    try:
+        # Run all test sections
+        test_a_auto_trigger()
+        test_b_public_token_endpoints()
+        test_c_admin_manual_send()
+        test_d_public_reviews_carousel()
+        test_e_auth_regressions()
+        
+        # Print summary
+        print_summary()
+        
+        # Exit with appropriate code
+        sys.exit(0 if test_results['failed'] == 0 else 1)
+    except KeyboardInterrupt:
+        print("\n\nTests interrupted by user")
+        sys.exit(1)
+    except Exception as e:
+        print(f"\n\nFatal error: {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)

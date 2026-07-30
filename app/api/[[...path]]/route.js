@@ -7,7 +7,8 @@ import { priceTransfer, priceGangSheet } from '@/lib/transfers'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
-import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml, sendOrderConfirmationEmail, sendOrderStatusEmail } from '@/lib/mailer'
+import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml, sendOrderConfirmationEmail, sendOrderStatusEmail, sendReviewRequestEmail } from '@/lib/mailer'
+import { signReviewToken, verifyReviewToken } from '@/lib/review-token'
 import { fetchNewInboxEmails, stripQuotedReply } from '@/lib/imap-poller'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
@@ -89,6 +90,37 @@ async function handleRoute(request, { params }) {
 
     // Ensure default coupons exist (lazy, idempotent)
     await ensureDefaultCoupons(db)
+
+    // Helper: Fire post-payment review-request email once. Idempotent — checks
+    // reviewRequestSentAt on the order. Called from every point where an order
+    // transitions to paid (Stripe verify, admin PUT status=paid, convert-to-order
+    // with paymentStatus=paid, and manual /admin/orders/:id/send-review-request).
+    const triggerReviewRequest = async (order) => {
+      try {
+        if (!order || !order.id) return { ok: false, error: 'No order' }
+        const to = order?.contact?.email || order?.customerEmail
+        if (!to) return { ok: false, error: 'No email' }
+        // Idempotent: skip if we already sent one
+        const fresh = await db.collection('orders').findOne({ id: order.id })
+        if (fresh?.reviewRequestSentAt && !fresh?.reviewRequestForceResend) return { ok: true, skipped: true }
+        const token = signReviewToken({ orderId: order.id, email: to })
+        const base = (process.env.NEXT_PUBLIC_BASE_URL || '').replace(/\/$/, '')
+        const siteReviewUrl = `${base}/reviews/submit?token=${encodeURIComponent(token)}`
+        const emailRes = await sendReviewRequestEmail({ order: fresh || order, siteReviewUrl })
+        await db.collection('orders').updateOne({ id: order.id }, {
+          $set: {
+            reviewRequestSentAt: new Date().toISOString(),
+            reviewRequestStatus: emailRes?.ok ? 'sent' : 'failed',
+            reviewRequestError: emailRes?.ok ? null : (emailRes?.error || 'unknown'),
+            reviewRequestForceResend: false,
+          }
+        })
+        return emailRes
+      } catch (e) {
+        return { ok: false, error: e?.message || String(e) }
+      }
+    }
+
 
     // Helper: validate + resolve a coupon code for a specific subtotal & customer.
     // Returns { code, discountPct, discount, description, grant } on success, or null.
@@ -300,6 +332,8 @@ async function handleRoute(request, { params }) {
           await db.collection('orders').updateOne({ id: order.id }, { $set: { status: 'paid', paidAt: new Date().toISOString(), stripePaymentIntent: session.payment_intent } })
           // Send branded confirmation email now that Stripe has confirmed payment.
           sendOrderConfirmationEmail({ order: { ...order, status: 'paid' }, paidNow: true }).catch(() => {})
+          // Fire the post-payment review request (idempotent per order).
+          triggerReviewRequest({ ...order, status: 'paid' }).catch(() => {})
         }
         return handleCORS(NextResponse.json({ orderCode: order?.code, total: order?.totals?.total, paid: session.payment_status === 'paid' }))
       } catch (err) {
@@ -566,6 +600,102 @@ async function handleRoute(request, { params }) {
       await db.collection('reviews').deleteOne({ id: reviewMatch[1] })
       return handleCORS(NextResponse.json({ ok: true }))
     }
+
+    // ----- Review Request Token Flow (post-payment CTA) -----
+    // Public: verify a signed review token from an emailed link.
+    if (route === '/review/verify' && method === 'GET') {
+      const url = new URL(request.url)
+      const token = url.searchParams.get('token')
+      const v = verifyReviewToken(token)
+      if (!v.ok) return handleCORS(NextResponse.json({ error: v.error || 'Invalid token' }, { status: 400 }))
+      const order = await db.collection('orders').findOne({ id: v.orderId })
+      if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
+      const existing = await db.collection('reviews').findOne({ orderId: order.id })
+      // Give the /reviews/submit page enough to identify the customer & pre-fill the form.
+      return handleCORS(NextResponse.json({
+        ok: true,
+        alreadySubmitted: !!existing,
+        order: {
+          id: order.id,
+          code: order.code,
+          customerName: order.contact?.name || order.customerName || '',
+          customerEmail: order.contact?.email || order.customerEmail || v.email,
+          items: (order.items || []).map(i => ({ name: i.productName || i.name || 'Custom item', qty: i.quantity || i.qty || 1 })),
+          createdAt: order.createdAt,
+        },
+      }))
+    }
+
+    // Public: submit a review using a signed token (no login required).
+    if (route === '/reviews/from-token' && method === 'POST') {
+      const body = await request.json().catch(() => ({}))
+      const v = verifyReviewToken(body.token)
+      if (!v.ok) return handleCORS(NextResponse.json({ error: v.error || 'Invalid token' }, { status: 400 }))
+      const order = await db.collection('orders').findOne({ id: v.orderId })
+      if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
+      const rating = Math.max(1, Math.min(5, Math.round(Number(body.rating || 0))))
+      const text = String(body.text || '').trim()
+      const imageDataUrl = body.imageDataUrl ? String(body.imageDataUrl) : null
+      const displayName = String(body.customerName || order.contact?.name || order.customerName || '').trim() || 'Customer'
+      if (!rating) return handleCORS(NextResponse.json({ error: 'Please choose a star rating.' }, { status: 400 }))
+      if (text.length < 3) return handleCORS(NextResponse.json({ error: 'Please write at least a few words.' }, { status: 400 }))
+      // Only one review per order via this token
+      const existing = await db.collection('reviews').findOne({ orderId: order.id })
+      if (existing) return handleCORS(NextResponse.json({ error: 'A review has already been submitted for this order. Thank you!' }, { status: 409 }))
+      const doc = {
+        id: uuidv4(),
+        rating, text, imageDataUrl,
+        orderId: order.id, orderCode: order.code,
+        customerId: order.customerId || null,
+        customerName: displayName,
+        customerEmail: order.contact?.email || order.customerEmail || v.email,
+        source: 'token',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      }
+      await db.collection('reviews').insertOne(doc)
+      await db.collection('orders').updateOne({ id: order.id }, { $set: { reviewSubmittedAt: doc.createdAt, reviewId: doc.id } })
+      return handleCORS(NextResponse.json({ ok: true, review: { id: doc.id, rating, text, hasImage: !!imageDataUrl } }))
+    }
+
+    // Admin: manually (re)send a review request email for a specific order.
+    const adminReviewSendMatch = route.match(/^\/admin\/orders\/([\w-]+)\/send-review-request$/)
+    if (adminReviewSendMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const order = await db.collection('orders').findOne({ id: adminReviewSendMatch[1] })
+      if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
+      // Force resend even if already sent
+      await db.collection('orders').updateOne({ id: order.id }, { $set: { reviewRequestForceResend: true } })
+      const res = await triggerReviewRequest(order)
+      return handleCORS(NextResponse.json({ ok: !!res?.ok, ...res }))
+    }
+
+    // Admin: list paid orders + their review request status (for the review-requests panel).
+    if (route === '/admin/review-requests' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const orders = await db.collection('orders')
+        .find({ status: 'paid' })
+        .sort({ paidAt: -1, createdAt: -1 })
+        .limit(200)
+        .toArray()
+      const rows = orders.map(o => ({
+        id: o.id,
+        code: o.code,
+        paidAt: o.paidAt || o.createdAt,
+        createdAt: o.createdAt,
+        customerName: o.contact?.name || o.customerName || '',
+        customerEmail: o.contact?.email || o.customerEmail || '',
+        totals: o.totals || null,
+        reviewRequestSentAt: o.reviewRequestSentAt || null,
+        reviewRequestStatus: o.reviewRequestStatus || null,   // 'sent' | 'failed' | null
+        reviewRequestError: o.reviewRequestError || null,
+        reviewSubmittedAt: o.reviewSubmittedAt || null,
+        reviewId: o.reviewId || null,
+      }))
+      return handleCORS(NextResponse.json({ orders: rows }))
+    }
+
+
 
     // ----- Hoodie Waitlist (Coming Soon signup) -----
     if (route === '/hoodie-waitlist' && method === 'POST') {
@@ -874,6 +1004,12 @@ async function handleRoute(request, { params }) {
         { id: m.id },
         { $set: { status: 'converted', convertedOrderId: orderId, convertedOrderCode: orderCode, convertedAt: now } }
       )
+      // If admin marked the mockup-converted order as already paid (e.g. Instagram deal
+      // where the customer paid via Venmo before the mockup convert), fire the review
+      // request right away.
+      if (paymentStatus === 'paid') {
+        triggerReviewRequest(order).catch(() => {})
+      }
       return handleCORS(NextResponse.json({ ok: true, orderId, orderCode }))
     }
 
@@ -2066,6 +2202,10 @@ Rules:
         const label = labelMap[body.status] || `Order update: ${body.status}`
         if (order && labelMap[body.status]) {
           sendOrderStatusEmail({ order, statusLabel: label, note: body.customerNote || body.internalNotes || '' }).catch(() => {})
+        }
+        // Fire the post-payment review request the first time the order becomes paid.
+        if (order && body.status === 'paid') {
+          triggerReviewRequest(order).catch(() => {})
         }
       }
       return handleCORS(NextResponse.json({ ok: true, ...upd }))

@@ -9,6 +9,7 @@ import RecentWork from '@/components/nz/recent-work'
 import ReviewsSection from '@/components/nz/reviews-section'
 import HoodieWaitlistModal from '@/components/nz/hoodie-waitlist-modal'
 import AboutUs from '@/components/nz/about-us'
+import ReviewsCarousel from '@/components/nz/reviews-carousel'
 import { PRODUCTS } from '@/lib/pricing'
 
 // Maroon particle haze behind the hero product — dense cinematic powder explosion
@@ -461,6 +462,9 @@ function Home() {
 
       {/* About Us — premium story block, sits directly above the footer */}
       <AboutUs/>
+
+      {/* Public Reviews Carousel — auto-scrolling, pauses on hover, only approved reviews */}
+      <ReviewsCarousel/>
 
       {/* Footer */}
       <footer className="border-t border-white/5 py-10 px-5 mt-10">
