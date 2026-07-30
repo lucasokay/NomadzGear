@@ -894,6 +894,8 @@ function ManualOrderModal({ onClose, onCreated }) {
   const [discount, setDiscount] = useState('')
   const [tax, setTax] = useState('')
   const [shipping, setShipping] = useState('')
+  const [fees, setFees] = useState('')
+  const [totalOverride, setTotalOverride] = useState('')
   const [notes, setNotes] = useState('')
   const [adminNote, setAdminNote] = useState('')
   const [shippingAddress, setShippingAddress] = useState('')
@@ -902,7 +904,9 @@ function ManualOrderModal({ onClose, onCreated }) {
 
   const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
   const subtotal = items.reduce((s, it) => s + num(it.qty) * num(it.price), 0)
-  const total = Math.max(0, subtotal - num(discount) + num(tax) + num(shipping))
+  const autoTotal = Math.max(0, subtotal - num(discount) + num(tax) + num(shipping) + num(fees))
+  const overrideN = String(totalOverride).trim() === '' ? null : num(totalOverride)
+  const total = overrideN != null ? Math.max(0, overrideN) : autoTotal
   const money = (v) => `$${(Math.round((Number(v) || 0) * 100) / 100).toFixed(2)}`
   const updateItem = (i, patch) => setItems(prev => prev.map((it, idx) => idx === i ? { ...it, ...patch } : it))
 
@@ -918,7 +922,7 @@ function ManualOrderModal({ onClose, onCreated }) {
           orderDate: orderDate ? new Date(orderDate).toISOString() : null,
           source, method, paymentMethod, paymentStatus, status,
           items: items.map(it => ({ ...it, qty: num(it.qty), price: num(it.price) })),
-          totals: { subtotal, discount: num(discount), tax: num(tax), shipping: num(shipping), fees: 0, total },
+          totals: { subtotal, discount: num(discount), tax: num(tax), shipping: num(shipping), fees: num(fees), autoTotal, override: overrideN, total },
           notes: notes || null, adminNote: adminNote || null,
           shippingAddress: shippingAddress || null,
         }),
@@ -990,9 +994,21 @@ function ManualOrderModal({ onClose, onCreated }) {
               <Field label="Discount ($)"><input type="number" step="0.01" min={0} value={discount} onChange={e=>setDiscount(e.target.value)} placeholder="$0.00" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] tabular-nums"/></Field>
               <Field label="Tax ($)"><input type="number" step="0.01" min={0} value={tax} onChange={e=>setTax(e.target.value)} placeholder="$0.00" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] tabular-nums"/></Field>
               <Field label="Shipping ($)"><input type="number" step="0.01" min={0} value={shipping} onChange={e=>setShipping(e.target.value)} placeholder="$0.00" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] tabular-nums"/></Field>
+              <Field label="Additional fees ($)"><input type="number" step="0.01" min={0} value={fees} onChange={e=>setFees(e.target.value)} placeholder="$0.00" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] tabular-nums"/></Field>
               <Field label="Payment method"><SelectField value={paymentMethod} onChange={setPaymentMethod} options={[['cash','Cash'],['venmo','Venmo'],['cashapp','Cash App'],['zelle','Zelle'],['card_offline','Card (offline)'],['stripe','Stripe'],['other','Other']]}/></Field>
               <Field label="Payment status"><SelectField value={paymentStatus} onChange={setPaymentStatus} options={[['unpaid','Unpaid'],['partial','Partial'],['paid','Paid in full'],['refunded','Refunded']]}/></Field>
               <Field label="Order status"><SelectField value={status} onChange={setStatus} options={[['processing','Processing'],['in_production','In production'],['ready_for_pickup','Ready for pickup'],['shipped','Shipped'],['completed','Completed'],['cancelled','Cancelled']]}/></Field>
+              <div>
+                <div className="text-[10px] uppercase tracking-widest text-amber-300 mb-1">Manual total override</div>
+                <input
+                  type="number" step="0.01" min={0}
+                  value={totalOverride}
+                  onChange={e=>setTotalOverride(e.target.value)}
+                  placeholder="$0.00"
+                  className="w-full bg-white/5 border border-amber-300/40 focus:border-amber-300 rounded-lg px-3 py-2 text-sm outline-none tabular-nums"
+                />
+                <div className="mt-0.5 text-[9px] text-white/45">Auto: {money(autoTotal)}</div>
+              </div>
             </div>
 
             <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 grid sm:grid-cols-2 gap-3 text-sm">
@@ -1001,8 +1017,15 @@ function ManualOrderModal({ onClose, onCreated }) {
                 {num(discount)>0  && <div className="flex justify-between text-[#A52443]"><span>Discount</span><span>−{money(discount)}</span></div>}
                 {num(tax)>0       && <div className="flex justify-between"><span className="text-white/60">Tax</span><span>{money(tax)}</span></div>}
                 {num(shipping)>0  && <div className="flex justify-between"><span className="text-white/60">Shipping</span><span>{money(shipping)}</span></div>}
+                {num(fees)>0      && <div className="flex justify-between"><span className="text-white/60">Additional fees</span><span>{money(fees)}</span></div>}
               </div>
               <div className="flex flex-col items-end justify-end">
+                {overrideN != null && (
+                  <div className="text-[10px] uppercase tracking-widest text-amber-300 font-semibold flex items-center gap-1">
+                    Manual override in use
+                    <button type="button" onClick={()=>setTotalOverride('')} className="ml-1 text-white/40 hover:text-white text-[9px] underline">clear</button>
+                  </div>
+                )}
                 <div className="text-white/60 text-[11px] uppercase tracking-widest">Total</div>
                 <div className="text-3xl font-extrabold nz-orange-text tabular-nums">{money(total)}</div>
               </div>

@@ -331,6 +331,11 @@ function ThreadsInbox({ initialEmail, clearInitial }) {
                 <div className="text-xs text-white/80 truncate mt-0.5"><b>{t.lastSubject}</b> · {t.lastBody}</div>
                 <div className="mt-1 flex items-center gap-2 flex-wrap">
                   <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-white/10 text-white/60">{t.count} msg</span>
+                  {t.turn === 'your_turn' ? (
+                    <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-[#A52443] text-white font-bold animate-pulse">Your turn</span>
+                  ) : (
+                    <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-white/10 text-white/50">Waiting on customer</span>
+                  )}
                   {t.unread > 0 && <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-[#7A1028] text-white">{t.unread} unread</span>}
                   {t.quotes?.length > 0 && <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 inline-flex items-center gap-0.5"><FileText className="w-2.5 h-2.5"/>{t.quotes.length} quote{t.quotes.length!==1?'s':''}</span>}
                   {t.orders?.length > 0 && <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 inline-flex items-center gap-0.5"><ShoppingCart className="w-2.5 h-2.5"/>{t.orders.length} order{t.orders.length!==1?'s':''}</span>}
@@ -397,7 +402,15 @@ function ThreadDetail({ email, onBack }) {
     <div className="nz-card overflow-hidden">
       <div className="px-4 py-3 border-b border-white/5 flex items-center justify-between">
         <button onClick={onBack} className="text-xs text-white/70 hover:text-white inline-flex items-center gap-1"><ArrowLeft className="w-3.5 h-3.5"/>Back to inbox</button>
-        <div className="text-xs text-white/50">{email}</div>
+        <div className="flex items-center gap-2">
+          {data?.turn === 'your_turn' && (
+            <span className="text-[10px] uppercase tracking-widest px-2 py-1 rounded-full bg-[#A52443] text-white font-bold animate-pulse">Your turn to reply</span>
+          )}
+          {data?.turn === 'waiting_customer' && (
+            <span className="text-[10px] uppercase tracking-widest px-2 py-1 rounded-full bg-white/10 text-white/60">Waiting on customer</span>
+          )}
+          <div className="text-xs text-white/50">{email}</div>
+        </div>
       </div>
 
       {loading ? (

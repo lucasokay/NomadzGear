@@ -1622,27 +1622,65 @@ Rules:
     // ============================================================
     if (route === '/admin/threads' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
-      // Aggregate email_messages by threadEmail
-      const pipeline = [
-        { $sort: { sentAt: -1 } },
-        { $group: {
-          _id: '$threadEmail',
-          lastAt: { $first: '$sentAt' },
-          lastSubject: { $first: '$subject' },
-          lastBody: { $first: '$body' },
-          count: { $sum: 1 },
-          unread: { $sum: { $cond: [{ $and: [{ $eq: ['$direction', 'inbound'] }, { $ne: ['$read', true] }] }, 1, 0] } },
-        }},
-        { $sort: { lastAt: -1 } },
-        { $limit: 500 },
-      ]
-      const threads = await db.collection('email_messages').aggregate(pipeline).toArray()
-      // Enrich with customer name (from customers, orders, or quotes)
-      const emails = threads.map(t => t._id)
+      // Pull from BOTH email_messages (new) AND message_log (legacy blasts) so no thread is missing
+      const [emails, logs] = await Promise.all([
+        db.collection('email_messages').aggregate([
+          { $sort: { sentAt: -1 } },
+          { $group: {
+            _id: '$threadEmail',
+            lastAt: { $first: '$sentAt' },
+            lastSubject: { $first: '$subject' },
+            lastBody: { $first: '$body' },
+            lastDirection: { $first: '$direction' },
+            count: { $sum: 1 },
+            unread: { $sum: { $cond: [{ $and: [{ $eq: ['$direction', 'inbound'] }, { $ne: ['$read', true] }] }, 1, 0] } },
+          }},
+        ]).toArray(),
+        db.collection('message_log').find({ $or: [
+          { 'target.email': { $exists: true, $ne: null } },
+          { 'target.guests.0': { $exists: true } },
+        ]}).sort({ sentAt: -1 }).limit(1000).toArray(),
+      ])
+      // Merge legacy blasts into threads keyed by recipient email
+      const byEmail = new Map()
+      for (const t of emails) {
+        byEmail.set(t._id, {
+          email: t._id,
+          lastAt: t.lastAt, lastSubject: t.lastSubject, lastBody: t.lastBody, lastDirection: t.lastDirection,
+          count: t.count, unread: t.unread,
+        })
+      }
+      for (const log of logs) {
+        const recipients = []
+        if (log.target?.email) recipients.push(String(log.target.email).toLowerCase())
+        if (Array.isArray(log.target?.guests)) for (const g of log.target.guests) recipients.push(String(g).toLowerCase())
+        for (const em of recipients) {
+          const existing = byEmail.get(em)
+          if (!existing) {
+            byEmail.set(em, {
+              email: em,
+              lastAt: log.sentAt, lastSubject: log.title, lastBody: log.message, lastDirection: 'outbound',
+              count: 1, unread: 0,
+            })
+          } else {
+            existing.count += 1
+            if (new Date(log.sentAt) > new Date(existing.lastAt)) {
+              existing.lastAt = log.sentAt
+              existing.lastSubject = log.title
+              existing.lastBody = log.message
+              existing.lastDirection = 'outbound'
+            }
+          }
+        }
+      }
+      const threads = Array.from(byEmail.values()).sort((a, b) => new Date(b.lastAt) - new Date(a.lastAt)).slice(0, 500)
+
+      // Enrich with customer name + linked quote/order counts
+      const emailsArr = threads.map(t => t.email)
       const [custs, quotes, orders] = await Promise.all([
-        db.collection('customers').find({ email: { $in: emails } }).project({ email: 1, name: 1, phone: 1 }).toArray(),
-        db.collection('quotes').find({ customerEmail: { $in: emails } }).project({ customerEmail: 1, customerName: 1, code: 1, status: 1, totals: 1 }).sort({ createdAt: -1 }).toArray(),
-        db.collection('orders').find({ 'contact.email': { $in: emails } }).project({ 'contact.email': 1, 'contact.name': 1, code: 1, status: 1, totals: 1 }).sort({ createdAt: -1 }).toArray(),
+        db.collection('customers').find({ email: { $in: emailsArr } }).project({ email: 1, name: 1, phone: 1 }).toArray(),
+        db.collection('quotes').find({ customerEmail: { $in: emailsArr } }).project({ customerEmail: 1, customerName: 1, code: 1, status: 1, totals: 1 }).sort({ createdAt: -1 }).toArray(),
+        db.collection('orders').find({ 'contact.email': { $in: emailsArr } }).project({ 'contact.email': 1, 'contact.name': 1, code: 1, status: 1, totals: 1 }).sort({ createdAt: -1 }).toArray(),
       ])
       const nameByEmail = {}
       for (const c of custs) nameByEmail[c.email] = c.name
@@ -1654,15 +1692,17 @@ Rules:
       for (const o of orders) { (ordersByEmail[o.contact.email] = ordersByEmail[o.contact.email] || []).push({ code: o.code, status: o.status, total: o.totals?.total }) }
       return handleCORS(NextResponse.json({
         threads: threads.map(t => ({
-          email: t._id,
-          name: nameByEmail[t._id] || null,
+          email: t.email,
+          name: nameByEmail[t.email] || null,
           lastAt: t.lastAt,
           lastSubject: t.lastSubject,
           lastBody: (t.lastBody || '').slice(0, 140),
           count: t.count,
           unread: t.unread,
-          quotes: quotesByEmail[t._id] || [],
-          orders: ordersByEmail[t._id] || [],
+          // Whose turn is it? Customer replied last → your_turn. We sent last → waiting_customer.
+          turn: t.lastDirection === 'inbound' ? 'your_turn' : 'waiting_customer',
+          quotes: quotesByEmail[t.email] || [],
+          orders: ordersByEmail[t.email] || [],
         }))
       }))
     }
@@ -1671,20 +1711,53 @@ Rules:
     if (threadDetailMatch && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const email = decodeURIComponent(threadDetailMatch[1]).toLowerCase()
-      const [msgs, cust, quotes, orders] = await Promise.all([
+      const [emsgs, mlogs, cust, quotes, orders] = await Promise.all([
         db.collection('email_messages').find({ threadEmail: email }).sort({ sentAt: 1 }).limit(500).toArray(),
+        // Backfill: also read historical `message_log` blasts that were addressed to this email
+        db.collection('message_log').find({ $or: [
+          { 'target.email': email },
+          { 'target.guests': email },
+        ]}).sort({ sentAt: 1 }).limit(500).toArray(),
         db.collection('customers').findOne({ email }, { projection: { email: 1, name: 1, phone: 1, createdAt: 1 } }),
         db.collection('quotes').find({ customerEmail: email }).sort({ createdAt: -1 }).limit(20).toArray(),
         db.collection('orders').find({ 'contact.email': email }).sort({ createdAt: -1 }).limit(20).toArray(),
       ])
+
+      // Merge: message_log entries → adapt to unified message shape (outbound only, admin was the sender)
+      const emsgIds = new Set(emsgs.map(m => m.messageLogId).filter(Boolean))
+      const mlogAsMsgs = mlogs
+        .filter(m => !emsgIds.has(m.id)) // avoid dup when both exist
+        .map(m => ({
+          id: m.id,
+          threadEmail: email,
+          direction: 'outbound',
+          subject: m.title || 'Message',
+          body: m.message || '',
+          attachments: m.attachments || [],
+          sentAt: m.sentAt,
+          by: 'admin',
+          channel: 'email',
+          deliveryStatus: m.emailStats && m.emailStats.sent > 0 ? 'sent' : (m.emailStats?.failed > 0 ? 'failed' : 'sent'),
+          fromLog: true,
+        }))
+      const allMsgs = [...emsgs.map(({ _id, ...m }) => m), ...mlogAsMsgs]
+        .sort((a, b) => new Date(a.sentAt) - new Date(b.sentAt))
+
       // Mark inbound as read
       try {
         await db.collection('email_messages').updateMany({ threadEmail: email, direction: 'inbound', read: { $ne: true } }, { $set: { read: true, readAt: new Date().toISOString() } })
       } catch {}
+
+      // Compute "turn"
+      const last = allMsgs.length ? allMsgs[allMsgs.length - 1] : null
+      const turn = !last ? 'idle' : (last.direction === 'inbound' ? 'your_turn' : 'waiting_customer')
+
       return handleCORS(NextResponse.json({
         email,
         customer: cust ? { ...cust, _id: undefined } : null,
-        messages: msgs.map(({ _id, ...m }) => m),
+        messages: allMsgs,
+        turn,
+        lastActivityAt: last?.sentAt || null,
         quotes: quotes.map(({ _id, ...q }) => ({ id: q.id, code: q.code, status: q.status, total: q.totals?.total, createdAt: q.createdAt })),
         orders: orders.map(({ _id, ...o }) => ({ id: o.id, code: o.code, status: o.status, total: o.totals?.total, createdAt: o.createdAt, method: o.method })),
       }))
