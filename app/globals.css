@@ -215,10 +215,10 @@ html[data-theme="purple"] .nz-orange-btn {
   background: linear-gradient(135deg, #4A20B8 0%, #6D3BFF 100%) !important;
 }
 html[data-theme="purple"] .nz-orange-text {
-  background: linear-gradient(90deg, #C7B4FF, #8F6BFF) !important;
-  -webkit-background-clip: text;
-          background-clip: text;
-  color: transparent;
+  background-image: linear-gradient(90deg, #C7B4FF, #8F6BFF) !important;
+  -webkit-background-clip: text !important;
+          background-clip: text !important;
+  color: transparent !important;
 }
 html[data-theme="purple"] .nz-ghost-btn {
   border-color: rgba(109,59,255,0.35);
