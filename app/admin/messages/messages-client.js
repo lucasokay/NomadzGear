@@ -1,8 +1,9 @@
 'use client'
-import { useEffect, useState } from 'react'
-import { Send, Loader2, Users, User, Mail, Check, AlertCircle, MessageSquare, Search, X, Paperclip, Upload } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Send, Loader2, Users, User, Mail, Check, AlertCircle, MessageSquare, Search, X, Paperclip, Upload, Inbox, Archive, ArrowLeft, FileText, ShoppingCart } from 'lucide-react'
 
 export default function MessagesClient() {
+  const [view, setView] = useState('compose') // 'compose' | 'threads'
   const [target, setTarget] = useState('broadcast') // 'broadcast' | 'individual'
   const [title, setTitle] = useState('')
   const [message, setMessage] = useState('')
@@ -106,12 +107,24 @@ export default function MessagesClient() {
 
   return (
     <div>
-      <div className="mb-6">
-        <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Messages</div>
-        <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Send messages to customers</h1>
-        <p className="text-white/50 text-sm mt-1">Broadcast to everyone or pick specific recipients — including guests & quote-form customers. Attachments are stored securely on Cloudinary.</p>
+      <div className="mb-6 flex items-end justify-between gap-4 flex-wrap">
+        <div>
+          <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Messages</div>
+          <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">{view === 'compose' ? 'Send messages to customers' : 'Customer conversations'}</h1>
+          <p className="text-white/50 text-sm mt-1">{view === 'compose' ? 'Broadcast to everyone or pick specific recipients — including guests & quote-form customers.' : 'CRM-style inbox — one thread per customer email. Reply, link quotes/orders, mark read/archived.'}</p>
+        </div>
+        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.04] border border-white/10">
+          <button onClick={()=>setView('compose')} className={`px-4 py-1.5 rounded-full text-xs font-semibold tracking-widest uppercase transition inline-flex items-center gap-1.5 ${view==='compose' ? 'bg-[#7A1028] text-white' : 'text-white/60 hover:text-white'}`}>
+            <Send className="w-3.5 h-3.5"/>Compose
+          </button>
+          <button onClick={()=>setView('threads')} className={`px-4 py-1.5 rounded-full text-xs font-semibold tracking-widest uppercase transition inline-flex items-center gap-1.5 ${view==='threads' ? 'bg-[#7A1028] text-white' : 'text-white/60 hover:text-white'}`}>
+            <Inbox className="w-3.5 h-3.5"/>Threads
+          </button>
+        </div>
       </div>
 
+      {view === 'threads' ? <ThreadsInbox/> : (
+      <>
       <div className="grid lg:grid-cols-[1fr_1.1fr] gap-5">
         <div className="nz-card p-5 space-y-3">
           <div className="grid grid-cols-2 gap-2">
@@ -241,6 +254,208 @@ export default function MessagesClient() {
           )}
         </div>
       </div>
+      </>
+      )}
     </div>
   )
 }
+
+// ============================================================
+// THREADS INBOX — CRM-style view of all email conversations
+// ============================================================
+function ThreadsInbox() {
+  const [threads, setThreads] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [q, setQ] = useState('')
+  const [openEmail, setOpenEmail] = useState(null)
+  const [filterUnread, setFilterUnread] = useState(false)
+
+  const load = async () => {
+    setLoading(true)
+    const r = await fetch('/api/admin/threads', { cache: 'no-store' })
+    if (r.ok) { const j = await r.json(); setThreads(j.threads || []) }
+    setLoading(false)
+  }
+  useEffect(() => { load() }, [])
+
+  const filtered = useMemo(() => threads.filter(t => {
+    if (filterUnread && !t.unread) return false
+    if (!q) return true
+    const qq = q.toLowerCase()
+    return [t.email, t.name || '', t.lastSubject || '', t.lastBody || ''].some(v => String(v).toLowerCase().includes(qq))
+  }), [threads, q, filterUnread])
+
+  if (openEmail) return <ThreadDetail email={openEmail} onBack={()=>{ setOpenEmail(null); load() }}/>
+
+  return (
+    <div className="nz-card overflow-hidden">
+      <div className="px-4 py-3 border-b border-white/5 flex items-center gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-3.5 h-3.5 text-white/40 absolute left-2.5 top-2.5"/>
+          <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search conversations by name, email, subject…" className="w-full pl-8 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+        </div>
+        <label className="inline-flex items-center gap-2 text-xs text-white/70 cursor-pointer">
+          <input type="checkbox" checked={filterUnread} onChange={e=>setFilterUnread(e.target.checked)} className="accent-[#7A1028]"/>Unread only
+        </label>
+        <div className="text-xs text-white/50">{filtered.length} of {threads.length}</div>
+      </div>
+      {loading ? (
+        <div className="p-8 text-center text-white/50 text-sm"><Loader2 className="w-4 h-4 animate-spin inline mr-2"/>Loading…</div>
+      ) : filtered.length === 0 ? (
+        <div className="p-10 text-center text-white/40 text-sm">No conversations yet. Threads appear here after you send messages from the <b className="text-white/70">Compose</b> tab.</div>
+      ) : (
+        <div className="divide-y divide-white/5 max-h-[600px] overflow-y-auto">
+          {filtered.map(t => (
+            <button key={t.email} onClick={()=>setOpenEmail(t.email)} className="w-full px-4 py-3 hover:bg-white/[0.04] text-left flex items-start gap-3">
+              <div className={`mt-1 w-2 h-2 rounded-full shrink-0 ${t.unread > 0 ? 'bg-[#A52443]' : 'bg-white/20'}`}/>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-medium truncate">{t.name || t.email}</div>
+                  <div className="text-[10px] text-white/50 whitespace-nowrap">{new Date(t.lastAt).toLocaleDateString()}</div>
+                </div>
+                <div className="text-xs text-white/60 truncate">{t.email}</div>
+                <div className="text-xs text-white/80 truncate mt-0.5"><b>{t.lastSubject}</b> · {t.lastBody}</div>
+                <div className="mt-1 flex items-center gap-2 flex-wrap">
+                  <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-white/10 text-white/60">{t.count} msg</span>
+                  {t.unread > 0 && <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-[#7A1028] text-white">{t.unread} unread</span>}
+                  {t.quotes?.length > 0 && <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 inline-flex items-center gap-0.5"><FileText className="w-2.5 h-2.5"/>{t.quotes.length} quote{t.quotes.length!==1?'s':''}</span>}
+                  {t.orders?.length > 0 && <span className="text-[9px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 inline-flex items-center gap-0.5"><ShoppingCart className="w-2.5 h-2.5"/>{t.orders.length} order{t.orders.length!==1?'s':''}</span>}
+                </div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ThreadDetail({ email, onBack }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [subject, setSubject] = useState('')
+  const [body, setBody] = useState('')
+  const [sending, setSending] = useState(false)
+  const [feedback, setFeedback] = useState(null)
+
+  const load = async () => {
+    setLoading(true)
+    const r = await fetch(`/api/admin/threads/${encodeURIComponent(email)}`, { cache: 'no-store' })
+    if (r.ok) { const j = await r.json(); setData(j) }
+    setLoading(false)
+  }
+  useEffect(() => { load() }, [email])
+
+  const send = async () => {
+    if (!subject.trim() || !body.trim()) { setFeedback({ type: 'error', text: 'Subject & body required' }); return }
+    setSending(true); setFeedback(null)
+    try {
+      const r = await fetch(`/api/admin/threads/${encodeURIComponent(email)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subject, body }),
+      })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      setSubject(''); setBody(''); setFeedback({ type: 'ok', text: j.deliveryStatus === 'sent' ? 'Reply sent!' : 'Saved (email delivery failed)' })
+      await load()
+    } catch (e) { setFeedback({ type: 'error', text: e.message }) }
+    setSending(false)
+  }
+
+  return (
+    <div className="nz-card overflow-hidden">
+      <div className="px-4 py-3 border-b border-white/5 flex items-center justify-between">
+        <button onClick={onBack} className="text-xs text-white/70 hover:text-white inline-flex items-center gap-1"><ArrowLeft className="w-3.5 h-3.5"/>Back to inbox</button>
+        <div className="text-xs text-white/50">{email}</div>
+      </div>
+
+      {loading ? (
+        <div className="p-8 text-center text-white/50 text-sm"><Loader2 className="w-4 h-4 animate-spin inline mr-2"/>Loading conversation…</div>
+      ) : !data ? (
+        <div className="p-8 text-center text-red-300 text-sm">Failed to load thread.</div>
+      ) : (
+        <div className="grid md:grid-cols-[1fr_260px] gap-0">
+          {/* Messages */}
+          <div className="p-4 space-y-3 max-h-[560px] overflow-y-auto">
+            {data.messages.length === 0 ? (
+              <div className="text-center text-white/40 text-sm py-8">No messages yet.</div>
+            ) : data.messages.map(m => (
+              <div key={m.id} className={`p-3 rounded-xl ${m.direction === 'outbound' ? 'bg-[#7A1028]/15 border border-[#7A1028]/30 ml-6' : 'bg-white/[0.03] border border-white/10 mr-6'}`}>
+                <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-widest">
+                  <span className={m.direction === 'outbound' ? 'text-[#A52443] font-semibold' : 'text-white/60'}>{m.direction === 'outbound' ? 'You → ' + email : email + ' → You'}</span>
+                  <span className="text-white/40">{new Date(m.sentAt).toLocaleString()}</span>
+                </div>
+                {m.subject && <div className="mt-1 font-semibold text-sm">{m.subject}</div>}
+                <div className="mt-1 text-sm whitespace-pre-wrap text-white/85">{m.body}</div>
+                {m.attachments?.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {m.attachments.map((a, i) => (
+                      <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[10px] bg-white/5 border border-white/10 rounded px-2 py-1 hover:border-[#A52443] transition">
+                        <Paperclip className="w-2.5 h-2.5 text-[#A52443]"/>{a.filename}
+                      </a>
+                    ))}
+                  </div>
+                )}
+                {m.deliveryStatus === 'failed' && <div className="mt-1 text-[10px] text-red-400">Delivery failed: {m.deliveryError}</div>}
+              </div>
+            ))}
+
+            {/* Reply composer */}
+            <div className="mt-4 pt-3 border-t border-white/5 space-y-2">
+              <div className="text-[10px] uppercase tracking-widest text-white/50">Reply to {email}</div>
+              <input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Subject" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+              <textarea rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder="Write your message…" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+              {feedback && <div className={`text-xs ${feedback.type==='ok'?'text-teal-300':'text-red-400'}`}>{feedback.text}</div>}
+              <button onClick={send} disabled={sending} className="nz-orange-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5">
+                {sending ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Sending…</> : <><Send className="w-3.5 h-3.5"/>Send reply</>}
+              </button>
+            </div>
+          </div>
+
+          {/* Right rail — customer + linked records */}
+          <div className="border-l border-white/5 p-4 space-y-4 bg-white/[0.02]">
+            <div>
+              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Customer</div>
+              <div className="font-medium">{data.customer?.name || '—'}</div>
+              <div className="text-xs text-white/60 break-all">{email}</div>
+              {data.customer?.phone && <div className="text-xs text-white/60">{data.customer.phone}</div>}
+            </div>
+            {data.quotes.length > 0 && (
+              <div>
+                <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1.5 inline-flex items-center gap-1"><FileText className="w-3 h-3"/>Quotes ({data.quotes.length})</div>
+                <div className="space-y-1.5">
+                  {data.quotes.map(q => (
+                    <a key={q.code} href={`/admin/orders?tab=quotes`} className="block p-2 rounded-lg bg-white/[0.03] border border-white/5 hover:border-[#A52443]/40 transition text-xs">
+                      <div className="flex justify-between items-center gap-1">
+                        <span className="font-medium text-[#A52443]">{q.code}</span>
+                        <span>${(q.total||0).toFixed(2)}</span>
+                      </div>
+                      <div className="text-[10px] text-white/50 mt-0.5">{q.status} · {new Date(q.createdAt).toLocaleDateString()}</div>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+            {data.orders.length > 0 && (
+              <div>
+                <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1.5 inline-flex items-center gap-1"><ShoppingCart className="w-3 h-3"/>Orders ({data.orders.length})</div>
+                <div className="space-y-1.5">
+                  {data.orders.map(o => (
+                    <a key={o.code} href={`/admin/orders?open=${o.id}`} className="block p-2 rounded-lg bg-white/[0.03] border border-white/5 hover:border-[#A52443]/40 transition text-xs">
+                      <div className="flex justify-between items-center gap-1">
+                        <span className="font-medium text-emerald-300">{o.code}</span>
+                        <span>${(o.total||0).toFixed(2)}</span>
+                      </div>
+                      <div className="text-[10px] text-white/50 mt-0.5">{o.status} · {(o.method||'').toUpperCase()}</div>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+

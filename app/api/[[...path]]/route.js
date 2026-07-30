@@ -980,7 +980,10 @@ Rules:
           </table>
           ${note ? `<div style="margin-top:16px;padding:12px 14px;border-left:3px solid #A52443;background:#fff7f0;border-radius:0 8px 8px 0;font-size:14px;color:#4a4a4a;">${String(note).replace(/[<>]/g,'')}</div>` : ''}
           ${attachHtml}
-          <p style="margin:20px 0 0 0;color:#666;font-size:13px;">To accept this quote, simply reply to this email — we&apos;ll send you a secure payment link.</p>
+          <div style="text-align:center;margin:22px 0 8px 0;">
+            <a href="${process.env.NEXT_PUBLIC_BASE_URL}/q/${quoteCode}" style="display:inline-block;padding:13px 32px;background:linear-gradient(135deg,#7A1028,#A52443);color:#fff;text-decoration:none;font-weight:700;border-radius:999px;font-size:14px;box-shadow:0 8px 22px rgba(122,16,40,0.35);">View, Accept &amp; Pay Online →</a>
+          </div>
+          <p style="margin:14px 0 0 0;color:#666;font-size:13px;text-align:center;">Or simply reply to this email — we&apos;re happy to help.</p>
         `
         const html = wrapHtmlEmail({ subject: `Your quote from Nomadz Gear · ${quoteCode}`, bodyHtml, previewText: `Quote ${quoteCode} — $${t.total.toFixed(2)}` })
         const r = await sendEmail({ to: customerEmail, subject: `Your quote from Nomadz Gear · ${quoteCode}`, html })
@@ -1285,6 +1288,160 @@ Rules:
       }
     }
 
+    // ============================================================
+    // PUBLIC QUOTE ROUTES — accessed by customers via /q/[code] page
+    // No auth: quote code acts as a shared secret (case-insensitive).
+    // ============================================================
+    const quotePublicMatch = route.match(/^\/quote\/public\/([\w-]+)$/)
+    if (quotePublicMatch && method === 'GET') {
+      const code = quotePublicMatch[1].toUpperCase()
+      const q = await db.collection('quotes').findOne({ code })
+      if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      // Mark as viewed the first time it's opened (helps activity tracking)
+      if (q.status === 'sent') {
+        await db.collection('quotes').updateOne({ id: q.id }, {
+          $set: { status: 'viewed', firstViewedAt: new Date().toISOString() },
+          $push: { activity: { at: new Date().toISOString(), kind: 'viewed', by: 'customer', text: 'Customer opened the quote page' } }
+        })
+        // Notify admin (once) that quote was viewed
+        try {
+          const html = wrapHtmlEmail({
+            subject: `[Nomadz] Quote viewed · ${q.code}`,
+            bodyHtml: `<p style="font-size:16px;">👀 <b>${q.customerName}</b> just opened quote <b>${q.code}</b>.</p>
+              <div style="margin-top:14px;"><a href="${process.env.NEXT_PUBLIC_BASE_URL}/admin/orders?tab=quotes" style="display:inline-block;padding:10px 20px;background:linear-gradient(135deg,#7A1028,#A52443);color:#fff;text-decoration:none;font-weight:700;border-radius:999px;font-size:13px;">Open quote →</a></div>`,
+            previewText: `${q.customerName} viewed ${q.code}`,
+          })
+          await sendEmail({ to: 'ashley@nomadzgear.com', subject: `[Nomadz] Quote viewed · ${q.code}`, html })
+        } catch {}
+      }
+      // Return a public-safe subset (no adminNote)
+      return handleCORS(NextResponse.json({
+        code: q.code,
+        customerName: q.customerName,
+        customerEmail: q.customerEmail,
+        items: q.items || [],
+        totals: q.totals || {},
+        expiresAt: q.expiresAt || null,
+        note: q.note || null,
+        attachments: q.attachments || [],
+        status: q.status,
+        paymentStatus: q.paymentStatus || 'unpaid',
+        paymentLink: q.paymentLink || null,
+        paidAt: q.paidAt || null,
+        createdAt: q.createdAt,
+      }))
+    }
+
+    // Public: accept a quote
+    const quoteAcceptMatch = route.match(/^\/quote\/public\/([\w-]+)\/accept$/)
+    if (quoteAcceptMatch && method === 'POST') {
+      const code = quoteAcceptMatch[1].toUpperCase()
+      const q = await db.collection('quotes').findOne({ code })
+      if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      if (['declined','cancelled','paid'].includes(q.status)) {
+        return handleCORS(NextResponse.json({ error: `Quote is already ${q.status}` }, { status: 400 }))
+      }
+      const { message } = await request.json().catch(()=>({}))
+      const now = new Date().toISOString()
+      await db.collection('quotes').updateOne({ id: q.id }, {
+        $set: { status: 'accepted', acceptedAt: now, customerMessage: message || q.customerMessage || null },
+        $push: { activity: { at: now, kind: 'accepted', by: 'customer', text: `Customer accepted the quote${message ? ' with a note' : ''}` } }
+      })
+      // Admin email — quote accepted
+      try {
+        const html = wrapHtmlEmail({
+          subject: `[Nomadz] Quote ACCEPTED · ${q.code}`,
+          bodyHtml: `<p style="font-size:16px;">✅ <b>${q.customerName}</b> just accepted quote <b>${q.code}</b>.</p>
+            <table style="width:100%;font-size:14px;margin-top:10px;">
+              <tr><td><b>Customer:</b></td><td>${q.customerName} · ${q.customerEmail}</td></tr>
+              <tr><td><b>Total:</b></td><td>$${Number(q.totals?.total || 0).toFixed(2)}</td></tr>
+              ${message ? `<tr><td valign="top"><b>Message:</b></td><td>${String(message).replace(/[<>]/g,'')}</td></tr>` : ''}
+            </table>
+            <div style="margin-top:14px;"><a href="${process.env.NEXT_PUBLIC_BASE_URL}/admin/orders?tab=quotes" style="display:inline-block;padding:10px 20px;background:linear-gradient(135deg,#7A1028,#A52443);color:#fff;text-decoration:none;font-weight:700;border-radius:999px;font-size:13px;">Open quote →</a></div>`,
+          previewText: `${q.customerName} accepted ${q.code}`,
+        })
+        await sendEmail({ to: 'ashley@nomadzgear.com', subject: `[Nomadz] Quote ACCEPTED · ${q.code} · $${Number(q.totals?.total || 0).toFixed(2)}`, html })
+      } catch {}
+      // Customer confirmation email
+      try {
+        const bodyHtml = `<p style="font-size:16px;margin:0 0 12px 0;">Hi ${String(q.customerName||'').split(' ')[0] || 'there'},</p>
+          <p>Thanks for accepting quote <b>${q.code}</b>! We&apos;ll be in touch shortly with next steps.</p>
+          <p style="margin-top:14px;">Total: <b>$${Number(q.totals?.total || 0).toFixed(2)}</b></p>
+          <p style="margin-top:20px;color:#666;font-size:13px;">Reply to this email if you have any questions.</p>`
+        const html = wrapHtmlEmail({ subject: `You accepted quote ${q.code}`, bodyHtml, previewText: `Quote ${q.code} accepted` })
+        await sendEmail({ to: q.customerEmail, subject: `Thanks — you accepted quote ${q.code}`, html })
+      } catch {}
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Public: decline a quote
+    const quoteDeclineMatch = route.match(/^\/quote\/public\/([\w-]+)\/decline$/)
+    if (quoteDeclineMatch && method === 'POST') {
+      const code = quoteDeclineMatch[1].toUpperCase()
+      const q = await db.collection('quotes').findOne({ code })
+      if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      const { message } = await request.json().catch(()=>({}))
+      const now = new Date().toISOString()
+      await db.collection('quotes').updateOne({ id: q.id }, {
+        $set: { status: 'declined', declinedAt: now, customerMessage: message || q.customerMessage || null },
+        $push: { activity: { at: now, kind: 'declined', by: 'customer', text: `Customer declined the quote${message ? ' with a note' : ''}` } }
+      })
+      // Admin email
+      try {
+        const html = wrapHtmlEmail({
+          subject: `[Nomadz] Quote DECLINED · ${q.code}`,
+          bodyHtml: `<p style="font-size:16px;">❌ <b>${q.customerName}</b> just declined quote <b>${q.code}</b>.</p>
+            ${message ? `<div style="margin-top:12px;padding:12px 14px;border-left:3px solid #A52443;background:#fff7f0;border-radius:0 8px 8px 0;font-size:14px;color:#4a4a4a;">${String(message).replace(/[<>]/g,'')}</div>` : ''}
+            <div style="margin-top:14px;"><a href="${process.env.NEXT_PUBLIC_BASE_URL}/admin/orders?tab=quotes" style="display:inline-block;padding:10px 20px;background:linear-gradient(135deg,#7A1028,#A52443);color:#fff;text-decoration:none;font-weight:700;border-radius:999px;font-size:13px;">Open quote →</a></div>`,
+          previewText: `${q.customerName} declined ${q.code}`,
+        })
+        await sendEmail({ to: 'ashley@nomadzgear.com', subject: `[Nomadz] Quote DECLINED · ${q.code}`, html })
+      } catch {}
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Public: create Stripe pay-link on demand from the quote page
+    const quotePayMatch = route.match(/^\/quote\/public\/([\w-]+)\/pay$/)
+    if (quotePayMatch && method === 'POST') {
+      const code = quotePayMatch[1].toUpperCase()
+      if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 500 }))
+      const q = await db.collection('quotes').findOne({ code })
+      if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      const totalUsd = Number(q.totals?.total || 0)
+      const balance = q.totals?.deposit > 0 ? Number(q.totals.remaining || totalUsd) : totalUsd
+      if (!(balance > 0)) return handleCORS(NextResponse.json({ error: 'Nothing to pay' }, { status: 400 }))
+      // Reuse existing Stripe session if it exists AND is still open, otherwise create a new one
+      let paymentLink = q.paymentLink
+      if (!paymentLink) {
+        try {
+          const base = process.env.NEXT_PUBLIC_BASE_URL
+          const session = await stripe.checkout.sessions.create({
+            mode: 'payment',
+            line_items: [{
+              price_data: {
+                currency: 'usd',
+                product_data: { name: `Nomadz Gear · Quote ${q.code}`, description: (q.items || []).slice(0,3).map(i => i.name).join(' · ').slice(0, 200) || 'Custom quote' },
+                unit_amount: Math.round(balance * 100),
+              },
+              quantity: 1,
+            }],
+            customer_email: q.customerEmail,
+            success_url: `${base}/quote/paid?session_id={CHECKOUT_SESSION_ID}`,
+            cancel_url: `${base}/q/${q.code}`,
+            metadata: { quoteId: q.id, quoteCode: q.code, kind: 'quote' },
+          })
+          paymentLink = session.url
+          await db.collection('quotes').updateOne({ id: q.id }, {
+            $set: { stripeSessionId: session.id, paymentLink, paymentLinkSentAt: new Date().toISOString() },
+            $push: { activity: { at: new Date().toISOString(), kind: 'pay_link_generated', by: 'customer', text: 'Customer clicked Pay Now from the quote page' } }
+          })
+        } catch (err) {
+          return handleCORS(NextResponse.json({ error: 'Stripe error', detail: err?.message }, { status: 400 }))
+        }
+      }
+      return handleCORS(NextResponse.json({ ok: true, paymentLink }))
+    }
+
     // ----- In-app notifications (admin broadcast / DM to specific customer) -----
     if (route === '/admin/notifications' && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
@@ -1338,6 +1495,29 @@ Rules:
         attachments, emailStats,
       })
 
+      // Per-recipient thread log — powers the CRM "Threads" inbox
+      try {
+        const allEmails = new Set()
+        for (const r of recipients) if (r.email) allEmails.add(String(r.email).toLowerCase())
+        for (const g of guestEmails) if (g) allEmails.add(String(g).toLowerCase())
+        if (allEmails.size > 0) {
+          const rows = Array.from(allEmails).map(em => ({
+            id: uuidv4(),
+            threadEmail: em,
+            direction: 'outbound',
+            subject: title,
+            body: message,
+            html: null,
+            attachments,
+            sentAt: now,
+            by: 'admin',
+            channel: sendEmailToo ? 'email' : 'in-app',
+            linked: { quoteId: body.linkedQuoteId || null, orderId: body.linkedOrderId || null },
+          }))
+          await db.collection('email_messages').insertMany(rows)
+        }
+      } catch {}
+
       return handleCORS(NextResponse.json({ ok: true, deliveredNotifications: notifDocs.length, emailStats }))
     }
 
@@ -1346,6 +1526,122 @@ Rules:
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const raw = await db.collection('message_log').find({}).sort({ sentAt: -1 }).limit(100).toArray()
       return handleCORS(NextResponse.json({ history: raw.map(({ _id, ...m }) => m) }))
+    }
+
+    // ============================================================
+    // CRM THREADS INBOX — one thread per recipient email
+    // ============================================================
+    if (route === '/admin/threads' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      // Aggregate email_messages by threadEmail
+      const pipeline = [
+        { $sort: { sentAt: -1 } },
+        { $group: {
+          _id: '$threadEmail',
+          lastAt: { $first: '$sentAt' },
+          lastSubject: { $first: '$subject' },
+          lastBody: { $first: '$body' },
+          count: { $sum: 1 },
+          unread: { $sum: { $cond: [{ $and: [{ $eq: ['$direction', 'inbound'] }, { $ne: ['$read', true] }] }, 1, 0] } },
+        }},
+        { $sort: { lastAt: -1 } },
+        { $limit: 500 },
+      ]
+      const threads = await db.collection('email_messages').aggregate(pipeline).toArray()
+      // Enrich with customer name (from customers, orders, or quotes)
+      const emails = threads.map(t => t._id)
+      const [custs, quotes, orders] = await Promise.all([
+        db.collection('customers').find({ email: { $in: emails } }).project({ email: 1, name: 1, phone: 1 }).toArray(),
+        db.collection('quotes').find({ customerEmail: { $in: emails } }).project({ customerEmail: 1, customerName: 1, code: 1, status: 1, totals: 1 }).sort({ createdAt: -1 }).toArray(),
+        db.collection('orders').find({ 'contact.email': { $in: emails } }).project({ 'contact.email': 1, 'contact.name': 1, code: 1, status: 1, totals: 1 }).sort({ createdAt: -1 }).toArray(),
+      ])
+      const nameByEmail = {}
+      for (const c of custs) nameByEmail[c.email] = c.name
+      for (const q of quotes) if (!nameByEmail[q.customerEmail]) nameByEmail[q.customerEmail] = q.customerName
+      for (const o of orders) if (!nameByEmail[o.contact?.email]) nameByEmail[o.contact.email] = o.contact.name
+      const quotesByEmail = {}
+      for (const q of quotes) { (quotesByEmail[q.customerEmail] = quotesByEmail[q.customerEmail] || []).push({ code: q.code, status: q.status, total: q.totals?.total }) }
+      const ordersByEmail = {}
+      for (const o of orders) { (ordersByEmail[o.contact.email] = ordersByEmail[o.contact.email] || []).push({ code: o.code, status: o.status, total: o.totals?.total }) }
+      return handleCORS(NextResponse.json({
+        threads: threads.map(t => ({
+          email: t._id,
+          name: nameByEmail[t._id] || null,
+          lastAt: t.lastAt,
+          lastSubject: t.lastSubject,
+          lastBody: (t.lastBody || '').slice(0, 140),
+          count: t.count,
+          unread: t.unread,
+          quotes: quotesByEmail[t._id] || [],
+          orders: ordersByEmail[t._id] || [],
+        }))
+      }))
+    }
+
+    const threadDetailMatch = route.match(/^\/admin\/threads\/([^/]+)$/)
+    if (threadDetailMatch && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const email = decodeURIComponent(threadDetailMatch[1]).toLowerCase()
+      const [msgs, cust, quotes, orders] = await Promise.all([
+        db.collection('email_messages').find({ threadEmail: email }).sort({ sentAt: 1 }).limit(500).toArray(),
+        db.collection('customers').findOne({ email }, { projection: { email: 1, name: 1, phone: 1, createdAt: 1 } }),
+        db.collection('quotes').find({ customerEmail: email }).sort({ createdAt: -1 }).limit(20).toArray(),
+        db.collection('orders').find({ 'contact.email': email }).sort({ createdAt: -1 }).limit(20).toArray(),
+      ])
+      // Mark inbound as read
+      try {
+        await db.collection('email_messages').updateMany({ threadEmail: email, direction: 'inbound', read: { $ne: true } }, { $set: { read: true, readAt: new Date().toISOString() } })
+      } catch {}
+      return handleCORS(NextResponse.json({
+        email,
+        customer: cust ? { ...cust, _id: undefined } : null,
+        messages: msgs.map(({ _id, ...m }) => m),
+        quotes: quotes.map(({ _id, ...q }) => ({ id: q.id, code: q.code, status: q.status, total: q.totals?.total, createdAt: q.createdAt })),
+        orders: orders.map(({ _id, ...o }) => ({ id: o.id, code: o.code, status: o.status, total: o.totals?.total, createdAt: o.createdAt, method: o.method })),
+      }))
+    }
+
+    if (threadDetailMatch && method === 'POST') {
+      // Reply in-thread — sends an outbound email + logs it
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const email = decodeURIComponent(threadDetailMatch[1]).toLowerCase()
+      const { subject, body, attachments = [] } = await request.json()
+      if (!subject || !body) return handleCORS(NextResponse.json({ error: 'subject and body are required' }, { status: 400 }))
+      const now = new Date().toISOString()
+      // Send email
+      const attachmentHtml = attachments.length ? `<div style="margin-top:20px;padding:14px 16px;background:#f9f6f2;border-radius:10px;"><div style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#7A1028;font-weight:700;margin-bottom:8px;">Attached files</div>${attachments.map(a => `<div style="margin-top:4px;font-size:13px;"><a href="${a.url}" style="color:#7A1028;">📎 ${String(a.filename||'file').replace(/[<>]/g,'')}</a></div>`).join('')}</div>` : ''
+      const html = wrapHtmlEmail({
+        subject,
+        bodyHtml: `<div style="font-size:14px;line-height:1.6;white-space:pre-wrap;">${String(body).replace(/[<>]/g,'')}</div>${attachmentHtml}`,
+        previewText: (body || '').slice(0, 140),
+      })
+      const r = await sendEmail({ to: email, subject, html })
+      const entry = {
+        id: uuidv4(),
+        threadEmail: email,
+        direction: 'outbound',
+        subject, body, html: null,
+        attachments,
+        sentAt: now,
+        by: 'admin',
+        channel: 'email',
+        deliveryStatus: r.ok ? 'sent' : 'failed',
+        deliveryError: r.ok ? null : r.error,
+      }
+      await db.collection('email_messages').insertOne(entry)
+      return handleCORS(NextResponse.json({ ok: true, message: { ...entry, _id: undefined }, deliveryStatus: entry.deliveryStatus }))
+    }
+
+    if (threadDetailMatch && method === 'PATCH') {
+      // Toggle read/archive status on the whole thread
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const email = decodeURIComponent(threadDetailMatch[1]).toLowerCase()
+      const { archived, unread } = await request.json()
+      const $set = {}
+      if (archived != null) $set.archived = !!archived
+      if (unread != null) $set.read = !unread
+      await db.collection('email_messages').updateMany({ threadEmail: email }, { $set })
+      return handleCORS(NextResponse.json({ ok: true }))
     }
 
     // Customer: fetch their in-app notifications

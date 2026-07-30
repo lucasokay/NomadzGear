@@ -503,9 +503,81 @@ function QuotesTab({ quotes, setQuotes, query, filter, openQuote, setOpenQuote }
 
 function QuoteDrawer({ quote: initial, onClose, onReload }) {
   const [q, setQ] = useState(initial)
-  const [busy, setBusy] = useState(null) // 'status' | 'link' | 'dup' | 'convert' | 'delete'
+  const [busy, setBusy] = useState(null) // 'status' | 'link' | 'dup' | 'convert' | 'delete' | 'save'
   const [msg, setMsg] = useState(null)
   const [notify, setNotify] = useState(true)
+  const [editing, setEditing] = useState(false)
+
+  // Editable working copy — refreshed whenever we enter edit mode
+  const [edit, setEdit] = useState(null)
+  const startEdit = () => {
+    setEdit({
+      customerName: q.customerName || '',
+      customerEmail: q.customerEmail || '',
+      customerPhone: q.customerPhone || '',
+      items: (q.items || []).map(it => ({ name: it.name || '', qty: it.qty || 1, price: it.price || 0 })),
+      discount: q.totals?.discount ?? '',
+      tax: q.totals?.tax ?? '',
+      shipping: q.totals?.shipping ?? '',
+      fees: q.totals?.fees ?? '',
+      deposit: q.totals?.deposit ?? '',
+      override: q.totals?.override != null ? q.totals.override : '',
+      note: q.note || '',
+      adminNote: q.adminNote || '',
+      expiresAt: q.expiresAt ? String(q.expiresAt).slice(0, 10) : '',
+    })
+    setEditing(true)
+  }
+  const cancelEdit = () => { setEditing(false); setEdit(null); setMsg(null) }
+
+  const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
+  const editTotals = useMemo(() => {
+    if (!edit) return q.totals || {}
+    const subtotal = edit.items.reduce((s, it) => s + num(it.qty) * num(it.price), 0)
+    const auto     = Math.max(0, subtotal - num(edit.discount) + num(edit.tax) + num(edit.shipping) + num(edit.fees))
+    const overrideN = String(edit.override).trim() === '' ? null : num(edit.override)
+    const finalTot  = overrideN != null ? Math.max(0, overrideN) : auto
+    const remaining = Math.max(0, finalTot - num(edit.deposit))
+    return {
+      subtotal:  +subtotal.toFixed(2),
+      discount:  +num(edit.discount).toFixed(2),
+      tax:       +num(edit.tax).toFixed(2),
+      shipping:  +num(edit.shipping).toFixed(2),
+      fees:      +num(edit.fees).toFixed(2),
+      deposit:   +num(edit.deposit).toFixed(2),
+      autoTotal: +auto.toFixed(2),
+      override:  overrideN != null ? +overrideN.toFixed(2) : null,
+      total:     +finalTot.toFixed(2),
+      remaining: +remaining.toFixed(2),
+    }
+  }, [edit, q.totals])
+
+  const saveEdit = async () => {
+    setBusy('save'); setMsg(null)
+    try {
+      const r = await fetch(`/api/admin/quotes/${q.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: edit.customerName,
+          customerEmail: edit.customerEmail,
+          customerPhone: edit.customerPhone,
+          items: edit.items,
+          totals: editTotals,
+          note: edit.note,
+          adminNote: edit.adminNote,
+          expiresAt: edit.expiresAt || null,
+        }),
+      })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      setQ(j.quote); setEditing(false); setEdit(null)
+      setMsg({ ok: true, text: 'Quote updated!' })
+      onReload && onReload()
+    } catch (e) { setMsg({ ok: false, text: e.message }) }
+    setBusy(null)
+  }
+
+  const money = (v) => `$${(Math.round((Number(v) || 0) * 100) / 100).toFixed(2)}`
 
   const doStatus = async (patch) => {
     setBusy('status'); setMsg(null)
@@ -589,59 +661,136 @@ function QuoteDrawer({ quote: initial, onClose, onReload }) {
         <div className="p-6 space-y-5">
           {msg && <div className={`text-xs px-3 py-2 rounded-lg ${msg.ok ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' : 'bg-red-500/10 text-red-300 border border-red-500/30'}`}>{msg.text}</div>}
 
+          {/* Public link banner */}
+          {typeof window !== 'undefined' && (
+            <div className="rounded-xl border border-[#A52443]/40 bg-gradient-to-r from-[#7A1028]/15 to-transparent p-3 flex items-center gap-2 flex-wrap">
+              <ExternalLink className="w-4 h-4 text-[#A52443] shrink-0"/>
+              <a href={`/q/${q.code}`} target="_blank" rel="noopener noreferrer" className="text-xs text-[#A52443] hover:underline break-all font-medium">{window.location.origin}/q/{q.code}</a>
+              <button
+                onClick={()=>{ navigator.clipboard.writeText(`${window.location.origin}/q/${q.code}`); setMsg({ ok: true, text: 'Public link copied!' }) }}
+                className="ml-auto nz-ghost-btn px-3 py-1 rounded-full text-[11px] inline-flex items-center gap-1"
+              ><Copy className="w-3 h-3"/>Copy</button>
+            </div>
+          )}
+
+
           {/* Customer */}
-          <div className="grid sm:grid-cols-3 gap-3 text-sm">
-            <div><div className="text-[10px] uppercase tracking-widest text-white/40">Customer</div><div className="mt-1 font-medium">{q.customerName || '—'}</div></div>
-            <div><div className="text-[10px] uppercase tracking-widest text-white/40">Email</div><div className="mt-1 text-white/80 break-all">{q.customerEmail}</div></div>
-            <div><div className="text-[10px] uppercase tracking-widest text-white/40">Phone</div><div className="mt-1 text-white/80">{q.customerPhone || '—'}</div></div>
-          </div>
+          {editing ? (
+            <div className="grid sm:grid-cols-3 gap-3">
+              <input value={edit.customerName} onChange={e=>setEdit(v=>({...v, customerName: e.target.value}))} placeholder="Customer name" className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+              <input value={edit.customerEmail} onChange={e=>setEdit(v=>({...v, customerEmail: e.target.value}))} type="email" placeholder="Email" className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+              <input value={edit.customerPhone} onChange={e=>setEdit(v=>({...v, customerPhone: e.target.value}))} placeholder="Phone" className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-3 gap-3 text-sm">
+              <div><div className="text-[10px] uppercase tracking-widest text-white/40">Customer</div><div className="mt-1 font-medium">{q.customerName || '—'}</div></div>
+              <div><div className="text-[10px] uppercase tracking-widest text-white/40">Email</div><div className="mt-1 text-white/80 break-all">{q.customerEmail}</div></div>
+              <div><div className="text-[10px] uppercase tracking-widest text-white/40">Phone</div><div className="mt-1 text-white/80">{q.customerPhone || '—'}</div></div>
+            </div>
+          )}
 
           {/* Items */}
           <div>
-            <div className="text-[10px] uppercase tracking-widest text-white/40 mb-1">Items</div>
-            <div className="rounded-xl border border-white/10 overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-white/[0.03] text-white/50 text-xs">
-                  <tr><th className="text-left px-3 py-2">Name</th><th className="text-center px-3 py-2 w-16">Qty</th><th className="text-right px-3 py-2 w-24">Price</th><th className="text-right px-3 py-2 w-24">Line</th></tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {(q.items||[]).map((it, i) => (
-                    <tr key={i}>
-                      <td className="px-3 py-2">{it.name || '—'}</td>
-                      <td className="px-3 py-2 text-center">{it.qty}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">${(Number(it.price)||0).toFixed(2)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">${((Number(it.qty)||0)*(Number(it.price)||0)).toFixed(2)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="flex items-center justify-between mb-1">
+              <div className="text-[10px] uppercase tracking-widest text-white/40">Items</div>
+              {!editing && <button onClick={startEdit} className="text-[11px] text-[#A52443] hover:underline">✎ Edit quote</button>}
             </div>
+            {editing ? (
+              <div className="space-y-2">
+                <div className="grid grid-cols-[1fr_70px_90px_90px_30px] gap-2 text-[9px] uppercase tracking-widest text-white/40 px-1">
+                  <div>Name</div><div className="text-center">Qty</div><div className="text-right">Price</div><div className="text-right">Line</div><div/>
+                </div>
+                {edit.items.map((it, i) => {
+                  const line = num(it.qty) * num(it.price)
+                  return (
+                    <div key={i} className="grid grid-cols-[1fr_70px_90px_90px_30px] gap-2 items-center">
+                      <input value={it.name} onChange={e=>setEdit(v=>({ ...v, items: v.items.map((x,j)=> j===i ? { ...x, name: e.target.value } : x) }))} className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+                      <input type="number" min={0} value={it.qty} onChange={e=>setEdit(v=>({ ...v, items: v.items.map((x,j)=> j===i ? { ...x, qty: e.target.value } : x) }))} className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443] text-center"/>
+                      <input type="number" step="0.01" min={0} value={it.price} onChange={e=>setEdit(v=>({ ...v, items: v.items.map((x,j)=> j===i ? { ...x, price: e.target.value } : x) }))} className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443] text-right"/>
+                      <div className="text-right text-xs text-white/80 tabular-nums">{money(line)}</div>
+                      <button onClick={()=>setEdit(v=>({ ...v, items: v.items.filter((_,j)=>j!==i) }))} disabled={edit.items.length === 1} className="text-red-400/70 hover:text-red-400 disabled:opacity-30"><Trash2 className="w-3.5 h-3.5"/></button>
+                    </div>
+                  )
+                })}
+                <button onClick={()=>setEdit(v=>({ ...v, items: [...v.items, { name:'', qty:1, price:0 }] }))} className="text-xs text-[#A52443] hover:underline">+ Add line</button>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-white/10 overflow-hidden">
+                <table className="w-full text-sm">
+                  <thead className="bg-white/[0.03] text-white/50 text-xs">
+                    <tr><th className="text-left px-3 py-2">Name</th><th className="text-center px-3 py-2 w-16">Qty</th><th className="text-right px-3 py-2 w-24">Price</th><th className="text-right px-3 py-2 w-24">Line</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {(q.items||[]).map((it, i) => (
+                      <tr key={i}>
+                        <td className="px-3 py-2">{it.name || '—'}</td>
+                        <td className="px-3 py-2 text-center">{it.qty}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">${(Number(it.price)||0).toFixed(2)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">${((Number(it.qty)||0)*(Number(it.price)||0)).toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
+
+          {/* Pricing edit fields */}
+          {editing && (
+            <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Pricing</div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <EditNum label="Discount ($)"       value={edit.discount} set={v=>setEdit(x=>({...x, discount: v}))}/>
+                <EditNum label="Tax ($)"            value={edit.tax}      set={v=>setEdit(x=>({...x, tax: v}))}/>
+                <EditNum label="Shipping ($)"       value={edit.shipping} set={v=>setEdit(x=>({...x, shipping: v}))} hint="Optional · blank = $0.00"/>
+                <EditNum label="Additional fees"    value={edit.fees}     set={v=>setEdit(x=>({...x, fees: v}))}/>
+                <EditNum label="Deposit / Paid"     value={edit.deposit}  set={v=>setEdit(x=>({...x, deposit: v}))}/>
+                <EditNum label="Manual total"       value={edit.override} set={v=>setEdit(x=>({...x, override: v}))} hint={`Auto: ${money(editTotals.autoTotal)}`} accent/>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <div>
+                  <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Expires</div>
+                  <input type="date" value={edit.expiresAt} onChange={e=>setEdit(v=>({...v, expiresAt: e.target.value}))} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+                </div>
+              </div>
+              <textarea rows={2} value={edit.note} onChange={e=>setEdit(v=>({...v, note: e.target.value}))} placeholder="Customer-facing note" className="mt-2 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
+              <textarea rows={2} value={edit.adminNote} onChange={e=>setEdit(v=>({...v, adminNote: e.target.value}))} placeholder="Internal admin note" className="mt-2 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
+            </div>
+          )}
 
           {/* Totals */}
           <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
             <div className="grid sm:grid-cols-2 gap-3 text-sm">
               <div className="space-y-1 tabular-nums">
-                <div className="flex justify-between"><span className="text-white/60">Subtotal</span><span>${(t.subtotal||0).toFixed(2)}</span></div>
-                {t.discount>0  && <div className="flex justify-between text-[#A52443]"><span>Discount</span><span>−${t.discount.toFixed(2)}</span></div>}
-                {t.tax>0       && <div className="flex justify-between"><span className="text-white/60">Tax</span><span>${t.tax.toFixed(2)}</span></div>}
-                {t.shipping>0  && <div className="flex justify-between"><span className="text-white/60">Shipping</span><span>${t.shipping.toFixed(2)}</span></div>}
-                {t.fees>0      && <div className="flex justify-between"><span className="text-white/60">Additional fees</span><span>${t.fees.toFixed(2)}</span></div>}
-                {t.deposit>0   && <div className="flex justify-between text-emerald-300"><span>Deposit / Paid</span><span>−${t.deposit.toFixed(2)}</span></div>}
+                <div className="flex justify-between"><span className="text-white/60">Subtotal</span><span>{money((editing ? editTotals : (q.totals||{})).subtotal)}</span></div>
+                {(editing ? editTotals : q.totals || {}).discount>0  && <div className="flex justify-between text-[#A52443]"><span>Discount</span><span>−{money((editing ? editTotals : q.totals).discount)}</span></div>}
+                {(editing ? editTotals : q.totals || {}).tax>0       && <div className="flex justify-between"><span className="text-white/60">Tax</span><span>{money((editing ? editTotals : q.totals).tax)}</span></div>}
+                {(editing ? editTotals : q.totals || {}).shipping>0  && <div className="flex justify-between"><span className="text-white/60">Shipping</span><span>{money((editing ? editTotals : q.totals).shipping)}</span></div>}
+                {(editing ? editTotals : q.totals || {}).fees>0      && <div className="flex justify-between"><span className="text-white/60">Additional fees</span><span>{money((editing ? editTotals : q.totals).fees)}</span></div>}
+                {(editing ? editTotals : q.totals || {}).deposit>0   && <div className="flex justify-between text-emerald-300"><span>Deposit / Paid</span><span>−{money((editing ? editTotals : q.totals).deposit)}</span></div>}
               </div>
               <div className="flex flex-col items-end justify-end">
-                {t.override != null && <div className="text-[10px] uppercase tracking-widest text-amber-300 font-semibold">Manual override</div>}
+                {(editing ? editTotals : q.totals || {}).override != null && <div className="text-[10px] uppercase tracking-widest text-amber-300 font-semibold">Manual override</div>}
                 <div className="text-white/60 text-[11px] uppercase tracking-widest">Final total</div>
-                <div className="text-3xl font-extrabold nz-orange-text tabular-nums">${(t.total||0).toFixed(2)}</div>
-                {t.deposit>0 && <div className="text-xs text-white/70 mt-1">Remaining: <span className="text-white font-semibold">${(t.remaining||0).toFixed(2)}</span></div>}
+                <div className="text-3xl font-extrabold nz-orange-text tabular-nums">{money((editing ? editTotals : q.totals || {}).total)}</div>
+                {(editing ? editTotals : q.totals || {}).deposit>0 && <div className="text-xs text-white/70 mt-1">Remaining: <span className="text-white font-semibold">{money((editing ? editTotals : q.totals).remaining)}</span></div>}
                 <div className="text-[10px] text-white/40 mt-1">Payment: <b className="text-white/70">{q.paymentStatus || 'unpaid'}</b></div>
               </div>
             </div>
           </div>
 
-          {/* Notes */}
-          {q.note && <div className="p-3 rounded-lg border-l-4 border-[#A52443] bg-white/[0.03] text-sm text-white/80">{q.note}</div>}
-          {q.adminNote && <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300"><b>Admin note:</b> {q.adminNote}</div>}
+          {editing && (
+            <div className="flex items-center justify-end gap-2">
+              <button onClick={cancelEdit} className="nz-ghost-btn px-4 py-2 rounded-full text-xs">Cancel</button>
+              <button disabled={busy!=null} onClick={saveEdit} className="nz-orange-btn px-5 py-2.5 rounded-full text-xs inline-flex items-center gap-2">
+                {busy==='save' ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Saving…</> : <><Check className="w-3.5 h-3.5"/>Save changes</>}
+              </button>
+            </div>
+          )}
+
+          {/* Notes (view mode) */}
+          {!editing && q.note && <div className="p-3 rounded-lg border-l-4 border-[#A52443] bg-white/[0.03] text-sm text-white/80">{q.note}</div>}
+          {!editing && q.adminNote && <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300"><b>Admin note:</b> {q.adminNote}</div>}
 
           {/* Attachments */}
           {q.attachments?.length > 0 && (
@@ -699,6 +848,23 @@ function QuoteDrawer({ quote: initial, onClose, onReload }) {
         </div>
       </motion.div>
     </motion.div>
+  )
+}
+
+
+function EditNum({ label, value, set, hint, accent }) {
+  return (
+    <div>
+      <div className={`text-[10px] uppercase tracking-widest mb-1 ${accent ? 'text-amber-300' : 'text-white/50'}`}>{label}</div>
+      <input
+        type="number" step="0.01" min={0}
+        value={value}
+        onChange={e => set(e.target.value)}
+        placeholder="$0.00"
+        className={`w-full bg-white/5 border rounded-lg px-3 py-2 text-sm outline-none tabular-nums ${accent ? 'border-amber-300/40 focus:border-amber-300' : 'border-white/10 focus:border-[#A52443]'}`}
+      />
+      {hint && <div className="mt-0.5 text-[9px] text-white/45">{hint}</div>}
+    </div>
   )
 }
 
