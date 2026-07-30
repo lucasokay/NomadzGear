@@ -2129,7 +2129,10 @@ Rules:
       return handleCORS(NextResponse.json({ conversations: raw.map(({ _id, ...c }) => c) }))
     }
 
-    // Admin reply as human — ALSO sends an email if customer email known
+    // Admin reply as human — ALSO sends an email if customer email known.
+    // This path shares the SAME threading logic as /admin/threads/:email so a reply from
+    // either surface lands in the same Gmail/Outlook/Apple Mail conversation, and both
+    // surfaces show the same message history via `email_messages`.
     const convReplyMatch = route.match(/^\/admin\/conversations\/([\w-]+)\/reply$/)
     if (convReplyMatch && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
@@ -2140,21 +2143,62 @@ Rules:
       const convo = await db.collection('conversations').findOne({ sessionId: sid })
       const setPatch = { status: 'human', lastAt: new Date().toISOString(), unreadForAdmin: 0 }
       let emailInfo = null
-      const recipient = convo?.customerEmail
+      const recipient = convo?.customerEmail ? String(convo.customerEmail).toLowerCase() : null
       if (sendEmailToo && recipient) {
-        // Pull most recent user message as "original context"
-        const lastUserMsg = [...(convo.messages || [])].reverse().find(m => m.role === 'user')
+        // ---- Same threading lookup used by /admin/threads/:email reply ----
+        const [lastInbound, lastOutbound] = await Promise.all([
+          db.collection('email_messages').findOne({ threadEmail: recipient, direction: 'inbound' }, { sort: { sentAt: -1 } }),
+          db.collection('email_messages').findOne({ threadEmail: recipient, direction: 'outbound' }, { sort: { sentAt: -1 } }),
+        ])
+        const lastForSubject = lastInbound && (!lastOutbound || new Date(lastInbound.sentAt) > new Date(lastOutbound.sentAt)) ? lastInbound : (lastOutbound || lastInbound)
+        const rawSubject = lastForSubject?.subject || `your Nomadz Gear inquiry`
+        const subject = /^re:/i.test(rawSubject) ? rawSubject : `Re: ${rawSubject}`
+        // Chain against the most recent inbound (or last known) message so Gmail groups correctly
+        const chainSource = lastInbound || lastForSubject
+        const inReplyTo = chainSource?.imap?.messageId || chainSource?.outMessageId || null
+        const referencesArr = []
+        if (chainSource?.imap?.references) referencesArr.push(...String(chainSource.imap.references).split(/\s+/))
+        if (chainSource?.imap?.messageId) referencesArr.push(chainSource.imap.messageId)
+        if (chainSource?.outMessageId && !referencesArr.includes(chainSource.outMessageId)) referencesArr.push(chainSource.outMessageId)
+
+        const lastUserMsg = [...(convo?.messages || [])].reverse().find(m => m.role === 'user')
         const originalMessage = lastUserMsg?.content || ''
         const r = await sendCustomerReply({
           to: recipient,
           customerName: convo?.customerName || null,
           replyText: content.trim(),
           originalMessage,
+          subject,
+          inReplyTo,
+          references: referencesArr.length ? referencesArr : null,
         })
         emailInfo = r
-        // Annotate the message with delivery status for admin view
         msg.emailSent = !!r.ok
         if (!r.ok) msg.emailError = r.error
+
+        // Mirror this reply into `email_messages` so it also shows up under Threads Inbox
+        // for the same customer — one canonical timeline across both surfaces.
+        try {
+          await db.collection('email_messages').insertOne({
+            id: uuidv4(),
+            threadEmail: recipient,
+            direction: 'outbound',
+            subject,
+            body: content.trim(),
+            html: null,
+            attachments: [],
+            sentAt: new Date().toISOString(),
+            by: 'admin',
+            channel: 'email',
+            source: 'conversations',
+            conversationSessionId: sid,
+            deliveryStatus: r.ok ? 'sent' : 'failed',
+            deliveryError: r.ok ? null : r.error,
+            outMessageId: r.ok ? r.messageId : null,
+            inReplyTo,
+            references: referencesArr,
+          })
+        } catch {}
       }
       await db.collection('conversations').updateOne(
         { sessionId: sid },
