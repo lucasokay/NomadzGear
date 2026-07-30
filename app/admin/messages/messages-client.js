@@ -4,6 +4,7 @@ import { Send, Loader2, Users, User, Mail, Check, AlertCircle, MessageSquare, Se
 
 export default function MessagesClient() {
   const [view, setView] = useState('compose') // 'compose' | 'threads'
+  const [preselectedEmail, setPreselectedEmail] = useState(null)
   const [target, setTarget] = useState('broadcast') // 'broadcast' | 'individual'
   const [title, setTitle] = useState('')
   const [message, setMessage] = useState('')
@@ -123,7 +124,7 @@ export default function MessagesClient() {
         </div>
       </div>
 
-      {view === 'threads' ? <ThreadsInbox/> : (
+      {view === 'threads' ? <ThreadsInbox initialEmail={preselectedEmail} clearInitial={()=>setPreselectedEmail(null)}/> : (
       <>
       <div className="grid lg:grid-cols-[1fr_1.1fr] gap-5">
         <div className="nz-card p-5 space-y-3">
@@ -235,21 +236,32 @@ export default function MessagesClient() {
             <div className="p-6 text-center text-white/40 text-sm">No messages sent yet.</div>
           ) : (
             <div className="max-h-[560px] overflow-y-auto divide-y divide-white/5">
-              {history.map(h => (
-                <div key={h.id} className="px-4 py-3">
-                  <div className="flex items-center justify-between">
-                    <div className="font-medium text-sm truncate">{h.title}</div>
-                    <div className="text-[10px] text-white/50">{new Date(h.sentAt).toLocaleString()}</div>
-                  </div>
-                  <div className="text-xs text-white/60 truncate mt-1">{h.message}</div>
-                  <div className="text-[10px] text-white/40 mt-1 inline-flex items-center gap-2 flex-wrap">
-                    <span>{h.target?.broadcast ? `Broadcast · ${h.target?.count || 0}` : h.target?.guests ? `Guests · ${h.target.guests.length}` : `To ${h.target?.email || h.target?.customerId}`}</span>
-                    {h.attachments?.length > 0 && <span className="inline-flex items-center gap-0.5 text-[#A52443]"><Paperclip className="w-2.5 h-2.5"/>{h.attachments.length}</span>}
-                    {h.emailStats && <span className="text-teal-300 inline-flex items-center gap-0.5"><Check className="w-2.5 h-2.5"/>{h.emailStats.sent} emailed</span>}
-                    {h.emailStats?.failed > 0 && <span className="text-red-300 inline-flex items-center gap-0.5"><AlertCircle className="w-2.5 h-2.5"/>{h.emailStats.failed} failed</span>}
-                  </div>
-                </div>
-              ))}
+              {history.map(h => {
+                // Determine the recipient email that would open a thread for
+                const emailFor = h.target?.email || (h.target?.guests?.length === 1 ? h.target.guests[0] : null)
+                const clickable = !!emailFor
+                const Cmp = clickable ? 'button' : 'div'
+                return (
+                  <Cmp
+                    key={h.id}
+                    onClick={clickable ? () => { setPreselectedEmail(emailFor); setView('threads') } : undefined}
+                    className={`w-full text-left px-4 py-3 ${clickable ? 'hover:bg-white/[0.04] cursor-pointer transition' : ''}`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="font-medium text-sm truncate">{h.title}</div>
+                      <div className="text-[10px] text-white/50">{new Date(h.sentAt).toLocaleString()}</div>
+                    </div>
+                    <div className="text-xs text-white/60 truncate mt-1">{h.message}</div>
+                    <div className="text-[10px] text-white/40 mt-1 inline-flex items-center gap-2 flex-wrap">
+                      <span>{h.target?.broadcast ? `Broadcast · ${h.target?.count || 0}` : h.target?.guests ? `Guests · ${h.target.guests.length}` : `To ${h.target?.email || h.target?.customerId}`}</span>
+                      {h.attachments?.length > 0 && <span className="inline-flex items-center gap-0.5 text-[#A52443]"><Paperclip className="w-2.5 h-2.5"/>{h.attachments.length}</span>}
+                      {h.emailStats && <span className="text-teal-300 inline-flex items-center gap-0.5"><Check className="w-2.5 h-2.5"/>{h.emailStats.sent} emailed</span>}
+                      {h.emailStats?.failed > 0 && <span className="text-red-300 inline-flex items-center gap-0.5"><AlertCircle className="w-2.5 h-2.5"/>{h.emailStats.failed} failed</span>}
+                      {clickable && <span className="text-[#A52443] ml-auto">Open thread →</span>}
+                    </div>
+                  </Cmp>
+                )
+              })}
             </div>
           )}
         </div>
@@ -263,12 +275,14 @@ export default function MessagesClient() {
 // ============================================================
 // THREADS INBOX — CRM-style view of all email conversations
 // ============================================================
-function ThreadsInbox() {
+function ThreadsInbox({ initialEmail, clearInitial }) {
   const [threads, setThreads] = useState([])
   const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
-  const [openEmail, setOpenEmail] = useState(null)
+  const [openEmail, setOpenEmail] = useState(initialEmail || null)
   const [filterUnread, setFilterUnread] = useState(false)
+
+  useEffect(() => { if (initialEmail) { setOpenEmail(initialEmail); clearInitial && clearInitial() } }, [initialEmail])
 
   const load = async () => {
     setLoading(true)
@@ -337,6 +351,8 @@ function ThreadDetail({ email, onBack }) {
   const [body, setBody] = useState('')
   const [sending, setSending] = useState(false)
   const [feedback, setFeedback] = useState(null)
+  const [attachments, setAttachments] = useState([])
+  const [uploading, setUploading] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -346,17 +362,32 @@ function ThreadDetail({ email, onBack }) {
   }
   useEffect(() => { load() }, [email])
 
+  const uploadFiles = async (files) => {
+    setUploading(true)
+    try {
+      for (const f of files) {
+        if (f.size > 15 * 1024 * 1024) { setFeedback({ type: 'error', text: `${f.name}: too large (15MB max)` }); continue }
+        const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f) })
+        const rsp = await fetch('/api/upload-mockup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl }) })
+        const j = await rsp.json()
+        if (!rsp.ok) { setFeedback({ type: 'error', text: j.error || 'Upload failed' }); continue }
+        setAttachments(prev => [...prev, { url: j.url, filename: f.name, mime: f.type, bytes: f.size }])
+      }
+    } finally { setUploading(false) }
+  }
+
   const send = async () => {
     if (!subject.trim() || !body.trim()) { setFeedback({ type: 'error', text: 'Subject & body required' }); return }
     setSending(true); setFeedback(null)
     try {
       const r = await fetch(`/api/admin/threads/${encodeURIComponent(email)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subject, body }),
+        body: JSON.stringify({ subject, body, attachments }),
       })
       const j = await r.json()
       if (!r.ok) throw new Error(j.error || 'Failed')
-      setSubject(''); setBody(''); setFeedback({ type: 'ok', text: j.deliveryStatus === 'sent' ? 'Reply sent!' : 'Saved (email delivery failed)' })
+      setSubject(''); setBody(''); setAttachments([])
+      setFeedback({ type: 'ok', text: j.deliveryStatus === 'sent' ? 'Reply sent!' : 'Saved (email delivery failed)' })
       await load()
     } catch (e) { setFeedback({ type: 'error', text: e.message }) }
     setSending(false)
@@ -405,8 +436,26 @@ function ThreadDetail({ email, onBack }) {
               <div className="text-[10px] uppercase tracking-widest text-white/50">Reply to {email}</div>
               <input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Subject" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
               <textarea rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder="Write your message…" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+              {/* Attachments */}
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs text-white/70 hover:text-white cursor-pointer">
+                  {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Paperclip className="w-3.5 h-3.5"/>}
+                  <span>{uploading ? 'Uploading…' : 'Attach image / file'}</span>
+                  <input type="file" multiple accept="image/*,application/pdf,image/svg+xml" className="hidden" disabled={uploading} onChange={e=>{ uploadFiles(Array.from(e.target.files||[])); e.target.value='' }}/>
+                </label>
+                {attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-1 justify-end">
+                    {attachments.map((a, i) => (
+                      <span key={i} className="inline-flex items-center gap-1 text-[10px] bg-white/5 border border-white/10 rounded px-2 py-0.5">
+                        <Paperclip className="w-2.5 h-2.5 text-[#A52443]"/>{a.filename.length > 20 ? a.filename.slice(0, 18)+'…' : a.filename}
+                        <button onClick={()=>setAttachments(prev => prev.filter((_, idx) => idx !== i))}><X className="w-2.5 h-2.5"/></button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
               {feedback && <div className={`text-xs ${feedback.type==='ok'?'text-teal-300':'text-red-400'}`}>{feedback.text}</div>}
-              <button onClick={send} disabled={sending} className="nz-orange-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5">
+              <button onClick={send} disabled={sending || uploading} className="nz-orange-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5">
                 {sending ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Sending…</> : <><Send className="w-3.5 h-3.5"/>Send reply</>}
               </button>
             </div>

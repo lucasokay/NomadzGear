@@ -912,6 +912,95 @@ Rules:
       return handleCORS(NextResponse.json({ recipients: filtered.slice(0, 200), total: filtered.length }))
     }
 
+    // ----- Admin: Manual Order (create an order that came from outside the site — Instagram, phone, in-person) -----
+    if (route === '/admin/orders/manual' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json()
+      const {
+        customerName, customerEmail, customerPhone,
+        items = [],
+        totals = {},
+        method: fulfillment = 'pickup',
+        paymentMethod = 'other',
+        paymentStatus = 'unpaid',
+        status = 'processing',
+        source = 'manual',
+        orderDate,
+        notes, adminNote,
+        shippingAddress,
+      } = body
+
+      if (!customerName || !Array.isArray(items) || items.length === 0) {
+        return handleCORS(NextResponse.json({ error: 'customerName and items[] are required' }, { status: 400 }))
+      }
+
+      const now = orderDate ? new Date(orderDate).toISOString() : new Date().toISOString()
+      const orderId = uuidv4()
+      const orderCode = `NZ-M-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+
+      // Normalize totals — auto-calc subtotal from items if not provided
+      const subtotal = totals.subtotal != null ? +Number(totals.subtotal).toFixed(2)
+        : +items.reduce((s, it) => s + (Number(it.qty)||0) * (Number(it.price)||0), 0).toFixed(2)
+      const discount = +Number(totals.discount || 0).toFixed(2)
+      const tax      = +Number(totals.tax || 0).toFixed(2)
+      const shipping = +Number(totals.shipping || 0).toFixed(2)
+      const fees     = +Number(totals.fees || 0).toFixed(2)
+      const total    = totals.total != null ? +Number(totals.total).toFixed(2)
+        : +Math.max(0, subtotal - discount + tax + shipping + fees).toFixed(2)
+
+      const order = {
+        id: orderId, code: orderCode,
+        source, // 'manual' | 'instagram' | 'facebook' | 'phone' | 'in_person'
+        method: fulfillment, // 'pickup' | 'shipping' | 'delivery'
+        items: items.map(it => ({
+          name: it.name || 'Item',
+          qty: Number(it.qty) || 1,
+          price: Number(it.price) || 0,
+          color: it.color || null,
+          size: it.size || null,
+          productType: it.productType || null,
+          printNotes: it.printNotes || null,
+        })),
+        contact: {
+          name: customerName,
+          email: customerEmail ? String(customerEmail).toLowerCase() : null,
+          phone: customerPhone || null,
+        },
+        customerName, customerEmail: customerEmail || null, customerPhone: customerPhone || null,
+        totals: { subtotal, discount, tax, shipping, fees, total },
+        paymentMethod, // 'cash' | 'venmo' | 'cashapp' | 'zelle' | 'card_offline' | 'other'
+        paymentStatus, // 'unpaid' | 'partial' | 'paid' | 'refunded'
+        status, // 'processing' | 'in_production' | 'ready_for_pickup' | 'shipped' | 'completed' | 'cancelled'
+        notes: notes || null,
+        adminNote: adminNote || null,
+        shippingAddress: shippingAddress || null,
+        activity: [{ at: now, kind: 'created', by: 'admin', text: `Manual order ${orderCode} created via ${source}` }],
+        createdAt: now,
+      }
+
+      await db.collection('orders').insertOne(order)
+
+      // Admin notification email — new manual order
+      try {
+        const html = wrapHtmlEmail({
+          subject: `[Nomadz] Manual order · ${orderCode} · $${total.toFixed(2)}`,
+          bodyHtml: `<p style="font-size:16px;">📋 Manual order created via <b>${source}</b>.</p>
+            <table style="width:100%;font-size:14px;margin-top:10px;">
+              <tr><td><b>Order:</b></td><td>${orderCode}</td></tr>
+              <tr><td><b>Customer:</b></td><td>${customerName}${customerEmail ? ' · '+customerEmail : ''}${customerPhone ? ' · '+customerPhone : ''}</td></tr>
+              <tr><td><b>Total:</b></td><td>$${total.toFixed(2)}</td></tr>
+              <tr><td><b>Payment:</b></td><td>${paymentMethod} · ${paymentStatus}</td></tr>
+              <tr><td><b>Fulfillment:</b></td><td>${fulfillment}</td></tr>
+            </table>
+            <div style="margin-top:14px;"><a href="${process.env.NEXT_PUBLIC_BASE_URL}/admin/orders?open=${orderId}" style="display:inline-block;padding:10px 20px;background:linear-gradient(135deg,#7A1028,#A52443);color:#fff;text-decoration:none;font-weight:700;border-radius:999px;font-size:13px;">Open order →</a></div>`,
+          previewText: `${orderCode} · $${total.toFixed(2)}`,
+        })
+        await sendEmail({ to: 'ashley@nomadzgear.com', subject: `[Nomadz] Manual order · ${orderCode} · $${total.toFixed(2)}`, html })
+      } catch {}
+
+      return handleCORS(NextResponse.json({ ok: true, orderId, orderCode, order: { ...order } }))
+    }
+
     // ----- Admin: send a customer quote (item 14) -----
     if (route === '/admin/quotes' && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))

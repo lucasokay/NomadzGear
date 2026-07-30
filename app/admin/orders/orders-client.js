@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Search, Filter, X, User, Mail, Phone, CreditCard, DollarSign, Package, ChevronRight, Copy, ExternalLink, Loader2, Check, FileText, Send, Repeat, RefreshCw, ArrowRightCircle, Trash2, MoreVertical } from 'lucide-react'
+import { Search, Filter, X, User, Mail, Phone, CreditCard, DollarSign, Package, ChevronRight, Copy, ExternalLink, Loader2, Check, FileText, Send, Repeat, RefreshCw, ArrowRightCircle, Trash2, MoreVertical, Plus, PlusCircle } from 'lucide-react'
 import ProductMockup from '@/components/nz/product-mockup'
 
 const STATUS_STYLES = {
@@ -78,6 +78,7 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
   const [filter, setFilter] = useState('all')
   const [openId, setOpenId] = useState(null)
   const [openQuote, setOpenQuote] = useState(null)
+  const [showManual, setShowManual] = useState(false)
   const searchParams = useSearchParams()
 
   useEffect(() => { const q = searchParams.get('open'); if (q) setOpenId(q); const t = searchParams.get('tab'); if (t === 'quotes') setTab('quotes') }, [searchParams])
@@ -105,7 +106,12 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
           <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Orders</div>
           <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">{tab === 'orders' ? `${orders.length} order${orders.length!==1?'s':''}` : `${quotes.length} customer quote${quotes.length!==1?'s':''}`}</h1>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
+          {tab === 'orders' && (
+            <button onClick={()=>setShowManual(true)} className="nz-orange-btn px-4 py-2.5 rounded-full inline-flex items-center gap-1.5 text-sm">
+              <PlusCircle className="w-4 h-4"/>Add Manual Order
+            </button>
+          )}
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
             <input placeholder={tab === 'orders' ? 'Search code, name, email' : 'Search quote code, name, email, phone'} value={query} onChange={e=>setQuery(e.target.value)} className="pl-9 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-sm outline-none focus:border-[#A52443] w-64"/>
@@ -444,6 +450,8 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {showManual && <ManualOrderModal onClose={()=>setShowManual(false)} onCreated={(o)=>{ setOrders(prev => [o, ...prev]); setShowManual(false) }}/>}
     </div>
   )
 }
@@ -865,6 +873,189 @@ function EditNum({ label, value, set, hint, accent }) {
       />
       {hint && <div className="mt-0.5 text-[9px] text-white/45">{hint}</div>}
     </div>
+  )
+}
+
+
+// ============================================================
+// MANUAL ORDER MODAL — for orders taken off-site (Instagram, phone, in person)
+// ============================================================
+function ManualOrderModal({ onClose, onCreated }) {
+  const [customerName, setCustomerName] = useState('')
+  const [customerEmail, setCustomerEmail] = useState('')
+  const [customerPhone, setCustomerPhone] = useState('')
+  const [orderDate, setOrderDate] = useState(new Date().toISOString().slice(0, 10))
+  const [source, setSource] = useState('manual')
+  const [method, setMethod] = useState('pickup')
+  const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [paymentStatus, setPaymentStatus] = useState('unpaid')
+  const [status, setStatus] = useState('processing')
+  const [items, setItems] = useState([{ name: '', productType: 'T-Shirt', color: '', size: '', qty: 1, price: 0, printNotes: '' }])
+  const [discount, setDiscount] = useState('')
+  const [tax, setTax] = useState('')
+  const [shipping, setShipping] = useState('')
+  const [notes, setNotes] = useState('')
+  const [adminNote, setAdminNote] = useState('')
+  const [shippingAddress, setShippingAddress] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
+  const subtotal = items.reduce((s, it) => s + num(it.qty) * num(it.price), 0)
+  const total = Math.max(0, subtotal - num(discount) + num(tax) + num(shipping))
+  const money = (v) => `$${(Math.round((Number(v) || 0) * 100) / 100).toFixed(2)}`
+  const updateItem = (i, patch) => setItems(prev => prev.map((it, idx) => idx === i ? { ...it, ...patch } : it))
+
+  const submit = async () => {
+    if (!customerName.trim()) { setErr('Customer name is required'); return }
+    if (items.some(it => !it.name.trim())) { setErr('Every line item needs a name'); return }
+    setBusy(true); setErr('')
+    try {
+      const r = await fetch('/api/admin/orders/manual', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName, customerEmail: customerEmail || null, customerPhone: customerPhone || null,
+          orderDate: orderDate ? new Date(orderDate).toISOString() : null,
+          source, method, paymentMethod, paymentStatus, status,
+          items: items.map(it => ({ ...it, qty: num(it.qty), price: num(it.price) })),
+          totals: { subtotal, discount: num(discount), tax: num(tax), shipping: num(shipping), fees: 0, total },
+          notes: notes || null, adminNote: adminNote || null,
+          shippingAddress: shippingAddress || null,
+        }),
+      })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      onCreated(j.order)
+    } catch (e) { setErr(e.message) }
+    setBusy(false)
+  }
+
+  return (
+    <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-start justify-center p-4 overflow-y-auto" onClick={onClose}>
+      <motion.div initial={{y:20,opacity:0}} animate={{y:0,opacity:1}} className="nz-card max-w-3xl w-full my-4" onClick={e=>e.stopPropagation()}>
+        <div className="sticky top-0 nz-glass px-6 py-4 flex items-center justify-between border-b border-white/10 z-10">
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">New Manual Order</div>
+            <div className="text-xl font-semibold mt-1">Add order from outside the site</div>
+          </div>
+          <button onClick={onClose}><X className="w-5 h-5"/></button>
+        </div>
+
+        <div className="p-6 space-y-5">
+          {/* Customer */}
+          <Section title="Customer">
+            <div className="grid sm:grid-cols-3 gap-2">
+              <TextField placeholder="Full name *" value={customerName} onChange={setCustomerName}/>
+              <TextField placeholder="Email (optional)" value={customerEmail} onChange={setCustomerEmail} type="email"/>
+              <TextField placeholder="Phone" value={customerPhone} onChange={setCustomerPhone}/>
+            </div>
+          </Section>
+
+          {/* Order meta */}
+          <Section title="Order details">
+            <div className="grid sm:grid-cols-3 gap-2">
+              <Field label="Order date"><input type="date" value={orderDate} onChange={e=>setOrderDate(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/></Field>
+              <Field label="Source"><SelectField value={source} onChange={setSource} options={[['manual','Direct / Walk-up'],['instagram','Instagram'],['facebook','Facebook'],['phone','Phone call'],['in_person','In person'],['referral','Referral'],['other','Other']]}/></Field>
+              <Field label="Fulfillment"><SelectField value={method} onChange={setMethod} options={[['pickup','Local Pickup'],['shipping','Shipping'],['delivery','Delivery'],['porch','Porch drop-off']]}/></Field>
+            </div>
+          </Section>
+
+          {/* Items */}
+          <Section title="Products">
+            <div className="grid grid-cols-[1fr_120px_100px_100px_70px_90px_30px] gap-2 text-[9px] uppercase tracking-widest text-white/40 px-1 mb-1">
+              <div>Item name</div><div>Type</div><div>Color</div><div>Size</div><div className="text-center">Qty</div><div className="text-right">Price</div><div/>
+            </div>
+            <div className="space-y-2">
+              {items.map((it, i) => (
+                <div key={i} className="grid grid-cols-[1fr_120px_100px_100px_70px_90px_30px] gap-2 items-center">
+                  <input value={it.name} onChange={e=>updateItem(i, { name: e.target.value })} placeholder="e.g. Custom Print" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+                  <SelectField value={it.productType} onChange={v=>updateItem(i, { productType: v })} tiny options={[['T-Shirt','T-Shirt'],['Long Sleeve','Long Sleeve'],['Hoodie','Hoodie'],['Tote Bag','Tote Bag'],['Canvas Wallet','Canvas Wallet'],['DTF Transfer','DTF Transfer'],['Sticker','Sticker'],['Other','Other']]}/>
+                  <input value={it.color} onChange={e=>updateItem(i, { color: e.target.value })} placeholder="Color" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+                  <input value={it.size} onChange={e=>updateItem(i, { size: e.target.value })} placeholder="Size" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+                  <input type="number" min={1} value={it.qty} onChange={e=>updateItem(i, { qty: e.target.value })} className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443] text-center"/>
+                  <input type="number" step="0.01" min={0} value={it.price} onChange={e=>updateItem(i, { price: e.target.value })} className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443] text-right"/>
+                  <button onClick={()=>setItems(prev => prev.filter((_, idx) => idx !== i))} disabled={items.length === 1} className="text-red-400/70 hover:text-red-400 disabled:opacity-30"><Trash2 className="w-3.5 h-3.5"/></button>
+                </div>
+              ))}
+              {items.map((it, i) => it.printNotes !== undefined && (
+                <input key={`pn-${i}`} value={it.printNotes} onChange={e=>updateItem(i, { printNotes: e.target.value })} placeholder={`Print notes for line ${i+1} (design, placement, transfer size…)`} className="w-full bg-white/[0.02] border border-white/5 rounded-lg px-2 py-1 text-[10px] outline-none focus:border-[#A52443]"/>
+              ))}
+              <button type="button" onClick={()=>setItems(prev => [...prev, { name:'', productType: 'T-Shirt', color:'', size:'', qty:1, price:0, printNotes:'' }])} className="text-xs text-[#A52443] hover:underline"><Plus className="w-3 h-3 inline"/> Add another item</button>
+            </div>
+          </Section>
+
+          {/* Pricing */}
+          <Section title="Pricing">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <Field label="Discount ($)"><input type="number" step="0.01" min={0} value={discount} onChange={e=>setDiscount(e.target.value)} placeholder="$0.00" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] tabular-nums"/></Field>
+              <Field label="Tax ($)"><input type="number" step="0.01" min={0} value={tax} onChange={e=>setTax(e.target.value)} placeholder="$0.00" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] tabular-nums"/></Field>
+              <Field label="Shipping ($)"><input type="number" step="0.01" min={0} value={shipping} onChange={e=>setShipping(e.target.value)} placeholder="$0.00" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443] tabular-nums"/></Field>
+              <Field label="Payment method"><SelectField value={paymentMethod} onChange={setPaymentMethod} options={[['cash','Cash'],['venmo','Venmo'],['cashapp','Cash App'],['zelle','Zelle'],['card_offline','Card (offline)'],['stripe','Stripe'],['other','Other']]}/></Field>
+              <Field label="Payment status"><SelectField value={paymentStatus} onChange={setPaymentStatus} options={[['unpaid','Unpaid'],['partial','Partial'],['paid','Paid in full'],['refunded','Refunded']]}/></Field>
+              <Field label="Order status"><SelectField value={status} onChange={setStatus} options={[['processing','Processing'],['in_production','In production'],['ready_for_pickup','Ready for pickup'],['shipped','Shipped'],['completed','Completed'],['cancelled','Cancelled']]}/></Field>
+            </div>
+
+            <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 grid sm:grid-cols-2 gap-3 text-sm">
+              <div className="space-y-0.5 tabular-nums">
+                <div className="flex justify-between"><span className="text-white/60">Subtotal</span><span>{money(subtotal)}</span></div>
+                {num(discount)>0  && <div className="flex justify-between text-[#A52443]"><span>Discount</span><span>−{money(discount)}</span></div>}
+                {num(tax)>0       && <div className="flex justify-between"><span className="text-white/60">Tax</span><span>{money(tax)}</span></div>}
+                {num(shipping)>0  && <div className="flex justify-between"><span className="text-white/60">Shipping</span><span>{money(shipping)}</span></div>}
+              </div>
+              <div className="flex flex-col items-end justify-end">
+                <div className="text-white/60 text-[11px] uppercase tracking-widest">Total</div>
+                <div className="text-3xl font-extrabold nz-orange-text tabular-nums">{money(total)}</div>
+              </div>
+            </div>
+          </Section>
+
+          {/* Notes / address */}
+          <Section title="Notes &amp; address">
+            {method === 'shipping' && (
+              <textarea rows={2} value={shippingAddress} onChange={e=>setShippingAddress(e.target.value)} placeholder="Shipping address" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
+            )}
+            <textarea rows={2} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Customer-facing notes (shown on invoices)" className="mt-2 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
+            <textarea rows={2} value={adminNote} onChange={e=>setAdminNote(e.target.value)} placeholder="Internal admin note (never shared)" className="mt-2 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443]"/>
+          </Section>
+
+          {err && <div className="text-xs text-red-400 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30">{err}</div>}
+
+          <div className="flex items-center justify-end gap-2">
+            <button onClick={onClose} className="nz-ghost-btn px-4 py-2 rounded-full text-xs">Cancel</button>
+            <button onClick={submit} disabled={busy} className="nz-orange-btn px-5 py-2.5 rounded-full text-sm inline-flex items-center gap-2">
+              {busy ? <><Loader2 className="w-4 h-4 animate-spin"/>Saving…</> : <><Check className="w-4 h-4"/>Create manual order</>}
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+function Section({ title, children }) {
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-widest text-white/50 font-semibold mb-2">{title}</div>
+      {children}
+    </div>
+  )
+}
+function Field({ label, children }) {
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-widest text-white/40 mb-1">{label}</div>
+      {children}
+    </div>
+  )
+}
+function TextField({ value, onChange, ...rest }) {
+  return <input value={value} onChange={e=>onChange(e.target.value)} {...rest} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+}
+function SelectField({ value, onChange, options, tiny }) {
+  return (
+    <select value={value} onChange={e=>onChange(e.target.value)} className={`w-full bg-white/5 border border-white/10 rounded-lg ${tiny ? 'px-2 py-1.5 text-xs' : 'px-3 py-2 text-sm'} outline-none focus:border-[#A52443]`}>
+      {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+    </select>
   )
 }
 

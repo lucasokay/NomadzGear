@@ -220,6 +220,16 @@ html[data-theme="purple"] .nz-orange-text {
           background-clip: text !important;
   color: transparent !important;
 }
+
+/* Safety net — any element that opts into text-clip gradient must keep the clip
+   applied so a purple-mode override with `background:` shorthand can't reset it. */
+html[data-theme="purple"] [class*="nz-text-gradient"],
+html[data-theme="purple"] [class*="nz-orange-text"],
+html[data-theme="purple"] [class*="nz-accent-text"] {
+  -webkit-background-clip: text !important;
+          background-clip: text !important;
+  color: transparent !important;
+}
 html[data-theme="purple"] .nz-ghost-btn {
   border-color: rgba(109,59,255,0.35);
 }
