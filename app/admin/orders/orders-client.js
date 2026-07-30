@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Search, Filter, X, User, Mail, Phone, CreditCard, DollarSign, Package, ChevronRight, Copy, ExternalLink, Loader2, Check, FileText, Send, Repeat, RefreshCw, ArrowRightCircle, Trash2, MoreVertical, Plus, PlusCircle } from 'lucide-react'
 import ProductMockup from '@/components/nz/product-mockup'
+import ResetTableMenu from '@/components/nz/reset-table-menu'
 
 const STATUS_STYLES = {
   pending_payment:          'text-yellow-300 bg-yellow-500/10 border-yellow-500/30',
@@ -120,6 +121,11 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
             <option value="all">All status</option>
             {(tab === 'orders' ? STATUSES : QUOTE_STATUSES).map(s => (<option key={s} value={s}>{s.replace(/_/g,' ')}</option>))}
           </select>
+          <ResetTableMenu
+            collection={tab === 'orders' ? 'orders' : 'quotes'}
+            label={tab === 'orders' ? 'Reset Orders' : 'Reset Quotes'}
+            onDone={() => { window.location.reload() }}
+          />
         </div>
       </div>
 

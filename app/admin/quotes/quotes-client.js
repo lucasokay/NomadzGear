@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useMemo, useState } from 'react'
 import { FileText, Plus, Send, Loader2, Check, X, Paperclip, Upload, Eye, DollarSign, Calendar, Trash2, ExternalLink, Link as LinkIcon, Copy } from 'lucide-react'
+import ResetTableMenu from '@/components/nz/reset-table-menu'
 
 export default function QuotesClient() {
   const [quotes, setQuotes] = useState([])
@@ -24,9 +25,12 @@ export default function QuotesClient() {
           <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">Customer quotes</h1>
           <p className="text-white/50 text-sm mt-1">Send branded quotes to any customer — registered or not.</p>
         </div>
-        <button onClick={()=>setCreating(true)} className="nz-orange-btn px-5 py-2.5 rounded-full inline-flex items-center gap-2 text-sm">
-          <Plus className="w-4 h-4"/>Create quote
-        </button>
+        <div className="flex items-center gap-2">
+          <ResetTableMenu collection="quotes" label="Reset Quotes" onDone={load}/>
+          <button onClick={()=>setCreating(true)} className="nz-orange-btn px-5 py-2.5 rounded-full inline-flex items-center gap-2 text-sm">
+            <Plus className="w-4 h-4"/>Create quote
+          </button>
+        </div>
       </div>
 
       <div className="nz-card overflow-hidden">

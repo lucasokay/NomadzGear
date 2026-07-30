@@ -770,9 +770,12 @@ async function handleRoute(request, { params }) {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const body = await request.json()
       const upd = { updatedAt: new Date().toISOString() }
-      if (body.status) upd.status = body.status // new | approved | rejected | paid
+      if (body.status) upd.status = body.status // new | approved | rejected | paid | quote_sent | link_sent | converted
       if (body.quotedPrice !== undefined) upd.quotedPrice = Math.max(0, Number(body.quotedPrice))
       if (body.adminNotes !== undefined) upd.adminNotes = String(body.adminNotes || '')
+      if (body.linkedQuoteId) upd.linkedQuoteId = String(body.linkedQuoteId)
+      if (body.linkedQuoteCode) upd.linkedQuoteCode = String(body.linkedQuoteCode)
+      if (body.archived !== undefined) upd.archived = !!body.archived
       await db.collection('custom_mockups').updateOne({ id: cmMatch[1] }, { $set: upd })
       return handleCORS(NextResponse.json({ ok: true }))
     }
@@ -819,6 +822,72 @@ async function handleRoute(request, { params }) {
       } catch (err) {
         return handleCORS(NextResponse.json({ error: 'Stripe error', detail: err?.message }, { status: 400 }))
       }
+    }
+
+    // ----- Custom Mockup: Reject submission -----
+    const cmRejectMatch = route.match(/^\/admin\/custom-mockups\/([\w-]+)\/reject$/)
+    if (cmRejectMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const { reason } = await request.json().catch(()=>({}))
+      await db.collection('custom_mockups').updateOne(
+        { id: cmRejectMatch[1] },
+        { $set: { status: 'rejected', archived: true, rejectedAt: new Date().toISOString(), rejectReason: reason || null } }
+      )
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // ----- Custom Mockup: Convert to Order (creates a proper `orders` row) -----
+    const cmConvertMatch = route.match(/^\/admin\/custom-mockups\/([\w-]+)\/convert-to-order$/)
+    if (cmConvertMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const m = await db.collection('custom_mockups').findOne({ id: cmConvertMatch[1] })
+      if (!m) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      if (m.convertedOrderId) return handleCORS(NextResponse.json({ ok: true, orderId: m.convertedOrderId, orderCode: m.convertedOrderCode, alreadyConverted: true }))
+      const orderId = uuidv4()
+      const orderCode = `NZ-CM-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+      const now = new Date().toISOString()
+      const qty = Math.max(1, parseInt(body.quantity ?? m.quantity) || 1)
+      const price = Number(body.unitPrice ?? m.quotedPrice ?? 0)
+      const methodType = body.method === 'ship' ? 'ship' : 'pickup'
+      const paymentStatus = ['paid', 'partial', 'unpaid'].includes(body.paymentStatus) ? body.paymentStatus : 'unpaid'
+      const orderStatus = paymentStatus === 'paid' ? 'paid' : 'processing'
+      const subtotal = +(price * qty).toFixed(2)
+      const order = {
+        id: orderId, code: orderCode,
+        source: 'custom_mockup', customMockupId: m.id,
+        items: [{ name: `Custom ${m.productId || 'product'}${m.colorId ? ' · '+m.colorId : ''}`, qty, price, printNotes: m.note || m.notes || null }],
+        contact: { name: m.customerName || null, email: m.customerEmail || null, phone: m.customerPhone || null },
+        customerName: m.customerName || null, customerEmail: m.customerEmail || null, customerPhone: m.customerPhone || null,
+        totals: { subtotal, discount: 0, tax: 0, shipping: 0, fees: 0, total: subtotal },
+        method: methodType, paymentMethod: 'other', paymentStatus,
+        status: orderStatus,
+        notes: m.adminNotes || m.note || null,
+        attachments: (m.attachments || m.uploadedFiles || []).map(a => ({ url: a.url || a, filename: a.filename || 'file' })).concat(
+          m.imageDataUrl && m.imageDataUrl.startsWith('http') ? [{ url: m.imageDataUrl, filename: 'mockup.png' }] : []
+        ),
+        activity: [{ at: now, kind: 'created', by: 'admin', text: `Converted from custom mockup ${m.id.slice(0,8)}` }],
+        createdAt: now,
+      }
+      await db.collection('orders').insertOne(order)
+      await db.collection('custom_mockups').updateOne(
+        { id: m.id },
+        { $set: { status: 'converted', convertedOrderId: orderId, convertedOrderCode: orderCode, convertedAt: now } }
+      )
+      return handleCORS(NextResponse.json({ ok: true, orderId, orderCode }))
+    }
+
+    // ----- Reset Table endpoint (shared by Orders, Custom Mockups, Quotes) -----
+    // Body: { collection: 'orders'|'custom_mockups'|'quotes', mode: 'all'|'before', before: ISO }
+    if (route === '/admin/reset-table' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const { collection, mode = 'all', before } = await request.json()
+      const ALLOWED = new Set(['orders', 'custom_mockups', 'quotes'])
+      if (!ALLOWED.has(collection)) return handleCORS(NextResponse.json({ error: 'Unsupported collection' }, { status: 400 }))
+      const filter = mode === 'before' && before ? { createdAt: { $lt: new Date(before).toISOString() } } : {}
+      if (mode === 'before' && !before) return handleCORS(NextResponse.json({ error: 'before timestamp required' }, { status: 400 }))
+      const res = await db.collection(collection).deleteMany(filter)
+      return handleCORS(NextResponse.json({ ok: true, deleted: res.deletedCount, collection, mode }))
     }
 
     // ----- Nomadz AI Designer (Gemini text · free tier) -----

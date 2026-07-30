@@ -1,412 +1,681 @@
 #!/usr/bin/env python3
 """
-Backend API Test Suite for Nomadz Gear - NEW ENDPOINTS ONLY
-Tests admin messaging, quotes, notifications, order status emails, and transfer pricing
+Backend API Testing for Nomadz Gear Phase 3 - Admin Custom Mockup Endpoints
+Tests 4 new admin endpoints:
+- POST /api/admin/custom-mockups/:id/reject
+- POST /api/admin/custom-mockups/:id/convert-to-order
+- POST /api/admin/reset-table
+- PUT /api/admin/custom-mockups/:id (extended fields)
 """
 
 import requests
 import json
-import time
-from datetime import datetime, timedelta
+import sys
+from datetime import datetime
 
-# Base URL from environment
+# Configuration
 BASE_URL = "https://gear-studio-3.preview.emergentagent.com/api"
-
-# Admin credentials
 ADMIN_USERNAME = "nomadzgear"
 ADMIN_PASSWORD = "Miray2026!"
 
 # Test results tracking
+tests_passed = 0
+tests_failed = 0
 test_results = []
 
-def log_test(test_name, passed, details=""):
+def log_test(name, passed, details=""):
     """Log test result"""
-    status = "✅ PASS" if passed else "❌ FAIL"
-    result = f"{status}: {test_name}"
+    global tests_passed, tests_failed
+    if passed:
+        tests_passed += 1
+        status = "✅ PASS"
+    else:
+        tests_failed += 1
+        status = "❌ FAIL"
+    
+    result = f"{status} - {name}"
     if details:
-        result += f"\n    Details: {details}"
+        result += f"\n    {details}"
     print(result)
-    test_results.append({"test": test_name, "passed": passed, "details": details})
+    test_results.append({"name": name, "passed": passed, "details": details})
 
 def admin_login():
-    """Login as admin and return session"""
-    session = requests.Session()
-    response = session.post(
-        f"{BASE_URL}/admin/login",
-        json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}
-    )
-    if response.status_code == 200:
-        print(f"✅ Admin login successful")
-        return session
-    else:
-        print(f"❌ Admin login failed: {response.status_code} - {response.text}")
+    """Login as admin and return session cookie"""
+    try:
+        response = requests.post(
+            f"{BASE_URL}/admin/login",
+            json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+            timeout=10
+        )
+        if response.status_code == 200:
+            cookies = response.cookies.get_dict()
+            admin_cookie = cookies.get('nz_admin_session')
+            if admin_cookie:
+                print(f"✅ Admin login successful")
+                return admin_cookie
+            else:
+                print(f"❌ Admin login failed: No cookie returned")
+                return None
+        else:
+            print(f"❌ Admin login failed: {response.status_code} - {response.text}")
+            return None
+    except Exception as e:
+        print(f"❌ Admin login error: {str(e)}")
         return None
 
-def test_admin_recipients_search(session):
-    """Test GET /api/admin/recipients/search"""
-    print("\n=== Testing Admin Recipients Search ===")
-    
-    # Test 1a: Without query param
+def create_test_mockup(admin_cookie=None):
+    """Create a test custom mockup via public endpoint"""
     try:
-        response = session.get(f"{BASE_URL}/admin/recipients/search")
+        # Use a simple base64 PNG data URL
+        test_image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        
+        payload = {
+            "name": f"Test Customer {datetime.now().timestamp()}",
+            "email": f"test{int(datetime.now().timestamp())}@nomadzgear.com",
+            "phone": "555-0100",
+            "imageDataUrl": test_image,
+            "productId": "tote",
+            "colorId": "white",
+            "quantity": 2,
+            "note": "Test mockup for Phase 3 testing"
+        }
+        
+        response = requests.post(
+            f"{BASE_URL}/custom-mockups",
+            json=payload,
+            timeout=10
+        )
+        
         if response.status_code == 200:
             data = response.json()
-            if "recipients" in data and "total" in data:
-                recipients = data["recipients"]
-                total = data["total"]
-                # Check structure of first recipient
-                if len(recipients) > 0:
-                    r = recipients[0]
-                    has_required_fields = all(k in r for k in ["email", "name", "phone", "sources", "orderCodes"])
-                    if has_required_fields:
-                        log_test("Recipients search without query", True, 
-                                f"Returned {len(recipients)} recipients, total={total}, all required fields present")
-                    else:
-                        log_test("Recipients search without query", False, 
-                                f"Missing required fields. Got: {list(r.keys())}")
-                else:
-                    log_test("Recipients search without query", True, 
-                            f"Returned empty list (total={total})")
-            else:
-                log_test("Recipients search without query", False, 
-                        f"Missing 'recipients' or 'total' in response: {data}")
+            mockup_id = data.get('id')
+            print(f"✅ Created test mockup: {mockup_id}")
+            return mockup_id
         else:
-            log_test("Recipients search without query", False, 
-                    f"Status {response.status_code}: {response.text}")
+            print(f"❌ Failed to create test mockup: {response.status_code} - {response.text}")
+            return None
     except Exception as e:
-        log_test("Recipients search without query", False, f"Exception: {str(e)}")
-    
-    # Test 1b: With query param ?q=nomadz
-    try:
-        response = session.get(f"{BASE_URL}/admin/recipients/search?q=nomadz")
-        if response.status_code == 200:
-            data = response.json()
-            recipients = data.get("recipients", [])
-            # Check if filtering works (should filter by email/name/phone/orderCode)
-            log_test("Recipients search with query ?q=nomadz", True, 
-                    f"Returned {len(recipients)} filtered recipients")
-        else:
-            log_test("Recipients search with query ?q=nomadz", False, 
-                    f"Status {response.status_code}: {response.text}")
-    except Exception as e:
-        log_test("Recipients search with query ?q=nomadz", False, f"Exception: {str(e)}")
-    
-    # Test 1c: Verify de-duplication and sources
-    try:
-        response = session.get(f"{BASE_URL}/admin/recipients/search")
-        if response.status_code == 200:
-            data = response.json()
-            recipients = data.get("recipients", [])
-            # Check if sources array exists and contains expected values
-            sources_found = set()
-            for r in recipients:
-                sources_found.update(r.get("sources", []))
-            
-            expected_sources = {"registered", "guest_order", "quote", "contact_form"}
-            has_sources = len(sources_found.intersection(expected_sources)) > 0
-            
-            log_test("Recipients de-duplication and sources", has_sources, 
-                    f"Found sources: {sources_found}")
-        else:
-            log_test("Recipients de-duplication and sources", False, 
-                    f"Status {response.status_code}")
-    except Exception as e:
-        log_test("Recipients de-duplication and sources", False, f"Exception: {str(e)}")
+        print(f"❌ Error creating test mockup: {str(e)}")
+        return None
 
-def test_admin_quotes(session):
-    """Test POST /api/admin/quotes and GET /api/admin/quotes"""
-    print("\n=== Testing Admin Quotes ===")
-    
-    # Generate unique email for this test run
-    timestamp = int(time.time())
-    test_email = f"quote_test_{timestamp}@example.com"
-    
-    # Test 2: POST /api/admin/quotes with sendNow=false
+def get_mockups_list(admin_cookie):
+    """Get list of custom mockups"""
     try:
-        quote_payload = {
-            "customerName": "Test Customer",
-            "customerEmail": test_email,
-            "customerPhone": "555-123-4567",
-            "items": [
-                {"name": "Custom T-Shirt · Black · L", "qty": 5, "price": 22.5},
-                {"name": "DTF Transfer 8x8 (Qty 10)", "qty": 1, "price": 70}
-            ],
-            "totals": {
-                "subtotal": 182.5,
-                "shipping": 0,
-                "total": 182.5
-            },
-            "expiresAt": "2026-12-31",
-            "note": "Rush production available for +$25.",
-            "adminNote": "Internal: verify DTF file size before printing",
-            "attachments": [
-                {
-                    "url": "https://example.com/mockup.png",
-                    "filename": "mockup.png",
-                    "mime": "image/png",
-                    "bytes": 40000
-                }
-            ],
+        response = requests.get(
+            f"{BASE_URL}/admin/custom-mockups",
+            cookies={"nz_admin_session": admin_cookie},
+            timeout=10
+        )
+        if response.status_code == 200:
+            return response.json().get('mockups', [])
+        return []
+    except Exception as e:
+        print(f"❌ Error getting mockups list: {str(e)}")
+        return []
+
+def create_test_quote(admin_cookie):
+    """Create a test quote"""
+    try:
+        payload = {
+            "customerName": "Test Quote Customer",
+            "customerEmail": f"quotecust{int(datetime.now().timestamp())}@test.com",
+            "customerPhone": "555-0200",
+            "items": [{"name": "Test Item", "qty": 1, "price": 10}],
+            "totals": {"subtotal": 10, "total": 10},
             "sendNow": False
         }
         
-        response = session.post(f"{BASE_URL}/admin/quotes", json=quote_payload)
+        response = requests.post(
+            f"{BASE_URL}/admin/quotes",
+            json=payload,
+            cookies={"nz_admin_session": admin_cookie},
+            timeout=10
+        )
         
         if response.status_code == 200:
             data = response.json()
-            has_ok = data.get("ok") == True
-            has_quote_id = "quoteId" in data
-            has_quote_code = "quoteCode" in data
-            quote_code_format = data.get("quoteCode", "").startswith("NZ-Q-") and len(data.get("quoteCode", "")) == 11
-            has_email_status = "emailStatus" in data
-            email_not_sent = data.get("emailStatus", {}).get("sent") == False
-            
-            if has_ok and has_quote_id and has_quote_code and quote_code_format and has_email_status and email_not_sent:
-                log_test("POST /admin/quotes with sendNow=false", True, 
-                        f"Created quote {data['quoteCode']}, email not sent (as expected)")
-                return data["quoteId"], data["quoteCode"]
-            else:
-                log_test("POST /admin/quotes with sendNow=false", False, 
-                        f"Response validation failed. ok={has_ok}, quoteId={has_quote_id}, "
-                        f"quoteCode={has_quote_code}, format={quote_code_format}, "
-                        f"emailStatus={has_email_status}, notSent={email_not_sent}. Response: {data}")
-                return None, None
-        else:
-            log_test("POST /admin/quotes with sendNow=false", False, 
-                    f"Status {response.status_code}: {response.text}")
-            return None, None
-    except Exception as e:
-        log_test("POST /admin/quotes with sendNow=false", False, f"Exception: {str(e)}")
+            return data.get('quoteId'), data.get('quoteCode')
         return None, None
-    
-def test_get_admin_quotes(session, expected_quote_code):
-    """Test GET /api/admin/quotes"""
-    print("\n=== Testing GET Admin Quotes ===")
-    
-    try:
-        response = session.get(f"{BASE_URL}/admin/quotes")
-        
-        if response.status_code == 200:
-            data = response.json()
-            quotes = data.get("quotes", [])
-            
-            if len(quotes) > 0:
-                # Find our newly created quote
-                found_quote = None
-                for q in quotes:
-                    if q.get("code") == expected_quote_code:
-                        found_quote = q
-                        break
-                
-                if found_quote:
-                    has_admin_note = "adminNote" in found_quote
-                    admin_note_value = found_quote.get("adminNote")
-                    
-                    if has_admin_note and admin_note_value:
-                        log_test("GET /admin/quotes returns adminNote", True, 
-                                f"Found quote {expected_quote_code} with adminNote: '{admin_note_value}'")
-                    else:
-                        log_test("GET /admin/quotes returns adminNote", False, 
-                                f"Quote found but adminNote missing or empty. Quote: {found_quote}")
-                else:
-                    log_test("GET /admin/quotes returns adminNote", False, 
-                            f"Quote {expected_quote_code} not found in list of {len(quotes)} quotes")
-            else:
-                log_test("GET /admin/quotes returns adminNote", False, 
-                        "No quotes returned")
-        else:
-            log_test("GET /admin/quotes returns adminNote", False, 
-                    f"Status {response.status_code}: {response.text}")
     except Exception as e:
-        log_test("GET /admin/quotes returns adminNote", False, f"Exception: {str(e)}")
+        print(f"❌ Error creating test quote: {str(e)}")
+        return None, None
 
-def test_admin_notifications_with_guests(session):
-    """Test POST /api/admin/notifications with guestEmails + attachments"""
-    print("\n=== Testing Admin Notifications with Guest Emails ===")
+# ============================================================================
+# TEST SUITE A: POST /api/admin/custom-mockups/:id/reject
+# ============================================================================
+def test_reject_endpoint():
+    print("\n" + "="*80)
+    print("TEST SUITE A: POST /api/admin/custom-mockups/:id/reject")
+    print("="*80)
     
-    timestamp = int(time.time())
-    guest_email_1 = f"guest1_{timestamp}@example.com"
-    guest_email_2 = f"guest2_{timestamp}@example.com"
-    
-    try:
-        notification_payload = {
-            "title": "Order update",
-            "message": "Hi! Your order is ready.",
-            "guestEmails": [guest_email_1, guest_email_2],
-            "attachments": [
-                {
-                    "url": "https://example.com/receipt.pdf",
-                    "filename": "receipt.pdf",
-                    "mime": "application/pdf"
-                }
-            ],
-            "sendEmail": False  # Don't actually send emails in test
-        }
-        
-        response = session.post(f"{BASE_URL}/admin/notifications", json=notification_payload)
-        
-        if response.status_code == 200:
-            data = response.json()
-            ok = data.get("ok") == True
-            delivered_notifications = data.get("deliveredNotifications", -1)
-            
-            # Since guests have no customer id, deliveredNotifications should be 0
-            if ok and delivered_notifications == 0:
-                log_test("POST /admin/notifications with guestEmails", True, 
-                        f"Returned ok=true, deliveredNotifications=0 (expected for guests)")
-            else:
-                log_test("POST /admin/notifications with guestEmails", False, 
-                        f"Expected deliveredNotifications=0, got {delivered_notifications}. Response: {data}")
-        else:
-            log_test("POST /admin/notifications with guestEmails", False, 
-                    f"Status {response.status_code}: {response.text}")
-    except Exception as e:
-        log_test("POST /admin/notifications with guestEmails", False, f"Exception: {str(e)}")
-
-def test_admin_order_status_update(session):
-    """Test PUT /api/admin/orders/{id} with status ready_for_pickup"""
-    print("\n=== Testing Admin Order Status Update ===")
-    
-    # Test with fake UUID - should return 404 but not crash
-    fake_order_id = "00000000-0000-0000-0000-000000000000"
-    
-    try:
-        update_payload = {
-            "status": "ready_for_pickup",
-            "notifyCustomer": True
-        }
-        
-        response = session.put(f"{BASE_URL}/admin/orders/{fake_order_id}", json=update_payload)
-        
-        if response.status_code == 404:
-            data = response.json()
-            if "error" in data:
-                log_test("PUT /admin/orders/{id} with non-existent order", True, 
-                        f"Correctly returned 404 with error: {data['error']}")
-            else:
-                log_test("PUT /admin/orders/{id} with non-existent order", False, 
-                        f"404 but no error field: {data}")
-        elif response.status_code == 200:
-            # Shouldn't happen with fake UUID, but if it does, it's not a crash
-            log_test("PUT /admin/orders/{id} with non-existent order", True, 
-                    "Returned 200 (unexpected but not a crash)")
-        else:
-            log_test("PUT /admin/orders/{id} with non-existent order", False, 
-                    f"Unexpected status {response.status_code}: {response.text}")
-    except Exception as e:
-        log_test("PUT /admin/orders/{id} with non-existent order", False, 
-                f"Exception (crash): {str(e)}")
-
-def test_transfer_pricing_validation():
-    """Test transfer pricing validation via /api/checkout/manual"""
-    print("\n=== Testing Transfer Pricing Validation ===")
-    
-    timestamp = int(time.time())
-    test_email = f"transfer_test_{timestamp}@example.com"
-    
-    try:
-        # Create a checkout with transfer item
-        # According to /lib/transfers.js, pocket-3-5x3-5 with qty=10 should be $32.00
-        checkout_payload = {
-            "items": [
-                {
-                    "productId": "transfer",
-                    "transferMode": "individual",
-                    "transferSizeId": "pocket-3-5x3-5",
-                    "quantity": 10,
-                    "pickup": True,
-                    "productName": "DTF Transfer · Pocket 3.5x3.5",
-                    "quote": {
-                        "total": 999.99,  # Forged value - server should recalculate
-                        "unitPrice": 99.99,
-                        "subtotal": 999.99
-                    }
-                }
-            ],
-            "contact": {
-                "name": "Transfer Test Customer",
-                "email": test_email,
-                "phone": "555-999-8888"
-            },
-            "method": "venmo",
-            "confirmationCode": "TEST-TRANSFER-123"
-        }
-        
-        response = requests.post(f"{BASE_URL}/checkout/manual", json=checkout_payload)
-        
-        if response.status_code == 200:
-            data = response.json()
-            order_code = data.get("orderCode")
-            
-            # The server should have recalculated the price to $32.00
-            # We need to check if the server rejected the forged price
-            # Since we can't directly see the order total in the response,
-            # we'll verify that the order was created (which means server validated)
-            
-            if order_code:
-                log_test("Transfer pricing validation via /checkout/manual", True, 
-                        f"Order created with code {order_code}. Server-side pricing validation working "
-                        f"(expected $32.00 for pocket-3-5x3-5 qty=10, not forged $999.99)")
-            else:
-                log_test("Transfer pricing validation via /checkout/manual", False, 
-                        f"No orderCode in response: {data}")
-        elif response.status_code == 400:
-            # If server rejected due to pricing validation, that's also acceptable
-            data = response.json()
-            log_test("Transfer pricing validation via /checkout/manual", True, 
-                    f"Server rejected with 400 (pricing validation): {data.get('error')}")
-        else:
-            log_test("Transfer pricing validation via /checkout/manual", False, 
-                    f"Status {response.status_code}: {response.text}")
-    except Exception as e:
-        log_test("Transfer pricing validation via /checkout/manual", False, 
-                f"Exception: {str(e)}")
-
-def main():
-    """Run all tests"""
-    print("=" * 80)
-    print("NOMADZ GEAR - NEW ENDPOINTS BACKEND TEST SUITE")
-    print("Testing: Admin Messaging, Quotes, Notifications, Order Status, Transfer Pricing")
-    print("=" * 80)
-    
-    # Login as admin
-    admin_session = admin_login()
-    if not admin_session:
-        print("\n❌ CRITICAL: Admin login failed. Cannot proceed with tests.")
+    admin_cookie = admin_login()
+    if not admin_cookie:
+        log_test("A.0 - Admin login", False, "Failed to login as admin")
         return
     
-    # Run all tests
-    test_admin_recipients_search(admin_session)
-    quote_id, quote_code = test_admin_quotes(admin_session)
-    if quote_code:
-        test_get_admin_quotes(admin_session, quote_code)
-    test_admin_notifications_with_guests(admin_session)
-    test_admin_order_status_update(admin_session)
-    test_transfer_pricing_validation()
+    # Test A.1: Without admin cookie → 401
+    print("\n--- Test A.1: Reject without admin cookie ---")
+    try:
+        response = requests.post(
+            f"{BASE_URL}/admin/custom-mockups/fake-id/reject",
+            json={"reason": "test"},
+            timeout=10
+        )
+        passed = response.status_code == 401
+        log_test("A.1 - Reject without admin cookie returns 401", passed, 
+                f"Expected 401, got {response.status_code}")
+    except Exception as e:
+        log_test("A.1 - Reject without admin cookie returns 401", False, str(e))
     
-    # Summary
-    print("\n" + "=" * 80)
-    print("TEST SUMMARY")
-    print("=" * 80)
-    
-    passed = sum(1 for r in test_results if r["passed"])
-    total = len(test_results)
-    
-    print(f"\nTotal Tests: {total}")
-    print(f"Passed: {passed}")
-    print(f"Failed: {total - passed}")
-    print(f"Success Rate: {(passed/total*100):.1f}%")
-    
-    if passed == total:
-        print("\n✅ ALL TESTS PASSED!")
+    # Test A.2: Create mockup and reject it
+    print("\n--- Test A.2: Create mockup and reject ---")
+    mockup_id = create_test_mockup(admin_cookie)
+    if mockup_id:
+        try:
+            response = requests.post(
+                f"{BASE_URL}/admin/custom-mockups/{mockup_id}/reject",
+                json={"reason": "duplicate submission"},
+                cookies={"nz_admin_session": admin_cookie},
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                if data.get('ok'):
+                    log_test("A.2 - Reject mockup returns 200 with ok:true", True)
+                    
+                    # Verify in database
+                    mockups = get_mockups_list(admin_cookie)
+                    rejected_mockup = next((m for m in mockups if m['id'] == mockup_id), None)
+                    
+                    if rejected_mockup:
+                        checks = []
+                        checks.append(rejected_mockup.get('status') == 'rejected')
+                        checks.append(rejected_mockup.get('archived') == True)
+                        checks.append(rejected_mockup.get('rejectReason') == 'duplicate submission')
+                        checks.append('rejectedAt' in rejected_mockup)
+                        
+                        if all(checks):
+                            log_test("A.3 - Rejected mockup has correct fields in DB", True,
+                                   f"status={rejected_mockup.get('status')}, archived={rejected_mockup.get('archived')}, rejectReason={rejected_mockup.get('rejectReason')}")
+                        else:
+                            log_test("A.3 - Rejected mockup has correct fields in DB", False,
+                                   f"Missing fields: status={rejected_mockup.get('status')}, archived={rejected_mockup.get('archived')}, rejectReason={rejected_mockup.get('rejectReason')}")
+                    else:
+                        log_test("A.3 - Rejected mockup has correct fields in DB", False, "Mockup not found in list")
+                else:
+                    log_test("A.2 - Reject mockup returns 200 with ok:true", False, f"ok is {data.get('ok')}")
+            else:
+                log_test("A.2 - Reject mockup returns 200 with ok:true", False, 
+                        f"Expected 200, got {response.status_code}: {response.text}")
+        except Exception as e:
+            log_test("A.2 - Reject mockup returns 200 with ok:true", False, str(e))
     else:
-        print("\n❌ SOME TESTS FAILED")
-        print("\nFailed tests:")
-        for r in test_results:
-            if not r["passed"]:
-                print(f"  - {r['test']}")
-                if r["details"]:
-                    print(f"    {r['details']}")
+        log_test("A.2 - Reject mockup returns 200 with ok:true", False, "Failed to create test mockup")
+
+# ============================================================================
+# TEST SUITE B: POST /api/admin/custom-mockups/:id/convert-to-order
+# ============================================================================
+def test_convert_to_order_endpoint():
+    print("\n" + "="*80)
+    print("TEST SUITE B: POST /api/admin/custom-mockups/:id/convert-to-order")
+    print("="*80)
+    
+    admin_cookie = admin_login()
+    if not admin_cookie:
+        log_test("B.0 - Admin login", False, "Failed to login as admin")
+        return
+    
+    # Test B.1: Without admin cookie → 401
+    print("\n--- Test B.1: Convert without admin cookie ---")
+    try:
+        response = requests.post(
+            f"{BASE_URL}/admin/custom-mockups/fake-id/convert-to-order",
+            json={"quantity": 1, "unitPrice": 10, "method": "pickup", "paymentStatus": "unpaid"},
+            timeout=10
+        )
+        passed = response.status_code == 401
+        log_test("B.1 - Convert without admin cookie returns 401", passed,
+                f"Expected 401, got {response.status_code}")
+    except Exception as e:
+        log_test("B.1 - Convert without admin cookie returns 401", False, str(e))
+    
+    # Test B.2: Non-existent id → 404
+    print("\n--- Test B.2: Convert non-existent mockup ---")
+    try:
+        response = requests.post(
+            f"{BASE_URL}/admin/custom-mockups/fake-nonexistent-id-12345/convert-to-order",
+            json={"quantity": 1, "unitPrice": 10, "method": "pickup", "paymentStatus": "unpaid"},
+            cookies={"nz_admin_session": admin_cookie},
+            timeout=10
+        )
+        passed = response.status_code == 404
+        log_test("B.2 - Convert non-existent mockup returns 404", passed,
+                f"Expected 404, got {response.status_code}")
+    except Exception as e:
+        log_test("B.2 - Convert non-existent mockup returns 404", False, str(e))
+    
+    # Test B.3: Create mockup and convert to order
+    print("\n--- Test B.3: Create mockup and convert to order ---")
+    mockup_id = create_test_mockup(admin_cookie)
+    if mockup_id:
+        try:
+            response = requests.post(
+                f"{BASE_URL}/admin/custom-mockups/{mockup_id}/convert-to-order",
+                json={"quantity": 3, "unitPrice": 25, "method": "pickup", "paymentStatus": "unpaid"},
+                cookies={"nz_admin_session": admin_cookie},
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                checks = []
+                checks.append(data.get('ok') == True)
+                checks.append('orderId' in data)
+                checks.append('orderCode' in data)
+                checks.append(data.get('orderCode', '').startswith('NZ-CM-'))
+                
+                if all(checks):
+                    order_id = data.get('orderId')
+                    order_code = data.get('orderCode')
+                    log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", True,
+                           f"orderCode={order_code}")
+                    
+                    # Test B.4: Verify mockup status changed
+                    mockups = get_mockups_list(admin_cookie)
+                    converted_mockup = next((m for m in mockups if m['id'] == mockup_id), None)
+                    
+                    if converted_mockup:
+                        mockup_checks = []
+                        mockup_checks.append(converted_mockup.get('status') == 'converted')
+                        mockup_checks.append('convertedOrderId' in converted_mockup)
+                        mockup_checks.append('convertedOrderCode' in converted_mockup)
+                        
+                        if all(mockup_checks):
+                            log_test("B.4 - Mockup status changed to 'converted' with orderId/orderCode", True,
+                                   f"status={converted_mockup.get('status')}, convertedOrderCode={converted_mockup.get('convertedOrderCode')}")
+                        else:
+                            log_test("B.4 - Mockup status changed to 'converted' with orderId/orderCode", False,
+                                   f"Missing fields in mockup: {converted_mockup}")
+                    else:
+                        log_test("B.4 - Mockup status changed to 'converted' with orderId/orderCode", False,
+                               "Mockup not found in list")
+                    
+                    # Test B.5: Idempotency - convert same mockup again
+                    print("\n--- Test B.5: Idempotency - convert same mockup again ---")
+                    try:
+                        response2 = requests.post(
+                            f"{BASE_URL}/admin/custom-mockups/{mockup_id}/convert-to-order",
+                            json={"quantity": 3, "unitPrice": 25, "method": "pickup", "paymentStatus": "unpaid"},
+                            cookies={"nz_admin_session": admin_cookie},
+                            timeout=10
+                        )
+                        
+                        if response2.status_code == 200:
+                            data2 = response2.json()
+                            idempotent_checks = []
+                            idempotent_checks.append(data2.get('alreadyConverted') == True)
+                            idempotent_checks.append(data2.get('orderCode') == order_code)
+                            
+                            if all(idempotent_checks):
+                                log_test("B.5 - Idempotency: returns alreadyConverted:true with same orderCode", True,
+                                       f"alreadyConverted={data2.get('alreadyConverted')}, orderCode={data2.get('orderCode')}")
+                            else:
+                                log_test("B.5 - Idempotency: returns alreadyConverted:true with same orderCode", False,
+                                       f"Expected alreadyConverted:true and same orderCode, got: {data2}")
+                        else:
+                            log_test("B.5 - Idempotency: returns alreadyConverted:true with same orderCode", False,
+                                   f"Expected 200, got {response2.status_code}")
+                    except Exception as e:
+                        log_test("B.5 - Idempotency: returns alreadyConverted:true with same orderCode", False, str(e))
+                else:
+                    log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", False,
+                           f"Missing fields in response: {data}")
+            else:
+                log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", False,
+                        f"Expected 200, got {response.status_code}: {response.text}")
+        except Exception as e:
+            log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", False, str(e))
+    else:
+        log_test("B.3 - Convert mockup returns 200 with ok:true, orderId, orderCode (NZ-CM-*)", False,
+               "Failed to create test mockup")
+
+# ============================================================================
+# TEST SUITE C: POST /api/admin/reset-table
+# ============================================================================
+def test_reset_table_endpoint():
+    print("\n" + "="*80)
+    print("TEST SUITE C: POST /api/admin/reset-table")
+    print("="*80)
+    
+    admin_cookie = admin_login()
+    if not admin_cookie:
+        log_test("C.0 - Admin login", False, "Failed to login as admin")
+        return
+    
+    # Test C.1: Without admin cookie → 401
+    print("\n--- Test C.1: Reset table without admin cookie ---")
+    try:
+        response = requests.post(
+            f"{BASE_URL}/admin/reset-table",
+            json={"collection": "custom_mockups", "mode": "all"},
+            timeout=10
+        )
+        passed = response.status_code == 401
+        log_test("C.1 - Reset table without admin cookie returns 401", passed,
+                f"Expected 401, got {response.status_code}")
+    except Exception as e:
+        log_test("C.1 - Reset table without admin cookie returns 401", False, str(e))
+    
+    # Test C.2: Unsupported collection → 400
+    print("\n--- Test C.2: Reset table with unsupported collection ---")
+    try:
+        response = requests.post(
+            f"{BASE_URL}/admin/reset-table",
+            json={"collection": "garbage", "mode": "all"},
+            cookies={"nz_admin_session": admin_cookie},
+            timeout=10
+        )
+        passed = response.status_code == 400
+        log_test("C.2 - Reset table with unsupported collection returns 400", passed,
+                f"Expected 400, got {response.status_code}")
+    except Exception as e:
+        log_test("C.2 - Reset table with unsupported collection returns 400", False, str(e))
+    
+    # Test C.3: Create mockups and delete all
+    print("\n--- Test C.3: Create mockups and delete all ---")
+    # Create 3 test mockups
+    mockup_ids = []
+    for i in range(3):
+        mockup_id = create_test_mockup(admin_cookie)
+        if mockup_id:
+            mockup_ids.append(mockup_id)
+    
+    if len(mockup_ids) >= 3:
+        try:
+            response = requests.post(
+                f"{BASE_URL}/admin/reset-table",
+                json={"collection": "custom_mockups", "mode": "all"},
+                cookies={"nz_admin_session": admin_cookie},
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                deleted_count = data.get('deleted', 0)
+                
+                if deleted_count >= 3:
+                    log_test("C.3 - Reset table mode=all deletes mockups", True,
+                           f"Deleted {deleted_count} mockups (expected >= 3)")
+                    
+                    # Verify list is empty or mockups are gone
+                    mockups = get_mockups_list(admin_cookie)
+                    remaining = [m for m in mockups if m['id'] in mockup_ids]
+                    
+                    if len(remaining) == 0:
+                        log_test("C.3.1 - Verify mockups deleted from list", True,
+                               "All test mockups removed from list")
+                    else:
+                        log_test("C.3.1 - Verify mockups deleted from list", False,
+                               f"Found {len(remaining)} mockups still in list")
+                else:
+                    log_test("C.3 - Reset table mode=all deletes mockups", False,
+                           f"Expected >= 3 deleted, got {deleted_count}")
+            else:
+                log_test("C.3 - Reset table mode=all deletes mockups", False,
+                        f"Expected 200, got {response.status_code}: {response.text}")
+        except Exception as e:
+            log_test("C.3 - Reset table mode=all deletes mockups", False, str(e))
+    else:
+        log_test("C.3 - Reset table mode=all deletes mockups", False,
+               f"Failed to create 3 test mockups (only created {len(mockup_ids)})")
+    
+    # Test C.4: mode=before without before timestamp → 400
+    print("\n--- Test C.4: Reset table mode=before without timestamp ---")
+    try:
+        response = requests.post(
+            f"{BASE_URL}/admin/reset-table",
+            json={"collection": "quotes", "mode": "before"},
+            cookies={"nz_admin_session": admin_cookie},
+            timeout=10
+        )
+        passed = response.status_code == 400
+        log_test("C.4 - Reset table mode=before without timestamp returns 400", passed,
+                f"Expected 400, got {response.status_code}")
+    except Exception as e:
+        log_test("C.4 - Reset table mode=before without timestamp returns 400", False, str(e))
+    
+    # Test C.5: Create quotes and delete with mode=before
+    print("\n--- Test C.5: Create quotes and delete with mode=before ---")
+    quote_ids = []
+    for i in range(2):
+        quote_id, quote_code = create_test_quote(admin_cookie)
+        if quote_id:
+            quote_ids.append(quote_id)
+    
+    if len(quote_ids) >= 2:
+        try:
+            # Use current timestamp (all quotes created before now)
+            before_timestamp = datetime.utcnow().isoformat() + "Z"
+            
+            response = requests.post(
+                f"{BASE_URL}/admin/reset-table",
+                json={"collection": "quotes", "mode": "before", "before": before_timestamp},
+                cookies={"nz_admin_session": admin_cookie},
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                deleted_count = data.get('deleted', 0)
+                
+                if deleted_count >= 2:
+                    log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", True,
+                           f"Deleted {deleted_count} quotes (expected >= 2)")
+                else:
+                    log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", False,
+                           f"Expected >= 2 deleted, got {deleted_count}")
+            else:
+                log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", False,
+                        f"Expected 200, got {response.status_code}: {response.text}")
+        except Exception as e:
+            log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", False, str(e))
+    else:
+        log_test("C.5 - Reset table mode=before deletes quotes created before timestamp", False,
+               f"Failed to create 2 test quotes (only created {len(quote_ids)})")
+
+# ============================================================================
+# TEST SUITE D: PUT /api/admin/custom-mockups/:id - Extended fields
+# ============================================================================
+def test_put_extended_fields():
+    print("\n" + "="*80)
+    print("TEST SUITE D: PUT /api/admin/custom-mockups/:id - Extended fields")
+    print("="*80)
+    
+    admin_cookie = admin_login()
+    if not admin_cookie:
+        log_test("D.0 - Admin login", False, "Failed to login as admin")
+        return
+    
+    # Test D.1: Create mockup and update with extended fields
+    print("\n--- Test D.1: Update mockup with linkedQuoteId/linkedQuoteCode/status/archived ---")
+    mockup_id = create_test_mockup(admin_cookie)
+    
+    if mockup_id:
+        try:
+            response = requests.put(
+                f"{BASE_URL}/admin/custom-mockups/{mockup_id}",
+                json={
+                    "linkedQuoteId": "quote-abc-123",
+                    "linkedQuoteCode": "NZ-Q-TEST",
+                    "status": "quote_sent",
+                    "archived": False
+                },
+                cookies={"nz_admin_session": admin_cookie},
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                if data.get('ok'):
+                    log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", True)
+                    
+                    # Verify in database
+                    mockups = get_mockups_list(admin_cookie)
+                    updated_mockup = next((m for m in mockups if m['id'] == mockup_id), None)
+                    
+                    if updated_mockup:
+                        checks = []
+                        checks.append(updated_mockup.get('linkedQuoteId') == 'quote-abc-123')
+                        checks.append(updated_mockup.get('linkedQuoteCode') == 'NZ-Q-TEST')
+                        checks.append(updated_mockup.get('status') == 'quote_sent')
+                        checks.append(updated_mockup.get('archived') == False)
+                        
+                        if all(checks):
+                            log_test("D.2 - Mockup has correct extended fields in DB", True,
+                                   f"linkedQuoteId={updated_mockup.get('linkedQuoteId')}, linkedQuoteCode={updated_mockup.get('linkedQuoteCode')}, status={updated_mockup.get('status')}, archived={updated_mockup.get('archived')}")
+                        else:
+                            log_test("D.2 - Mockup has correct extended fields in DB", False,
+                                   f"Field mismatch: {updated_mockup}")
+                    else:
+                        log_test("D.2 - Mockup has correct extended fields in DB", False,
+                               "Mockup not found in list")
+                else:
+                    log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", False,
+                           f"ok is {data.get('ok')}")
+            else:
+                log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", False,
+                        f"Expected 200, got {response.status_code}: {response.text}")
+        except Exception as e:
+            log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", False, str(e))
+    else:
+        log_test("D.1 - PUT mockup with extended fields returns 200 with ok:true", False,
+               "Failed to create test mockup")
+
+# ============================================================================
+# TEST SUITE E: REGRESSION SPOT-CHECK
+# ============================================================================
+def test_regression():
+    print("\n" + "="*80)
+    print("TEST SUITE E: REGRESSION SPOT-CHECK")
+    print("="*80)
+    
+    # Test E.1: GET /api/products
+    print("\n--- Test E.1: GET /api/products ---")
+    try:
+        response = requests.get(f"{BASE_URL}/products", timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            products = data.get('products', {})
+            checks = []
+            checks.append('tshirt' in products)
+            checks.append('tote' in products)
+            checks.append('wallet' in products)
+            
+            if all(checks):
+                log_test("E.1 - GET /api/products returns T-Shirt/Tote/Wallet catalog", True,
+                       f"Products: {list(products.keys())}")
+            else:
+                log_test("E.1 - GET /api/products returns T-Shirt/Tote/Wallet catalog", False,
+                       f"Missing products: {products}")
+        else:
+            log_test("E.1 - GET /api/products returns T-Shirt/Tote/Wallet catalog", False,
+                   f"Expected 200, got {response.status_code}")
+    except Exception as e:
+        log_test("E.1 - GET /api/products returns T-Shirt/Tote/Wallet catalog", False, str(e))
+    
+    # Test E.2: POST /api/quote - Tote with 2 locations
+    print("\n--- Test E.2: POST /api/quote - Tote with 2 locations ---")
+    try:
+        response = requests.post(
+            f"{BASE_URL}/quote",
+            json={
+                "productId": "tote",
+                "quantity": 1,
+                "locations": 2,
+                "printSizeId": "medium"
+            },
+            timeout=10
+        )
+        
+        if response.status_code == 200:
+            data = response.json()
+            total = data.get('total', 0)
+            # Tote base $13 + $3 for second design = $16
+            expected = 16.0
+            
+            if abs(total - expected) < 0.1:
+                log_test("E.2 - POST /api/quote Tote 2 locations includes +$3 for second design", True,
+                       f"total=${total} (expected ${expected})")
+            else:
+                log_test("E.2 - POST /api/quote Tote 2 locations includes +$3 for second design", False,
+                       f"total=${total} (expected ${expected})")
+        else:
+            log_test("E.2 - POST /api/quote Tote 2 locations includes +$3 for second design", False,
+                   f"Expected 200, got {response.status_code}")
+    except Exception as e:
+        log_test("E.2 - POST /api/quote Tote 2 locations includes +$3 for second design", False, str(e))
+    
+    # Test E.3: POST /api/quote - Wallet with 2 locations
+    print("\n--- Test E.3: POST /api/quote - Wallet with 2 locations ---")
+    try:
+        response = requests.post(
+            f"{BASE_URL}/quote",
+            json={
+                "productId": "wallet",
+                "quantity": 1,
+                "locations": 2,
+                "printSizeId": "medium"
+            },
+            timeout=10
+        )
+        
+        if response.status_code == 200:
+            data = response.json()
+            total = data.get('total', 0)
+            # Wallet base $12 + $3 for back design = $15 (wallet now has extraLocationFee=3)
+            expected = 15.0
+            
+            if abs(total - expected) < 0.1:
+                log_test("E.3 - POST /api/quote Wallet 2 locations total is $15 (base $12 + $3 back)", True,
+                       f"total=${total} (expected ${expected})")
+            else:
+                log_test("E.3 - POST /api/quote Wallet 2 locations total is $15 (base $12 + $3 back)", False,
+                       f"total=${total} (expected ${expected})")
+        else:
+            log_test("E.3 - POST /api/quote Wallet 2 locations total is $15 (base $12 + $3 back)", False,
+                   f"Expected 200, got {response.status_code}")
+    except Exception as e:
+        log_test("E.3 - POST /api/quote Wallet 2 locations total is $15 (base $12 + $3 back)", False, str(e))
+
+# ============================================================================
+# MAIN TEST RUNNER
+# ============================================================================
+def main():
+    print("\n" + "="*80)
+    print("NOMADZ GEAR PHASE 3 - BACKEND API TESTING")
+    print("Testing 4 new admin endpoints for custom mockup management")
+    print("="*80)
+    
+    # Run all test suites
+    test_reject_endpoint()
+    test_convert_to_order_endpoint()
+    test_reset_table_endpoint()
+    test_put_extended_fields()
+    test_regression()
+    
+    # Print summary
+    print("\n" + "="*80)
+    print("TEST SUMMARY")
+    print("="*80)
+    print(f"Total tests: {tests_passed + tests_failed}")
+    print(f"✅ Passed: {tests_passed}")
+    print(f"❌ Failed: {tests_failed}")
+    print(f"Success rate: {(tests_passed / (tests_passed + tests_failed) * 100):.1f}%")
+    print("="*80)
+    
+    # Exit with appropriate code
+    sys.exit(0 if tests_failed == 0 else 1)
 
 if __name__ == "__main__":
     main()
