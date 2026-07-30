@@ -8,7 +8,7 @@ import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
 import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml, sendOrderConfirmationEmail, sendOrderStatusEmail } from '@/lib/mailer'
-import { fetchNewInboxEmails } from '@/lib/imap-poller'
+import { fetchNewInboxEmails, stripQuotedReply } from '@/lib/imap-poller'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 import { v2 as cloudinary } from 'cloudinary'
@@ -1744,7 +1744,14 @@ Rules:
           deliveryStatus: m.emailStats && m.emailStats.sent > 0 ? 'sent' : (m.emailStats?.failed > 0 ? 'failed' : 'sent'),
           fromLog: true,
         }))
-      const allMsgs = [...emsgs.map(({ _id, ...m }) => m), ...mlogAsMsgs]
+      // Backfill: clean quoted reply chains on legacy inbound rows that don't have rawBody yet
+      const cleanedEmsgs = emsgs.map(({ _id, ...m }) => {
+        if (m.direction === 'inbound' && !m.rawBody && m.body) {
+          return { ...m, rawBody: m.body, body: stripQuotedReply(m.body) }
+        }
+        return m
+      })
+      const allMsgs = [...cleanedEmsgs, ...mlogAsMsgs]
         .sort((a, b) => new Date(a.sentAt) - new Date(b.sentAt))
 
       // Mark inbound as read
@@ -1768,20 +1775,43 @@ Rules:
     }
 
     if (threadDetailMatch && !isReservedThreadAction && method === 'POST') {
-      // Reply in-thread — sends an outbound email + logs it
+      // Reply in-thread — sends an outbound email + logs it + chains via In-Reply-To/References
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const email = decodeURIComponent(threadDetailMatch[1]).toLowerCase()
-      const { subject, body, attachments = [] } = await request.json()
-      if (!subject || !body) return handleCORS(NextResponse.json({ error: 'subject and body are required' }, { status: 400 }))
+      const { subject: subjectIn, body, attachments = [] } = await request.json()
+      if (!body || !body.trim()) return handleCORS(NextResponse.json({ error: 'body is required' }, { status: 400 }))
+
+      // Auto-derive subject + threading headers from the last message in the thread
+      const [lastInbound, lastOutbound] = await Promise.all([
+        db.collection('email_messages').findOne({ threadEmail: email, direction: 'inbound' }, { sort: { sentAt: -1 } }),
+        db.collection('email_messages').findOne({ threadEmail: email, direction: 'outbound' }, { sort: { sentAt: -1 } }),
+      ])
+      // Prefer inbound subject (customer's last email) — that's the one Gmail groups on.
+      // Fallback to outbound. Fallback to a generic "Following up".
+      const last = lastInbound && (!lastOutbound || new Date(lastInbound.sentAt) > new Date(lastOutbound.sentAt)) ? lastInbound : (lastOutbound || lastInbound)
+      const rawSubject = (subjectIn && subjectIn.trim()) || last?.subject || `Following up from Nomadz Gear`
+      const subject = /^re:/i.test(rawSubject) ? rawSubject : `Re: ${rawSubject}`
+
+      // Build threading chain from the LATEST message the customer received or sent
+      const chainSource = lastInbound || last
+      const inReplyTo = chainSource?.imap?.messageId || chainSource?.outMessageId || null
+      const referencesArr = []
+      if (chainSource?.imap?.references) referencesArr.push(...String(chainSource.imap.references).split(/\s+/))
+      if (chainSource?.imap?.messageId) referencesArr.push(chainSource.imap.messageId)
+      if (chainSource?.outMessageId && !referencesArr.includes(chainSource.outMessageId)) referencesArr.push(chainSource.outMessageId)
+
       const now = new Date().toISOString()
-      // Send email
       const attachmentHtml = attachments.length ? `<div style="margin-top:20px;padding:14px 16px;background:#f9f6f2;border-radius:10px;"><div style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#7A1028;font-weight:700;margin-bottom:8px;">Attached files</div>${attachments.map(a => `<div style="margin-top:4px;font-size:13px;"><a href="${a.url}" style="color:#7A1028;">📎 ${String(a.filename||'file').replace(/[<>]/g,'')}</a></div>`).join('')}</div>` : ''
       const html = wrapHtmlEmail({
         subject,
         bodyHtml: `<div style="font-size:14px;line-height:1.6;white-space:pre-wrap;">${String(body).replace(/[<>]/g,'')}</div>${attachmentHtml}`,
         previewText: (body || '').slice(0, 140),
       })
-      const r = await sendEmail({ to: email, subject, html })
+
+      const r = await sendEmail({
+        to: email, subject, html,
+        inReplyTo, references: referencesArr.length ? referencesArr : null,
+      })
       const entry = {
         id: uuidv4(),
         threadEmail: email,
@@ -1793,6 +1823,8 @@ Rules:
         channel: 'email',
         deliveryStatus: r.ok ? 'sent' : 'failed',
         deliveryError: r.ok ? null : r.error,
+        outMessageId: r.ok ? r.messageId : null,
+        inReplyTo, references: referencesArr,
       }
       await db.collection('email_messages').insertOne(entry)
       return handleCORS(NextResponse.json({ ok: true, message: { ...entry, _id: undefined }, deliveryStatus: entry.deliveryStatus }))
@@ -1831,7 +1863,8 @@ Rules:
           threadEmail: em.from,
           direction: 'inbound',
           subject: em.subject,
-          body: em.text || '',
+          body: em.text || '',       // already cleaned by stripQuotedReply
+          rawBody: em.rawText || '', // full original text for reference
           html: em.html || null,
           attachments: em.attachments || [],
           sentAt: new Date(em.date).toISOString(),

@@ -412,20 +412,21 @@ function ThreadDetail({ email, onBack }) {
   }
 
   const send = async () => {
-    if (!subject.trim() || !body.trim()) { setFeedback({ type: 'error', text: 'Subject & body required' }); return }
+    if (!body.trim()) { setFeedback({ type: 'error', text: 'Write a message first' }); return }
     setSending(true); setFeedback(null)
     try {
       const r = await fetch(`/api/admin/threads/${encodeURIComponent(email)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subject, body, attachments }),
+        // Subject omitted → backend auto-derives "Re: <last subject>" to keep the email thread
+        body: JSON.stringify({ body, attachments }),
       })
       const j = await r.json()
       if (!r.ok) throw new Error(j.error || 'Failed')
-      setSubject(''); setBody(''); setAttachments([])
+      setBody(''); setAttachments([])
       setFeedback({
         type: j.deliveryStatus === 'sent' ? 'ok' : 'warn',
         text: j.deliveryStatus === 'sent'
-          ? `Email delivered to ${email} — thread updated ✓`
+          ? `Reply delivered to ${email} — thread updated ✓`
           : `Saved to thread, but SMTP delivery failed: ${j.message?.deliveryError || 'unknown error'}`,
       })
       await load()
@@ -554,8 +555,7 @@ function ThreadDetail({ email, onBack }) {
                 </div>
               ) : (
                 <>
-                  <input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Subject" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
-                  <textarea rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder="Write your message… (will be emailed to the customer + saved here)" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+                  <textarea rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder="Write your reply… (will continue the same email conversation)" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
                   {/* Attachments */}
                   <div className="flex items-center justify-between gap-2">
                     <label className="inline-flex items-center gap-1.5 text-xs text-white/70 hover:text-white cursor-pointer">
