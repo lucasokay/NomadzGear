@@ -1,6 +1,6 @@
 import './globals.css'
 import { Providers } from './providers'
-import { Inter, Bebas_Neue } from 'next/font/google'
+import { Inter, Bebas_Neue, Dancing_Script } from 'next/font/google'
 import ChatGate from '@/components/nz/chat-gate'
 import MusicGate from '@/components/nz/music-gate'
 import ThemeToggle from '@/components/nz/theme-toggle'
@@ -8,6 +8,7 @@ import AiDesigner from '@/components/nz/ai-designer'
 
 const inter = Inter({ subsets: ['latin'], display: 'swap', variable: '--font-inter' })
 const bebas = Bebas_Neue({ subsets: ['latin'], weight: '400', display: 'swap', variable: '--font-bebas' })
+const dancing = Dancing_Script({ subsets: ['latin'], display: 'swap', variable: '--font-dancing' })
 
 export const metadata = {
   title: 'Nomadz Gear — Premium Custom Apparel & DTF Printing · St. Louis',
@@ -16,7 +17,7 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" translate="no" className={`dark notranslate ${inter.variable} ${bebas.variable}`}>
+    <html lang="en" translate="no" className={`dark notranslate ${inter.variable} ${bebas.variable} ${dancing.variable}`}>
       <head>
         <meta name="google" content="notranslate" />
         {/* Apply saved theme BEFORE hydration to prevent flash of default theme */}

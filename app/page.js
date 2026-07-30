@@ -8,6 +8,7 @@ import ProductMockup from '@/components/nz/product-mockup'
 import RecentWork from '@/components/nz/recent-work'
 import ReviewsSection from '@/components/nz/reviews-section'
 import HoodieWaitlistModal from '@/components/nz/hoodie-waitlist-modal'
+import AboutUs from '@/components/nz/about-us'
 import { PRODUCTS } from '@/lib/pricing'
 
 // Maroon particle haze behind the hero product — dense cinematic powder explosion
@@ -457,6 +458,9 @@ function Home() {
           </div>
         </div>
       </section>
+
+      {/* About Us — premium story block, sits directly above the footer */}
+      <AboutUs/>
 
       {/* Footer */}
       <footer className="border-t border-white/5 py-10 px-5 mt-10">

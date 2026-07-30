@@ -26,8 +26,9 @@ export default function NzNav() {
   }, [])
   const links = [
     { href: '/',          label: 'HOME' },
+    { href: '/#about',    label: 'ABOUT US' },
     { href: '/studio',    label: 'DESIGN STUDIO' },
-    { href: '/transfers', label: 'TRANSFER SHEETS' },
+    { href: '/transfers', label: 'TRANSFERS' },
     { href: '/#products', label: 'SHOP' },
     { href: '/#how',      label: 'HOW IT WORKS' },
     { href: '/#faq',      label: 'FAQ' },
@@ -50,9 +51,9 @@ export default function NzNav() {
           </Link>
 
           {/* Center menu */}
-          <nav className="hidden lg:flex items-center gap-8 text-[13px] tracking-[0.18em] font-medium text-white/85">
+          <nav className="hidden lg:flex items-center gap-5 xl:gap-7 text-[11.5px] xl:text-[12.5px] tracking-[0.14em] xl:tracking-[0.18em] font-medium text-white/85 ml-6 xl:ml-10 mr-4">
             {links.map(l => (
-              <Link key={l.label} href={l.href} className="hover:text-[#A52443] transition-colors">
+              <Link key={l.label} href={l.href} className="whitespace-nowrap hover:text-[#A52443] transition-colors">
                 {l.label}
               </Link>
             ))}
