@@ -63,7 +63,9 @@ export default function QuotesClient() {
 function CreateQuoteModal({ onClose, onCreated }) {
   const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState('')
   const [items, setItems] = useState([{ name: '', qty: 1, price: 0 }])
-  const [discount, setDiscount] = useState(0), [shipping, setShipping] = useState(0)
+  const [discount, setDiscount] = useState(''), [shipping, setShipping] = useState('')
+  const [tax, setTax] = useState(''), [fees, setFees] = useState(''), [deposit, setDeposit] = useState('')
+  const [override, setOverride] = useState('') // manual total override
   const [note, setNote] = useState(''), [adminNote, setAdminNote] = useState('')
   const [expiresAt, setExpiresAt] = useState('')
   const [attachments, setAttachments] = useState([])
@@ -71,11 +73,34 @@ function CreateQuoteModal({ onClose, onCreated }) {
   const [sendNow, setSendNow] = useState(true)
   const [busy, setBusy] = useState(false), [err, setErr] = useState('')
 
+  // Coerce any blank/NaN input to 0.00 — total must ALWAYS render.
+  const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
+
   const totals = useMemo(() => {
-    const subtotal = items.reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.price) || 0), 0)
-    const total = Math.max(0, subtotal - (Number(discount) || 0) + (Number(shipping) || 0))
-    return { subtotal: +subtotal.toFixed(2), discount: +Number(discount || 0).toFixed(2), shipping: +Number(shipping || 0).toFixed(2), total: +total.toFixed(2) }
-  }, [items, discount, shipping])
+    const subtotal  = items.reduce((s, it) => s + num(it.qty) * num(it.price), 0)
+    const discountN = num(discount)
+    const taxN      = num(tax)
+    const shipN     = num(shipping)
+    const feesN     = num(fees)
+    const depositN  = num(deposit)
+    // Subtotal − Discount + Tax + Shipping + Fees = Auto Total
+    const auto      = Math.max(0, subtotal - discountN + taxN + shipN + feesN)
+    const overrideN = String(override).trim() === '' ? null : num(override)
+    const finalTot  = overrideN != null ? Math.max(0, overrideN) : auto
+    const remaining = Math.max(0, finalTot - depositN)
+    return {
+      subtotal:  +subtotal.toFixed(2),
+      discount:  +discountN.toFixed(2),
+      tax:       +taxN.toFixed(2),
+      shipping:  +shipN.toFixed(2),
+      fees:      +feesN.toFixed(2),
+      deposit:   +depositN.toFixed(2),
+      autoTotal: +auto.toFixed(2),
+      override:  overrideN != null ? +overrideN.toFixed(2) : null,
+      total:     +finalTot.toFixed(2),
+      remaining: +remaining.toFixed(2),
+    }
+  }, [items, discount, shipping, tax, fees, deposit, override])
 
   const updateItem = (i, patch) => setItems(prev => prev.map((it, idx) => idx === i ? { ...it, ...patch } : it))
   const removeItem = (i) => setItems(prev => prev.filter((_, idx) => idx !== i))
@@ -109,6 +134,8 @@ function CreateQuoteModal({ onClose, onCreated }) {
     setBusy(false)
   }
 
+  const money = (v) => `$${(Math.round((Number(v) || 0) * 100) / 100).toFixed(2)}`
+
   return (
     <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm p-4 overflow-y-auto flex items-start justify-center">
       <div className="nz-card w-full max-w-3xl my-6">
@@ -123,29 +150,39 @@ function CreateQuoteModal({ onClose, onCreated }) {
             <input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone (optional)" className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
           </div>
 
+          {/* Line items */}
           <div>
             <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Line items</div>
+            <div className="grid grid-cols-[1fr_70px_90px_90px_30px] gap-2 text-[9px] uppercase tracking-widest text-white/40 px-1 mb-1">
+              <div>Item name</div><div className="text-center">Qty</div><div className="text-center">Price</div><div className="text-right">Total</div><div/>
+            </div>
             <div className="space-y-2">
-              {items.map((it, i) => (
-                <div key={i} className="grid grid-cols-[1fr_80px_100px_30px] gap-2">
-                  <input value={it.name} onChange={e=>updateItem(i, { name: e.target.value })} placeholder="Item name (e.g. Custom T-Shirt · Black · L)" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
-                  <input type="number" min={1} value={it.qty} onChange={e=>updateItem(i, { qty: e.target.value })} placeholder="Qty" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
-                  <input type="number" step="0.01" value={it.price} onChange={e=>updateItem(i, { price: e.target.value })} placeholder="Price" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
-                  <button onClick={()=>removeItem(i)} disabled={items.length === 1} className="text-red-400/70 hover:text-red-400 disabled:opacity-30"><Trash2 className="w-3.5 h-3.5"/></button>
-                </div>
-              ))}
-              <button onClick={()=>setItems(prev => [...prev, { name:'', qty:1, price:0 }])} className="text-xs text-[#A52443] hover:underline"><Plus className="w-3 h-3 inline"/> Add line</button>
+              {items.map((it, i) => {
+                const lineTot = num(it.qty) * num(it.price)
+                return (
+                  <div key={i} className="grid grid-cols-[1fr_70px_90px_90px_30px] gap-2 items-center">
+                    <input value={it.name} onChange={e=>updateItem(i, { name: e.target.value })} placeholder="e.g. Custom T-Shirt · Black · L" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+                    <input type="number" min={0} value={it.qty} onChange={e=>updateItem(i, { qty: e.target.value })} className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443] text-center"/>
+                    <input type="number" step="0.01" min={0} value={it.price} onChange={e=>updateItem(i, { price: e.target.value })} className="bg-white/5 border border-white/10 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-[#A52443] text-right"/>
+                    <div className="text-right text-xs text-white/80 tabular-nums">{money(lineTot)}</div>
+                    <button onClick={()=>removeItem(i)} disabled={items.length === 1} className="text-red-400/70 hover:text-red-400 disabled:opacity-30"><Trash2 className="w-3.5 h-3.5"/></button>
+                  </div>
+                )
+              })}
+              <button type="button" onClick={()=>setItems(prev => [...prev, { name:'', qty:1, price:0 }])} className="text-xs text-[#A52443] hover:underline"><Plus className="w-3 h-3 inline"/> Add line</button>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Discount</div>
-              <input type="number" step="0.01" value={discount} onChange={e=>setDiscount(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Shipping</div>
-              <input type="number" step="0.01" value={shipping} onChange={e=>setShipping(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+          {/* Pricing fields */}
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+            <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Pricing</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <PriceInput label="Discount ($)" value={discount} onChange={setDiscount}/>
+              <PriceInput label="Tax ($)" value={tax} onChange={setTax}/>
+              <PriceInput label="Shipping ($)" value={shipping} onChange={setShipping} hint="Optional · leave blank for $0.00"/>
+              <PriceInput label="Additional fees ($)" value={fees} onChange={setFees}/>
+              <PriceInput label="Deposit / Amount paid ($)" value={deposit} onChange={setDeposit}/>
+              <PriceInput label="Manual total override" value={override} onChange={setOverride} hint={`Auto: ${money(totals.autoTotal)}`} accent/>
             </div>
           </div>
 
@@ -183,22 +220,65 @@ function CreateQuoteModal({ onClose, onCreated }) {
             )}
           </div>
 
-          <div className="border-t border-white/5 pt-3 grid grid-cols-2 gap-4">
-            <div className="text-sm text-white/70 space-y-0.5">
-              <div>Subtotal: <span className="text-white">${totals.subtotal.toFixed(2)}</span></div>
-              {totals.discount > 0 && <div className="text-[#A52443]">Discount: −${totals.discount.toFixed(2)}</div>}
-              {totals.shipping > 0 && <div>Shipping: ${totals.shipping.toFixed(2)}</div>}
-              <div className="text-lg font-bold nz-orange-text inline-flex items-center gap-1"><DollarSign className="w-4 h-4"/>{totals.total.toFixed(2)}</div>
+          {/* Totals summary — ALWAYS visible, regardless of shipping/discount */}
+          <div className="border-t border-white/10 pt-4 rounded-xl bg-white/[0.03] p-4">
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="text-sm text-white/80 space-y-1 tabular-nums">
+                <Row label="Subtotal"  value={money(totals.subtotal)}/>
+                {totals.discount > 0 && <Row label="Discount" value={`− ${money(totals.discount)}`} color="text-[#A52443]"/>}
+                {totals.tax > 0      && <Row label="Tax"      value={money(totals.tax)}/>}
+                {totals.shipping > 0 && <Row label="Shipping" value={money(totals.shipping)}/>}
+                {totals.fees > 0     && <Row label="Additional fees" value={money(totals.fees)}/>}
+                {totals.deposit > 0  && <Row label="Deposit / Paid"  value={`− ${money(totals.deposit)}`} color="text-emerald-300"/>}
+              </div>
+              <div className="flex flex-col items-end justify-end gap-1">
+                {totals.override != null && (
+                  <div className="text-[10px] uppercase tracking-widest text-amber-300 font-semibold flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-300 inline-block"/> Manual override in use
+                    <button type="button" onClick={()=>setOverride('')} className="ml-1 text-white/40 hover:text-white text-[9px] underline">clear</button>
+                  </div>
+                )}
+                <div className="text-white/60 text-[11px] uppercase tracking-widest">Final total</div>
+                <div className="text-3xl font-extrabold nz-orange-text tabular-nums">{money(totals.total)}</div>
+                {totals.deposit > 0 && <div className="text-xs text-white/70">Remaining balance: <span className="text-white font-semibold">{money(totals.remaining)}</span></div>}
+              </div>
             </div>
-            <div className="flex items-end justify-end">
-              {err && <div className="text-xs text-red-400 mr-3 self-center">{err}</div>}
-              <button onClick={submit} disabled={busy} className="nz-orange-btn px-5 py-2.5 rounded-full inline-flex items-center gap-2 text-sm">
-                {busy ? <><Loader2 className="w-4 h-4 animate-spin"/>Creating…</> : <><Send className="w-4 h-4"/>{sendNow ? 'Create & email' : 'Save as draft'}</>}
-              </button>
-            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2">
+            {err && <div className="text-xs text-red-400 mr-3 self-center">{err}</div>}
+            <button type="button" onClick={onClose} className="nz-ghost-btn px-4 py-2 rounded-full text-xs">Cancel</button>
+            <button onClick={submit} disabled={busy} className="nz-orange-btn px-5 py-2.5 rounded-full inline-flex items-center gap-2 text-sm">
+              {busy ? <><Loader2 className="w-4 h-4 animate-spin"/>Creating…</> : <><Send className="w-4 h-4"/>{sendNow ? 'Create & email' : 'Save as draft'}</>}
+            </button>
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+function PriceInput({ label, value, onChange, hint, accent }) {
+  return (
+    <div>
+      <div className={`text-[10px] uppercase tracking-widest mb-1 ${accent ? 'text-amber-300' : 'text-white/50'}`}>{label}</div>
+      <input
+        type="number" step="0.01" min={0}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder="$0.00"
+        className={`w-full bg-white/5 border rounded-lg px-3 py-2 text-sm outline-none tabular-nums ${accent ? 'border-amber-300/40 focus:border-amber-300' : 'border-white/10 focus:border-[#A52443]'}`}
+      />
+      {hint && <div className="mt-0.5 text-[9px] text-white/45">{hint}</div>}
+    </div>
+  )
+}
+
+function Row({ label, value, color }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-white/60 text-xs">{label}</span>
+      <span className={`text-sm ${color || 'text-white'}`}>{value}</span>
     </div>
   )
 }
@@ -276,8 +356,17 @@ function PreviewQuoteModal({ quote: initialQuote, onClose, onReload }) {
           <div className="border-t border-white/10 pt-3 space-y-1 text-sm">
             <div className="flex justify-between"><span className="text-white/60">Subtotal</span><span>${(quote.totals?.subtotal || 0).toFixed(2)}</span></div>
             {quote.totals?.discount > 0 && <div className="flex justify-between text-[#A52443]"><span>Discount</span><span>−${quote.totals.discount.toFixed(2)}</span></div>}
+            {quote.totals?.tax > 0 && <div className="flex justify-between"><span className="text-white/60">Tax</span><span>${quote.totals.tax.toFixed(2)}</span></div>}
             {quote.totals?.shipping > 0 && <div className="flex justify-between"><span className="text-white/60">Shipping</span><span>${quote.totals.shipping.toFixed(2)}</span></div>}
+            {quote.totals?.fees > 0 && <div className="flex justify-between"><span className="text-white/60">Additional fees</span><span>${quote.totals.fees.toFixed(2)}</span></div>}
+            {quote.totals?.deposit > 0 && <div className="flex justify-between text-emerald-300"><span>Deposit / Paid</span><span>−${quote.totals.deposit.toFixed(2)}</span></div>}
+            {quote.totals?.override != null && (
+              <div className="flex justify-between text-amber-300 text-[11px]"><span>Manual override</span><span>auto was ${(quote.totals.autoTotal || 0).toFixed(2)}</span></div>
+            )}
             <div className="flex justify-between font-bold text-lg border-t border-white/10 pt-2"><span>Total</span><span className="nz-orange-text">${total.toFixed(2)}</span></div>
+            {quote.totals?.deposit > 0 && quote.totals?.remaining >= 0 && (
+              <div className="flex justify-between text-white/70 text-xs"><span>Remaining balance</span><span className="font-semibold text-white">${(quote.totals.remaining || 0).toFixed(2)}</span></div>
+            )}
           </div>
           {quote.note && <div className="p-3 rounded-lg border-l-4 border-[#A52443] bg-white/[0.03] text-sm text-white/80">{quote.note}</div>}
           {quote.attachments?.length > 0 && (

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Search, Filter, X, User, Mail, Phone, CreditCard, DollarSign, Package, ChevronRight, Copy, ExternalLink, Loader2, Check } from 'lucide-react'
+import { Search, Filter, X, User, Mail, Phone, CreditCard, DollarSign, Package, ChevronRight, Copy, ExternalLink, Loader2, Check, FileText, Send, Repeat, RefreshCw, ArrowRightCircle, Trash2, MoreVertical } from 'lucide-react'
 import ProductMockup from '@/components/nz/product-mockup'
 
 const STATUS_STYLES = {
@@ -19,6 +19,20 @@ const STATUS_STYLES = {
   refunded:             'text-pink-300 bg-pink-500/10 border-pink-500/30',
 }
 const STATUSES = ['pending_payment','pending_verification','pending_admin_approval','approved_awaiting_payment','paid','in_production','ready_for_pickup','shipped','completed','cancelled','refunded']
+
+const QUOTE_STATUSES = ['draft','sent','viewed','link_sent','accepted','declined','paid','converted','expired','cancelled']
+const QUOTE_STATUS_STYLES = {
+  draft:      'text-white/70 bg-white/10 border-white/20',
+  sent:       'text-sky-300 bg-sky-500/10 border-sky-500/30',
+  viewed:     'text-indigo-300 bg-indigo-500/10 border-indigo-500/30',
+  link_sent:  'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
+  accepted:   'text-teal-300 bg-teal-500/10 border-teal-500/30',
+  declined:   'text-red-300 bg-red-500/10 border-red-500/30',
+  paid:       'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
+  converted:  'text-fuchsia-300 bg-fuchsia-500/10 border-fuchsia-500/30',
+  expired:    'text-white/50 bg-white/5 border-white/10',
+  cancelled:  'text-red-300 bg-red-500/10 border-red-500/30',
+}
 
 function OrderPreview({ item, side = 'front' }) {
   const useLayers = side === 'back' ? (item.backLayers || []) : (item.frontLayers || item.layers || [])
@@ -56,14 +70,17 @@ function DownloadPill({ href, filename, label, small }) {
   )
 }
 
-export default function OrdersClient({ initialOrders }) {
+export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
+  const [tab, setTab] = useState('orders') // 'orders' | 'quotes'
   const [orders, setOrders] = useState(initialOrders)
+  const [quotes, setQuotes] = useState(initialQuotes)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const [openId, setOpenId] = useState(null)
+  const [openQuote, setOpenQuote] = useState(null)
   const searchParams = useSearchParams()
 
-  useEffect(() => { const q = searchParams.get('open'); if (q) setOpenId(q) }, [searchParams])
+  useEffect(() => { const q = searchParams.get('open'); if (q) setOpenId(q); const t = searchParams.get('tab'); if (t === 'quotes') setTab('quotes') }, [searchParams])
 
   const filtered = useMemo(() => orders.filter(o => {
     if (filter !== 'all' && o.status !== filter) return false
@@ -83,22 +100,43 @@ export default function OrdersClient({ initialOrders }) {
 
   return (
     <div>
-      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="text-xs uppercase tracking-[0.2em] text-[#A52443]">Orders</div>
-          <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">{orders.length} order{orders.length!==1?'s':''}</h1>
+          <h1 className="mt-1 text-4xl font-semibold nz-text-gradient">{tab === 'orders' ? `${orders.length} order${orders.length!==1?'s':''}` : `${quotes.length} customer quote${quotes.length!==1?'s':''}`}</h1>
         </div>
         <div className="flex gap-2">
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
-            <input placeholder="Search code, name, email" value={query} onChange={e=>setQuery(e.target.value)} className="pl-9 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-sm outline-none focus:border-[#A52443] w-64"/>
+            <input placeholder={tab === 'orders' ? 'Search code, name, email' : 'Search quote code, name, email, phone'} value={query} onChange={e=>setQuery(e.target.value)} className="pl-9 pr-3 py-2.5 bg-white/5 border border-white/10 rounded-lg text-sm outline-none focus:border-[#A52443] w-64"/>
           </div>
           <select value={filter} onChange={e=>setFilter(e.target.value)} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]">
             <option value="all">All status</option>
-            {STATUSES.map(s => (<option key={s} value={s}>{s.replace('_',' ')}</option>))}
+            {(tab === 'orders' ? STATUSES : QUOTE_STATUSES).map(s => (<option key={s} value={s}>{s.replace(/_/g,' ')}</option>))}
           </select>
         </div>
       </div>
+
+      {/* Tabs */}
+      <div className="mb-4 inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.04] border border-white/10">
+        <button
+          onClick={()=>{ setTab('orders'); setFilter('all') }}
+          className={`px-4 py-1.5 rounded-full text-xs font-semibold tracking-widest uppercase transition ${tab==='orders' ? 'bg-[#7A1028] text-white shadow' : 'text-white/60 hover:text-white'}`}
+        >
+          Orders · {orders.length}
+        </button>
+        <button
+          onClick={()=>{ setTab('quotes'); setFilter('all') }}
+          className={`px-4 py-1.5 rounded-full text-xs font-semibold tracking-widest uppercase transition ${tab==='quotes' ? 'bg-[#7A1028] text-white shadow' : 'text-white/60 hover:text-white'}`}
+        >
+          Customer Quotes · {quotes.length}
+        </button>
+      </div>
+
+      {tab === 'quotes' ? (
+        <QuotesTab quotes={quotes} setQuotes={setQuotes} query={query} filter={filter} openQuote={openQuote} setOpenQuote={setOpenQuote}/>
+      ) : (
+      <>
 
       <div className="nz-card overflow-hidden">
         <div className="grid grid-cols-12 gap-3 px-5 py-3 text-[10px] uppercase tracking-widest text-white/50 border-b border-white/5">
@@ -129,6 +167,8 @@ export default function OrdersClient({ initialOrders }) {
           </button>
         ))}
       </div>
+      </>
+      )}
 
       <AnimatePresence>
         {open && (
@@ -407,3 +447,258 @@ export default function OrdersClient({ initialOrders }) {
     </div>
   )
 }
+
+// ============================================================
+// CUSTOMER QUOTES TAB — separate list & drawer inside /admin/orders
+// ============================================================
+function QuotesTab({ quotes, setQuotes, query, filter, openQuote, setOpenQuote }) {
+  const filtered = useMemo(() => quotes.filter(q => {
+    if (filter !== 'all' && q.status !== filter) return false
+    if (!query) return true
+    const qq = query.toLowerCase()
+    return [(q.code||''), (q.customerName||''), (q.customerEmail||''), (q.customerPhone||'')].some(v => String(v).toLowerCase().includes(qq))
+  }), [quotes, query, filter])
+
+  const reload = async () => {
+    const r = await fetch('/api/admin/quotes', { cache: 'no-store' })
+    if (r.ok) { const j = await r.json(); setQuotes(j.quotes || []) }
+  }
+
+  return (
+    <div className="nz-card overflow-hidden">
+      <div className="grid grid-cols-[110px_1fr_1fr_110px_130px_110px] gap-3 px-5 py-3 text-[10px] uppercase tracking-widest text-white/50 border-b border-white/5">
+        <div>Quote</div>
+        <div>Customer</div>
+        <div>Items</div>
+        <div>Total</div>
+        <div>Created</div>
+        <div>Status</div>
+      </div>
+      {filtered.length === 0 ? (
+        <div className="px-5 py-10 text-center text-white/40 text-sm">
+          No customer quotes match your filters.
+        </div>
+      ) : filtered.map(q => (
+        <button key={q.id} onClick={()=>setOpenQuote(q)} className="w-full grid grid-cols-[110px_1fr_1fr_110px_130px_110px] gap-3 px-5 py-3.5 border-b border-white/5 hover:bg-white/[0.04] text-left items-center">
+          <div className="font-semibold text-sm text-[#A52443] truncate">{q.code}</div>
+          <div className="min-w-0">
+            <div className="truncate text-sm">{q.customerName || '—'}</div>
+            <div className="text-xs text-white/50 truncate">{q.customerEmail}{q.customerPhone ? ` · ${q.customerPhone}` : ''}</div>
+          </div>
+          <div className="text-xs text-white/60 truncate">{q.items?.length || 0} item{q.items?.length !== 1 ? 's' : ''}{q.items?.length ? ' — ' : ''}{q.items?.map(i => i.name).join(' · ').slice(0, 60)}</div>
+          <div className="text-sm font-semibold tabular-nums">${(q.totals?.total||0).toFixed(2)}</div>
+          <div className="text-xs text-white/60">{new Date(q.createdAt).toLocaleDateString()}</div>
+          <div>
+            <span className={`text-[10px] uppercase tracking-widest px-2 py-0.5 rounded-full border ${QUOTE_STATUS_STYLES[q.status] || 'text-white/70 bg-white/10 border-white/20'}`}>{(q.status||'draft').replace(/_/g,' ')}</span>
+          </div>
+        </button>
+      ))}
+
+      <AnimatePresence>
+        {openQuote && <QuoteDrawer quote={openQuote} onClose={()=>setOpenQuote(null)} onReload={reload}/>}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+function QuoteDrawer({ quote: initial, onClose, onReload }) {
+  const [q, setQ] = useState(initial)
+  const [busy, setBusy] = useState(null) // 'status' | 'link' | 'dup' | 'convert' | 'delete'
+  const [msg, setMsg] = useState(null)
+  const [notify, setNotify] = useState(true)
+
+  const doStatus = async (patch) => {
+    setBusy('status'); setMsg(null)
+    try {
+      const r = await fetch(`/api/admin/quotes/${q.id}/status`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...patch, notifyCustomer: notify }),
+      })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      setQ(j.quote); setMsg({ ok: true, text: 'Saved' })
+      onReload && onReload()
+    } catch (e) { setMsg({ ok: false, text: e.message }) }
+    setBusy(null)
+  }
+
+  const sendPayLink = async () => {
+    setBusy('link'); setMsg(null)
+    try {
+      const r = await fetch(`/api/admin/quotes/${q.id}/send-payment-link`, { method: 'POST' })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      setQ(prev => ({ ...prev, paymentLink: j.paymentLink, status: 'link_sent', lastEmailedAt: new Date().toISOString(), lastEmailStatus: j.emailStatus }))
+      setMsg({ ok: true, text: j.emailStatus?.sent ? 'Payment link sent!' : 'Link ready — email failed. Copy it manually.' })
+      onReload && onReload()
+    } catch (e) { setMsg({ ok: false, text: e.message }) }
+    setBusy(null)
+  }
+
+  const duplicate = async () => {
+    setBusy('dup'); setMsg(null)
+    try {
+      const r = await fetch(`/api/admin/quotes/${q.id}/duplicate`, { method: 'POST' })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      setMsg({ ok: true, text: `Duplicated as ${j.quoteCode}` })
+      onReload && onReload()
+    } catch (e) { setMsg({ ok: false, text: e.message }) }
+    setBusy(null)
+  }
+
+  const convert = async () => {
+    setBusy('convert'); setMsg(null)
+    try {
+      const r = await fetch(`/api/admin/quotes/${q.id}/convert-to-order`, { method: 'POST' })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      setMsg({ ok: true, text: `Converted to order ${j.orderCode}` })
+      onReload && onReload()
+    } catch (e) { setMsg({ ok: false, text: e.message }) }
+    setBusy(null)
+  }
+
+  const del = async () => {
+    if (!confirm(`Delete quote ${q.code}? This cannot be undone.`)) return
+    setBusy('delete'); setMsg(null)
+    try {
+      const r = await fetch(`/api/admin/quotes/${q.id}`, { method: 'DELETE' })
+      if (!r.ok) throw new Error('Failed')
+      onReload && onReload(); onClose()
+    } catch (e) { setMsg({ ok: false, text: e.message }); setBusy(null) }
+  }
+
+  const t = q.totals || {}
+  const activity = Array.isArray(q.activity) ? q.activity : []
+
+  return (
+    <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-start justify-center p-4 overflow-y-auto" onClick={onClose}>
+      <motion.div initial={{y:20,opacity:0}} animate={{y:0,opacity:1}} exit={{y:20,opacity:0}} className="nz-card max-w-3xl w-full my-4" onClick={e=>e.stopPropagation()}>
+        <div className="sticky top-0 nz-glass px-6 py-4 flex items-center justify-between border-b border-white/5 z-10">
+          <div>
+            <div className="text-[10px] text-white/50 uppercase tracking-widest">Customer Quote</div>
+            <div className="text-2xl font-semibold nz-orange-text">{q.code}</div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className={`text-[10px] uppercase tracking-widest px-2 py-0.5 rounded-full border ${QUOTE_STATUS_STYLES[q.status] || 'text-white/70 bg-white/10 border-white/20'}`}>{(q.status||'draft').replace(/_/g,' ')}</span>
+            <button onClick={onClose} className="p-1 text-white/50 hover:text-white"><X className="w-5 h-5"/></button>
+          </div>
+        </div>
+
+        <div className="p-6 space-y-5">
+          {msg && <div className={`text-xs px-3 py-2 rounded-lg ${msg.ok ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/30' : 'bg-red-500/10 text-red-300 border border-red-500/30'}`}>{msg.text}</div>}
+
+          {/* Customer */}
+          <div className="grid sm:grid-cols-3 gap-3 text-sm">
+            <div><div className="text-[10px] uppercase tracking-widest text-white/40">Customer</div><div className="mt-1 font-medium">{q.customerName || '—'}</div></div>
+            <div><div className="text-[10px] uppercase tracking-widest text-white/40">Email</div><div className="mt-1 text-white/80 break-all">{q.customerEmail}</div></div>
+            <div><div className="text-[10px] uppercase tracking-widest text-white/40">Phone</div><div className="mt-1 text-white/80">{q.customerPhone || '—'}</div></div>
+          </div>
+
+          {/* Items */}
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-white/40 mb-1">Items</div>
+            <div className="rounded-xl border border-white/10 overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-white/[0.03] text-white/50 text-xs">
+                  <tr><th className="text-left px-3 py-2">Name</th><th className="text-center px-3 py-2 w-16">Qty</th><th className="text-right px-3 py-2 w-24">Price</th><th className="text-right px-3 py-2 w-24">Line</th></tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {(q.items||[]).map((it, i) => (
+                    <tr key={i}>
+                      <td className="px-3 py-2">{it.name || '—'}</td>
+                      <td className="px-3 py-2 text-center">{it.qty}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">${(Number(it.price)||0).toFixed(2)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">${((Number(it.qty)||0)*(Number(it.price)||0)).toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Totals */}
+          <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+            <div className="grid sm:grid-cols-2 gap-3 text-sm">
+              <div className="space-y-1 tabular-nums">
+                <div className="flex justify-between"><span className="text-white/60">Subtotal</span><span>${(t.subtotal||0).toFixed(2)}</span></div>
+                {t.discount>0  && <div className="flex justify-between text-[#A52443]"><span>Discount</span><span>−${t.discount.toFixed(2)}</span></div>}
+                {t.tax>0       && <div className="flex justify-between"><span className="text-white/60">Tax</span><span>${t.tax.toFixed(2)}</span></div>}
+                {t.shipping>0  && <div className="flex justify-between"><span className="text-white/60">Shipping</span><span>${t.shipping.toFixed(2)}</span></div>}
+                {t.fees>0      && <div className="flex justify-between"><span className="text-white/60">Additional fees</span><span>${t.fees.toFixed(2)}</span></div>}
+                {t.deposit>0   && <div className="flex justify-between text-emerald-300"><span>Deposit / Paid</span><span>−${t.deposit.toFixed(2)}</span></div>}
+              </div>
+              <div className="flex flex-col items-end justify-end">
+                {t.override != null && <div className="text-[10px] uppercase tracking-widest text-amber-300 font-semibold">Manual override</div>}
+                <div className="text-white/60 text-[11px] uppercase tracking-widest">Final total</div>
+                <div className="text-3xl font-extrabold nz-orange-text tabular-nums">${(t.total||0).toFixed(2)}</div>
+                {t.deposit>0 && <div className="text-xs text-white/70 mt-1">Remaining: <span className="text-white font-semibold">${(t.remaining||0).toFixed(2)}</span></div>}
+                <div className="text-[10px] text-white/40 mt-1">Payment: <b className="text-white/70">{q.paymentStatus || 'unpaid'}</b></div>
+              </div>
+            </div>
+          </div>
+
+          {/* Notes */}
+          {q.note && <div className="p-3 rounded-lg border-l-4 border-[#A52443] bg-white/[0.03] text-sm text-white/80">{q.note}</div>}
+          {q.adminNote && <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300"><b>Admin note:</b> {q.adminNote}</div>}
+
+          {/* Attachments */}
+          {q.attachments?.length > 0 && (
+            <div className="p-3 rounded-lg bg-white/[0.03]">
+              <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold mb-1.5">Attachments</div>
+              <div className="space-y-1">{q.attachments.map((a, i) => <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" className="block text-xs text-[#A52443] hover:underline">↓ {a.filename}</a>)}</div>
+            </div>
+          )}
+
+          {/* Actions */}
+          <div className="rounded-xl border border-white/10 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="text-[10px] uppercase tracking-widest text-white/50">Actions</div>
+              <label className="inline-flex items-center gap-2 text-xs text-white/70 cursor-pointer">
+                <input type="checkbox" checked={notify} onChange={e=>setNotify(e.target.checked)} className="accent-[#7A1028]"/>
+                Notify customer by email
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button disabled={busy!=null} onClick={sendPayLink} className="nz-orange-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5 disabled:opacity-50">{busy==='link' ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Send className="w-3.5 h-3.5"/>}{q.paymentLink ? 'Resend Pay Now Link' : 'Send Pay Now Link'}</button>
+              <button disabled={busy!=null} onClick={()=>doStatus({ status: 'accepted' })} className="nz-ghost-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5 border-teal-500/30 text-teal-300"><Check className="w-3.5 h-3.5"/>Mark Accepted</button>
+              <button disabled={busy!=null} onClick={()=>doStatus({ status: 'declined' })} className="nz-ghost-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5 border-red-500/30 text-red-300"><X className="w-3.5 h-3.5"/>Mark Declined</button>
+              <button disabled={busy!=null} onClick={()=>doStatus({ paymentStatus: 'paid', status: 'paid' })} className="nz-ghost-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5 border-emerald-500/30 text-emerald-300"><DollarSign className="w-3.5 h-3.5"/>Mark Paid</button>
+              <button disabled={busy!=null} onClick={convert} className="nz-ghost-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5"><ArrowRightCircle className="w-3.5 h-3.5"/>Convert to Order</button>
+              <button disabled={busy!=null} onClick={duplicate} className="nz-ghost-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5"><Copy className="w-3.5 h-3.5"/>Duplicate</button>
+              <button disabled={busy!=null} onClick={del} className="nz-ghost-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5 border-red-500/30 text-red-300"><Trash2 className="w-3.5 h-3.5"/>Delete</button>
+            </div>
+
+            {/* Payment link inline */}
+            {q.paymentLink && (
+              <div className="text-[11px] text-white/60 flex items-center gap-2 flex-wrap">
+                <ExternalLink className="w-3 h-3"/>
+                <a href={q.paymentLink} target="_blank" rel="noopener noreferrer" className="text-[#A52443] hover:underline break-all">Stripe Pay Link</a>
+                {q.lastEmailedAt && <span>· last sent {new Date(q.lastEmailedAt).toLocaleString()}</span>}
+              </div>
+            )}
+          </div>
+
+          {/* Activity */}
+          {activity.length > 0 && (
+            <div className="rounded-xl border border-white/10 p-4">
+              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Activity</div>
+              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                {activity.slice().reverse().map((a, i) => (
+                  <div key={i} className="flex items-start gap-2 text-[11px]">
+                    <span className="text-white/40 tabular-nums whitespace-nowrap">{new Date(a.at).toLocaleString()}</span>
+                    <span className="text-white/50 uppercase tracking-widest text-[9px] shrink-0">{a.kind}</span>
+                    <span className="text-white/80">{a.text}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </motion.div>
+    </motion.div>
+  )
+}
+

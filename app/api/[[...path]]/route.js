@@ -922,16 +922,34 @@ Rules:
       }
       const quoteId = uuidv4()
       const quoteCode = `NZ-Q-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+      const now = new Date().toISOString()
+      // Normalize totals to ensure all extended fields exist (backwards-compatible)
+      const t = {
+        subtotal:  +Number(totals.subtotal || 0).toFixed(2),
+        discount:  +Number(totals.discount || 0).toFixed(2),
+        tax:       +Number(totals.tax || 0).toFixed(2),
+        shipping:  +Number(totals.shipping || 0).toFixed(2),
+        fees:      +Number(totals.fees || 0).toFixed(2),
+        deposit:   +Number(totals.deposit || 0).toFixed(2),
+        autoTotal: +Number(totals.autoTotal || totals.total || 0).toFixed(2),
+        override:  totals.override != null ? +Number(totals.override).toFixed(2) : null,
+        total:     +Number(totals.total || 0).toFixed(2),
+        remaining: +Number(totals.remaining != null ? totals.remaining : Math.max(0, (totals.total||0) - (totals.deposit||0))).toFixed(2),
+      }
       const doc = {
         id: quoteId, code: quoteCode,
         customerName, customerEmail: customerEmail.toLowerCase(), customerPhone: customerPhone || null,
-        items, totals, expiresAt: expiresAt || null,
+        items, totals: t, expiresAt: expiresAt || null,
         note: note || null, adminNote: adminNote || null,
         attachments: (attachments || []).filter(a => a?.url).map(a => ({ url: a.url, filename: a.filename || 'attachment', mime: a.mime || 'application/octet-stream', bytes: a.bytes || 0 })),
-        status: 'sent', createdAt: new Date().toISOString(),
+        status: sendNow ? 'sent' : 'draft',
+        paymentStatus: t.deposit > 0 ? (t.deposit >= t.total ? 'paid' : 'partial') : 'unpaid',
+        activity: [{ at: now, kind: 'created', by: 'admin', text: `Quote ${quoteCode} created${sendNow ? ' and email queued to customer' : ' (draft)'}` }],
+        createdAt: now,
       }
       await db.collection('quotes').insertOne(doc)
-      // Build a professional branded quote email
+
+      // Build a professional branded quote email — extended totals
       let emailStatus = { sent: false, error: null }
       if (sendNow) {
         const firstName = customerName.split(' ')[0]
@@ -939,7 +957,7 @@ Rules:
         const attachHtml = doc.attachments.length ? `<div style="margin-top:18px;padding:12px 14px;border-radius:10px;background:#f9f6f2;"><div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#7A1028;font-weight:700;margin-bottom:6px;">Attached files</div>${doc.attachments.map(a => `<div style="font-size:12px;margin-top:4px;"><a href="${a.url}" style="color:#7A1028;">${String(a.filename).replace(/[<>]/g,'')}</a></div>`).join('')}</div>` : ''
         const bodyHtml = `
           <p style="margin:0 0 12px 0;font-size:16px;">Hi ${String(firstName).replace(/[<>]/g,'')},</p>
-          <p style="margin:0 0 12px 0;">Here's your custom quote from Nomadz Gear:</p>
+          <p style="margin:0 0 12px 0;">Here&apos;s your custom quote from Nomadz Gear:</p>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 8px 0;padding:12px 16px;background:linear-gradient(135deg,#0a0a0a,#171717);border-radius:12px;color:#fff;">
             <tr><td>
               <div style="font-size:10px;letter-spacing:0.24em;text-transform:uppercase;color:#A52443;font-weight:700;">Quote</div>
@@ -952,21 +970,201 @@ Rules:
             <tbody>${rows}</tbody>
           </table>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:12px;">
-            ${(totals.subtotal||0)>0 ? `<tr><td>Subtotal</td><td align="right">$${Number(totals.subtotal).toFixed(2)}</td></tr>` : ''}
-            ${(totals.discount||0)>0 ? `<tr><td>Discount</td><td align="right">−$${Number(totals.discount).toFixed(2)}</td></tr>` : ''}
-            ${(totals.shipping||0)>0 ? `<tr><td>Shipping</td><td align="right">$${Number(totals.shipping).toFixed(2)}</td></tr>` : ''}
-            <tr><td style="padding-top:8px;font-weight:700;border-top:2px solid #0a0a0a;">Total</td><td style="padding-top:8px;text-align:right;font-weight:700;font-size:16px;border-top:2px solid #0a0a0a;">$${Number(totals.total||0).toFixed(2)}</td></tr>
+            <tr><td>Subtotal</td><td align="right">$${t.subtotal.toFixed(2)}</td></tr>
+            ${t.discount>0 ? `<tr><td>Discount</td><td align="right">−$${t.discount.toFixed(2)}</td></tr>` : ''}
+            ${t.tax>0      ? `<tr><td>Tax</td><td align="right">$${t.tax.toFixed(2)}</td></tr>` : ''}
+            ${t.shipping>0 ? `<tr><td>Shipping</td><td align="right">$${t.shipping.toFixed(2)}</td></tr>` : ''}
+            ${t.fees>0     ? `<tr><td>Additional fees</td><td align="right">$${t.fees.toFixed(2)}</td></tr>` : ''}
+            ${t.deposit>0  ? `<tr><td style="color:#0a7043;">Amount already paid</td><td align="right" style="color:#0a7043;">−$${t.deposit.toFixed(2)}</td></tr>` : ''}
+            <tr><td style="padding-top:8px;font-weight:700;border-top:2px solid #0a0a0a;">${t.deposit>0 ? 'Balance due' : 'Total'}</td><td style="padding-top:8px;text-align:right;font-weight:700;font-size:16px;border-top:2px solid #0a0a0a;">$${(t.deposit>0 ? t.remaining : t.total).toFixed(2)}</td></tr>
           </table>
           ${note ? `<div style="margin-top:16px;padding:12px 14px;border-left:3px solid #A52443;background:#fff7f0;border-radius:0 8px 8px 0;font-size:14px;color:#4a4a4a;">${String(note).replace(/[<>]/g,'')}</div>` : ''}
           ${attachHtml}
-          <p style="margin:20px 0 0 0;color:#666;font-size:13px;">To accept this quote, simply reply to this email — we'll send you a secure payment link.</p>
+          <p style="margin:20px 0 0 0;color:#666;font-size:13px;">To accept this quote, simply reply to this email — we&apos;ll send you a secure payment link.</p>
         `
-        const html = wrapHtmlEmail({ subject: `Your quote from Nomadz Gear · ${quoteCode}`, bodyHtml, previewText: `Quote ${quoteCode} — $${Number(totals.total||0).toFixed(2)}` })
+        const html = wrapHtmlEmail({ subject: `Your quote from Nomadz Gear · ${quoteCode}`, bodyHtml, previewText: `Quote ${quoteCode} — $${t.total.toFixed(2)}` })
         const r = await sendEmail({ to: customerEmail, subject: `Your quote from Nomadz Gear · ${quoteCode}`, html })
         emailStatus = { sent: !!r.ok, error: r.ok ? null : r.error }
-        await db.collection('quotes').updateOne({ id: quoteId }, { $set: { lastEmailedAt: new Date().toISOString(), lastEmailStatus: emailStatus } })
+        await db.collection('quotes').updateOne({ id: quoteId }, {
+          $set: { lastEmailedAt: now, lastEmailStatus: emailStatus },
+          $push: { activity: { at: now, kind: 'email_sent', by: 'system', text: emailStatus.sent ? 'Customer email delivered' : `Email failed: ${emailStatus.error}` } }
+        })
       }
+
+      // Admin notification email to ashley@nomadzgear.com — new quote alert
+      try {
+        const adminBody = `
+          <p style="font-size:16px;margin:0 0 10px 0;">🧾 A new quote was created${sendNow ? ' and emailed to the customer' : ' as a draft'}.</p>
+          <table style="width:100%;font-size:14px;margin-top:10px;">
+            <tr><td><b>Quote:</b></td><td>${quoteCode}</td></tr>
+            <tr><td><b>Customer:</b></td><td>${String(customerName).replace(/[<>]/g,'')} · ${String(customerEmail).replace(/[<>]/g,'')}${customerPhone ? ' · '+String(customerPhone).replace(/[<>]/g,'') : ''}</td></tr>
+            <tr><td><b>Items:</b></td><td>${items.length}</td></tr>
+            <tr><td><b>Total:</b></td><td>$${t.total.toFixed(2)}</td></tr>
+            <tr><td><b>Status:</b></td><td>${doc.status}</td></tr>
+          </table>
+          <div style="margin-top:14px;"><a href="${process.env.NEXT_PUBLIC_BASE_URL}/admin/quotes" style="display:inline-block;padding:10px 20px;background:linear-gradient(135deg,#7A1028,#A52443);color:#fff;text-decoration:none;font-weight:700;border-radius:999px;font-size:13px;">Open quote in admin →</a></div>
+        `
+        const html = wrapHtmlEmail({ subject: `[Nomadz] New quote · ${quoteCode}`, bodyHtml: adminBody, previewText: `${customerName} · $${t.total.toFixed(2)}` })
+        await sendEmail({ to: 'ashley@nomadzgear.com', subject: `[Nomadz] New quote · ${quoteCode} · $${t.total.toFixed(2)}`, html })
+      } catch {}
+
       return handleCORS(NextResponse.json({ ok: true, quoteId, quoteCode, emailStatus }))
+    }
+
+    // PATCH · edit an existing quote (customer info, items, totals, notes, attachments, expiry)
+    const quotePatchMatch = route.match(/^\/admin\/quotes\/([\w-]+)$/)
+    if (quotePatchMatch && (method === 'PATCH' || method === 'PUT')) {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const qid = quotePatchMatch[1]
+      const q = await db.collection('quotes').findOne({ id: qid })
+      if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      const body = await request.json()
+      const allowed = ['customerName','customerEmail','customerPhone','items','totals','note','adminNote','expiresAt','attachments','status','paymentStatus']
+      const $set = { updatedAt: new Date().toISOString() }
+      for (const k of allowed) if (k in body) $set[k] = body[k]
+      if ($set.customerEmail) $set.customerEmail = String($set.customerEmail).toLowerCase()
+      // Normalize totals if provided
+      if ($set.totals) {
+        const t = $set.totals
+        $set.totals = {
+          subtotal:  +Number(t.subtotal || 0).toFixed(2),
+          discount:  +Number(t.discount || 0).toFixed(2),
+          tax:       +Number(t.tax || 0).toFixed(2),
+          shipping:  +Number(t.shipping || 0).toFixed(2),
+          fees:      +Number(t.fees || 0).toFixed(2),
+          deposit:   +Number(t.deposit || 0).toFixed(2),
+          autoTotal: +Number(t.autoTotal || t.total || 0).toFixed(2),
+          override:  t.override != null ? +Number(t.override).toFixed(2) : null,
+          total:     +Number(t.total || 0).toFixed(2),
+          remaining: +Number(t.remaining != null ? t.remaining : Math.max(0, (t.total||0) - (t.deposit||0))).toFixed(2),
+        }
+      }
+      await db.collection('quotes').updateOne({ id: qid }, {
+        $set,
+        $push: { activity: { at: new Date().toISOString(), kind: 'updated', by: 'admin', text: `Updated: ${Object.keys(body).join(', ')}` } }
+      })
+      const fresh = await db.collection('quotes').findOne({ id: qid })
+      return handleCORS(NextResponse.json({ ok: true, quote: { ...fresh, _id: undefined } }))
+    }
+
+    // Duplicate a quote (creates a fresh draft with same content + new code)
+    const quoteDupMatch = route.match(/^\/admin\/quotes\/([\w-]+)\/duplicate$/)
+    if (quoteDupMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const src = await db.collection('quotes').findOne({ id: quoteDupMatch[1] })
+      if (!src) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      const now = new Date().toISOString()
+      const dup = {
+        ...src, _id: undefined,
+        id: uuidv4(),
+        code: `NZ-Q-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
+        status: 'draft',
+        paymentStatus: 'unpaid',
+        stripeSessionId: null, paymentLink: null, paymentLinkSentAt: null, paidAt: null, stripePaymentIntent: null,
+        activity: [{ at: now, kind: 'duplicated', by: 'admin', text: `Duplicated from ${src.code}` }],
+        createdAt: now,
+        lastEmailedAt: null, lastEmailStatus: null,
+      }
+      delete dup._id
+      await db.collection('quotes').insertOne(dup)
+      return handleCORS(NextResponse.json({ ok: true, quoteId: dup.id, quoteCode: dup.code }))
+    }
+
+    // Convert a quote into a confirmed order (creates an entry in `orders` while keeping the quote)
+    const quoteConvertMatch = route.match(/^\/admin\/quotes\/([\w-]+)\/convert-to-order$/)
+    if (quoteConvertMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const q = await db.collection('quotes').findOne({ id: quoteConvertMatch[1] })
+      if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      if (q.convertedOrderId) return handleCORS(NextResponse.json({ ok: true, orderId: q.convertedOrderId, alreadyConverted: true }))
+      const orderId = uuidv4()
+      const orderCode = `NZ-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+      const now = new Date().toISOString()
+      const order = {
+        id: orderId, code: orderCode,
+        source: 'quote', quoteId: q.id, quoteCode: q.code,
+        items: q.items || [],
+        contact: { name: q.customerName, email: q.customerEmail, phone: q.customerPhone || null },
+        customerEmail: q.customerEmail, customerName: q.customerName,
+        totals: q.totals || {},
+        method: 'quote',
+        status: q.paymentStatus === 'paid' ? 'paid' : 'pending_payment',
+        paymentStatus: q.paymentStatus || 'unpaid',
+        notes: q.note || null,
+        adminNote: q.adminNote || null,
+        attachments: q.attachments || [],
+        createdAt: now,
+      }
+      await db.collection('orders').insertOne(order)
+      await db.collection('quotes').updateOne({ id: q.id }, {
+        $set: { convertedOrderId: orderId, convertedOrderCode: orderCode, status: 'accepted' },
+        $push: { activity: { at: now, kind: 'converted', by: 'admin', text: `Converted to order ${orderCode}` } }
+      })
+      return handleCORS(NextResponse.json({ ok: true, orderId, orderCode }))
+    }
+
+    // Change quote status (with optional customer email notification)
+    const quoteStatusMatch = route.match(/^\/admin\/quotes\/([\w-]+)\/status$/)
+    if (quoteStatusMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const qid = quoteStatusMatch[1]
+      const q = await db.collection('quotes').findOne({ id: qid })
+      if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      const { status, paymentStatus, notifyCustomer = false, message } = await request.json()
+      const now = new Date().toISOString()
+      const $set = { updatedAt: now }
+      if (status)         $set.status = status
+      if (paymentStatus)  $set.paymentStatus = paymentStatus
+      await db.collection('quotes').updateOne({ id: qid }, {
+        $set,
+        $push: { activity: { at: now, kind: 'status_change', by: 'admin', text: `${status ? 'Status → '+status : ''}${status && paymentStatus ? ' · ' : ''}${paymentStatus ? 'Payment → '+paymentStatus : ''}${message ? ' · '+message : ''}` } }
+      })
+      // Optional customer email
+      if (notifyCustomer) {
+        try {
+          const bodyHtml = `
+            <p style="font-size:16px;margin:0 0 12px 0;">Hi ${String(q.customerName||'').split(' ')[0] || 'there'},</p>
+            <p style="margin:0 0 12px 0;">Your quote <b>${q.code}</b> has an update.</p>
+            <table style="width:100%;font-size:14px;margin:12px 0;">
+              ${status         ? `<tr><td><b>Status:</b></td><td>${String(status).replace(/_/g,' ')}</td></tr>` : ''}
+              ${paymentStatus  ? `<tr><td><b>Payment:</b></td><td>${paymentStatus}</td></tr>` : ''}
+              <tr><td><b>Total:</b></td><td>$${Number(q.totals?.total || 0).toFixed(2)}</td></tr>
+            </table>
+            ${message ? `<div style="padding:12px 14px;border-left:3px solid #A52443;background:#fff7f0;border-radius:0 8px 8px 0;font-size:14px;color:#4a4a4a;">${String(message).replace(/[<>]/g,'')}</div>` : ''}
+            <p style="margin:20px 0 0 0;color:#666;font-size:13px;">Reply to this email if you have any questions.</p>
+          `
+          const html = wrapHtmlEmail({ subject: `Update on your quote · ${q.code}`, bodyHtml, previewText: `Quote ${q.code} updated` })
+          await sendEmail({ to: q.customerEmail, subject: `Update on your quote · ${q.code}`, html })
+          await db.collection('quotes').updateOne({ id: qid }, { $push: { activity: { at: new Date().toISOString(), kind: 'email_sent', by: 'system', text: 'Customer notified of status change' } } })
+        } catch {}
+      }
+      // Admin notification for accept/decline/paid
+      if (status === 'accepted' || status === 'declined' || paymentStatus === 'paid') {
+        try {
+          const label = paymentStatus === 'paid' ? 'PAID' : status.toUpperCase()
+          const emoji = label === 'PAID' ? '💵' : label === 'ACCEPTED' ? '✅' : '❌'
+          const html = wrapHtmlEmail({
+            subject: `[Nomadz] Quote ${label} · ${q.code}`,
+            bodyHtml: `<p style="font-size:16px;">${emoji} Quote <b>${q.code}</b> is now <b>${label}</b>.</p>
+              <table style="width:100%;font-size:14px;margin-top:10px;">
+                <tr><td><b>Customer:</b></td><td>${q.customerName} · ${q.customerEmail}</td></tr>
+                <tr><td><b>Total:</b></td><td>$${Number(q.totals?.total || 0).toFixed(2)}</td></tr>
+              </table>
+              <div style="margin-top:14px;"><a href="${process.env.NEXT_PUBLIC_BASE_URL}/admin/quotes" style="display:inline-block;padding:10px 20px;background:linear-gradient(135deg,#7A1028,#A52443);color:#fff;text-decoration:none;font-weight:700;border-radius:999px;font-size:13px;">Open quote →</a></div>`,
+            previewText: `${q.code} ${label}`,
+          })
+          await sendEmail({ to: 'ashley@nomadzgear.com', subject: `[Nomadz] Quote ${label} · ${q.code}`, html })
+        } catch {}
+      }
+      const fresh = await db.collection('quotes').findOne({ id: qid })
+      return handleCORS(NextResponse.json({ ok: true, quote: { ...fresh, _id: undefined } }))
+    }
+
+    // Delete a quote (admin only)
+    if (quotePatchMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('quotes').deleteOne({ id: quotePatchMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
     }
 
     if (route === '/admin/quotes' && method === 'GET') {

@@ -234,11 +234,11 @@ html[data-theme="purple"] .from-\[\#A52443\]   { --tw-gradient-from: #6D3BFF var
 html[data-theme="purple"] .to-\[\#A52443\]     { --tw-gradient-to: #6D3BFF var(--tw-gradient-to-position) !important; }
 html[data-theme="purple"] .via-\[\#A52443\]    { --tw-gradient-via: #6D3BFF var(--tw-gradient-via-position) !important; }
 
-html[data-theme="purple"] .bg-\[\#7A1028\]     { background-color: #4A20B8 !important; }
-html[data-theme="purple"] .text-\[\#7A1028\]   { color: #4A20B8 !important; }
-html[data-theme="purple"] .border-\[\#7A1028\] { border-color: #4A20B8 !important; }
-html[data-theme="purple"] .from-\[\#7A1028\]   { --tw-gradient-from: #4A20B8 var(--tw-gradient-from-position) !important; }
-html[data-theme="purple"] .to-\[\#7A1028\]     { --tw-gradient-to: #4A20B8 var(--tw-gradient-to-position) !important; }
+html[data-theme="purple"] .bg-\[\#7A1028\]     { background-color: #6D3BFF !important; }
+html[data-theme="purple"] .text-\[\#7A1028\]   { color: #B69BFF !important; }
+html[data-theme="purple"] .border-\[\#7A1028\] { border-color: #8F6BFF !important; }
+html[data-theme="purple"] .from-\[\#7A1028\]   { --tw-gradient-from: #6D3BFF var(--tw-gradient-from-position) !important; }
+html[data-theme="purple"] .to-\[\#7A1028\]     { --tw-gradient-to: #6D3BFF var(--tw-gradient-to-position) !important; }
 
 /* Common opacity variants (Tailwind escape → /10, /15, /20, /25, /30, /40, /50, /60) */
 html[data-theme="purple"] .bg-\[\#A52443\]\/10  { background-color: rgb(109 59 255 / 0.10) !important; }
@@ -255,6 +255,17 @@ html[data-theme="purple"] .bg-\[\#7A1028\]\/20  { background-color: rgb(74 32 18
 html[data-theme="purple"] .bg-\[\#7A1028\]\/25  { background-color: rgb(74 32 184 / 0.25) !important; }
 html[data-theme="purple"] .bg-\[\#7A1028\]\/30  { background-color: rgb(74 32 184 / 0.30) !important; }
 html[data-theme="purple"] .border-\[\#7A1028\]\/40 { border-color: rgb(74 32 184 / 0.40) !important; }
+
+/* Text selection — keep readable in both themes */
+::selection { background: rgba(165,36,67,0.55); color: #fff; }
+html[data-theme="purple"] ::selection { background: rgba(143,107,255,0.60); color: #fff; }
+
+/* Purple theme — accessibility polish for common low-contrast spots.
+   These target places where a dark maroon accent turns into a barely-visible dark purple. */
+html[data-theme="purple"] .text-\[\#7A1028\]\/40 { color: #B69BFF !important; opacity: 0.75; }
+html[data-theme="purple"] .text-white\/40 { color: rgba(255,255,255,0.55) !important; }
+html[data-theme="purple"] .text-white\/50 { color: rgba(255,255,255,0.62) !important; }
+html[data-theme="purple"] .text-black    { color: #fff !important; } /* prevent hardcoded black-on-purple */
 
 /* Smooth transition when toggling themes */
 html { transition: background-color 0.4s ease, color 0.4s ease; }
