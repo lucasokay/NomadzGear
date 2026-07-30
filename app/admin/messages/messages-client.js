@@ -358,6 +358,12 @@ function ThreadDetail({ email, onBack }) {
   const [feedback, setFeedback] = useState(null)
   const [attachments, setAttachments] = useState([])
   const [uploading, setUploading] = useState(false)
+  const [showLogReply, setShowLogReply] = useState(false)
+  const [inSubject, setInSubject] = useState('')
+  const [inBody, setInBody] = useState('')
+  const [inReceivedAt, setInReceivedAt] = useState('')
+  const [loggingIn, setLoggingIn] = useState(false)
+  const [showInboundInfo, setShowInboundInfo] = useState(true)
 
   const load = async () => {
     setLoading(true)
@@ -392,10 +398,32 @@ function ThreadDetail({ email, onBack }) {
       const j = await r.json()
       if (!r.ok) throw new Error(j.error || 'Failed')
       setSubject(''); setBody(''); setAttachments([])
-      setFeedback({ type: 'ok', text: j.deliveryStatus === 'sent' ? 'Reply sent!' : 'Saved (email delivery failed)' })
+      setFeedback({
+        type: j.deliveryStatus === 'sent' ? 'ok' : 'warn',
+        text: j.deliveryStatus === 'sent'
+          ? `Email delivered to ${email} — thread updated ✓`
+          : `Saved to thread, but SMTP delivery failed: ${j.message?.deliveryError || 'unknown error'}`,
+      })
       await load()
     } catch (e) { setFeedback({ type: 'error', text: e.message }) }
     setSending(false)
+  }
+
+  const logInboundReply = async () => {
+    if (!inBody.trim()) { setFeedback({ type: 'error', text: 'Paste the customer\'s reply first' }); return }
+    setLoggingIn(true); setFeedback(null)
+    try {
+      const r = await fetch(`/api/admin/threads/${encodeURIComponent(email)}/log-inbound`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subject: inSubject || 'Customer reply', body: inBody, receivedAt: inReceivedAt || null }),
+      })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      setInSubject(''); setInBody(''); setInReceivedAt(''); setShowLogReply(false)
+      setFeedback({ type: 'ok', text: 'Customer reply logged to thread ✓' })
+      await load()
+    } catch (e) { setFeedback({ type: 'error', text: e.message }) }
+    setLoggingIn(false)
   }
 
   return (
@@ -420,13 +448,41 @@ function ThreadDetail({ email, onBack }) {
       ) : (
         <div className="grid md:grid-cols-[1fr_260px] gap-0">
           {/* Messages */}
-          <div className="p-4 space-y-3 max-h-[560px] overflow-y-auto">
+          <div className="p-4 space-y-3 max-h-[620px] overflow-y-auto">
+            {/* Persistent delivery banner */}
+            {feedback && (
+              <div className={`px-3 py-2.5 rounded-xl border flex items-start justify-between gap-2 ${
+                feedback.type === 'ok'    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200' :
+                feedback.type === 'warn'  ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' :
+                                             'bg-red-500/15 border-red-500/40 text-red-200'
+              }`}>
+                <div className="text-xs font-medium flex-1">
+                  {feedback.type === 'ok'   && <><Check className="w-3.5 h-3.5 inline mr-1"/>{feedback.text}</>}
+                  {feedback.type === 'warn' && <><AlertCircle className="w-3.5 h-3.5 inline mr-1"/>{feedback.text}</>}
+                  {feedback.type === 'error'&& <><X className="w-3.5 h-3.5 inline mr-1"/>{feedback.text}</>}
+                </div>
+                <button onClick={()=>setFeedback(null)} className="opacity-60 hover:opacity-100"><X className="w-3.5 h-3.5"/></button>
+              </div>
+            )}
+
+            {/* One-time info about inbound replies */}
+            {showInboundInfo && (
+              <div className="px-3 py-2.5 rounded-xl border border-white/10 bg-white/[0.02] text-[11px] text-white/70 flex items-start gap-2">
+                <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#A52443]"/>
+                <div className="flex-1">
+                  <div className="font-semibold text-white text-xs mb-0.5">How replies work right now</div>
+                  <div>Your replies below <b>go straight to the customer via email</b> and stay saved here. When the customer replies, their email lands in <b>ashley@nomadzgear.com</b> — automatic pull-in requires SendGrid/Mailgun inbound parsing (say the word and I&apos;ll wire it up). Meanwhile, use <b>Log customer reply</b> to paste what they sent you so the whole conversation stays in one place.</div>
+                </div>
+                <button onClick={()=>setShowInboundInfo(false)} className="opacity-60 hover:opacity-100"><X className="w-3.5 h-3.5"/></button>
+              </div>
+            )}
+
             {data.messages.length === 0 ? (
               <div className="text-center text-white/40 text-sm py-8">No messages yet.</div>
             ) : data.messages.map(m => (
-              <div key={m.id} className={`p-3 rounded-xl ${m.direction === 'outbound' ? 'bg-[#7A1028]/15 border border-[#7A1028]/30 ml-6' : 'bg-white/[0.03] border border-white/10 mr-6'}`}>
+              <div key={m.id} className={`p-3 rounded-xl ${m.direction === 'outbound' ? 'bg-[#7A1028]/15 border border-[#7A1028]/30 ml-6' : 'bg-emerald-500/10 border border-emerald-500/30 mr-6'}`}>
                 <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-widest">
-                  <span className={m.direction === 'outbound' ? 'text-[#A52443] font-semibold' : 'text-white/60'}>{m.direction === 'outbound' ? 'You → ' + email : email + ' → You'}</span>
+                  <span className={m.direction === 'outbound' ? 'text-[#A52443] font-semibold' : 'text-emerald-300 font-semibold'}>{m.direction === 'outbound' ? 'You → ' + email : email + ' → You'}</span>
                   <span className="text-white/40">{new Date(m.sentAt).toLocaleString()}</span>
                 </div>
                 {m.subject && <div className="mt-1 font-semibold text-sm">{m.subject}</div>}
@@ -440,37 +496,65 @@ function ThreadDetail({ email, onBack }) {
                     ))}
                   </div>
                 )}
-                {m.deliveryStatus === 'failed' && <div className="mt-1 text-[10px] text-red-400">Delivery failed: {m.deliveryError}</div>}
+                <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[9px]">
+                  {m.direction === 'outbound' && m.deliveryStatus === 'sent'   && <span className="text-emerald-300"><Check className="w-2.5 h-2.5 inline"/> Delivered</span>}
+                  {m.direction === 'outbound' && m.deliveryStatus === 'failed' && <span className="text-red-400">Delivery failed{m.deliveryError ? `: ${m.deliveryError}` : ''}</span>}
+                  {m.direction === 'inbound'  && m.source === 'manual_log'     && <span className="text-white/40 italic">Manually logged</span>}
+                  {m.fromLog && <span className="text-white/40 italic">From blast history</span>}
+                </div>
               </div>
             ))}
 
             {/* Reply composer */}
             <div className="mt-4 pt-3 border-t border-white/5 space-y-2">
-              <div className="text-[10px] uppercase tracking-widest text-white/50">Reply to {email}</div>
-              <input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Subject" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
-              <textarea rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder="Write your message…" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
-              {/* Attachments */}
-              <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-1.5 text-xs text-white/70 hover:text-white cursor-pointer">
-                  {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Paperclip className="w-3.5 h-3.5"/>}
-                  <span>{uploading ? 'Uploading…' : 'Attach image / file'}</span>
-                  <input type="file" multiple accept="image/*,application/pdf,image/svg+xml" className="hidden" disabled={uploading} onChange={e=>{ uploadFiles(Array.from(e.target.files||[])); e.target.value='' }}/>
-                </label>
-                {attachments.length > 0 && (
-                  <div className="flex flex-wrap gap-1 justify-end">
-                    {attachments.map((a, i) => (
-                      <span key={i} className="inline-flex items-center gap-1 text-[10px] bg-white/5 border border-white/10 rounded px-2 py-0.5">
-                        <Paperclip className="w-2.5 h-2.5 text-[#A52443]"/>{a.filename.length > 20 ? a.filename.slice(0, 18)+'…' : a.filename}
-                        <button onClick={()=>setAttachments(prev => prev.filter((_, idx) => idx !== i))}><X className="w-2.5 h-2.5"/></button>
-                      </span>
-                    ))}
-                  </div>
-                )}
+              <div className="flex items-center justify-between">
+                <div className="text-[10px] uppercase tracking-widest text-white/50">Reply to {email}</div>
+                <button onClick={()=>setShowLogReply(v => !v)} className="text-[10px] text-[#A52443] hover:underline inline-flex items-center gap-1">
+                  <Inbox className="w-3 h-3"/>{showLogReply ? 'Cancel' : 'Log customer reply'}
+                </button>
               </div>
-              {feedback && <div className={`text-xs ${feedback.type==='ok'?'text-teal-300':'text-red-400'}`}>{feedback.text}</div>}
-              <button onClick={send} disabled={sending || uploading} className="nz-orange-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5">
-                {sending ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Sending…</> : <><Send className="w-3.5 h-3.5"/>Send reply</>}
-              </button>
+
+              {showLogReply ? (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
+                  <div className="text-[10px] text-emerald-300 uppercase tracking-widest font-semibold">Paste the customer&apos;s reply from your inbox</div>
+                  <input value={inSubject} onChange={e=>setInSubject(e.target.value)} placeholder="Subject (optional)" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-emerald-400"/>
+                  <textarea rows={4} value={inBody} onChange={e=>setInBody(e.target.value)} placeholder="Copy/paste what the customer said…" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-emerald-400"/>
+                  <div className="flex items-center gap-2">
+                    <label className="text-[10px] uppercase tracking-widest text-white/50">Received at</label>
+                    <input type="datetime-local" value={inReceivedAt} onChange={e=>setInReceivedAt(e.target.value)} className="bg-white/5 border border-white/10 rounded-lg px-2 py-1 text-xs outline-none focus:border-emerald-400"/>
+                    <span className="text-[9px] text-white/40">leave blank = now</span>
+                  </div>
+                  <button onClick={logInboundReply} disabled={loggingIn} className="px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5 bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50">
+                    {loggingIn ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Saving…</> : <><Check className="w-3.5 h-3.5"/>Log this reply</>}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Subject" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+                  <textarea rows={4} value={body} onChange={e=>setBody(e.target.value)} placeholder="Write your message… (will be emailed to the customer + saved here)" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+                  {/* Attachments */}
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-white/70 hover:text-white cursor-pointer">
+                      {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Paperclip className="w-3.5 h-3.5"/>}
+                      <span>{uploading ? 'Uploading…' : 'Attach image / file'}</span>
+                      <input type="file" multiple accept="image/*,application/pdf,image/svg+xml" className="hidden" disabled={uploading} onChange={e=>{ uploadFiles(Array.from(e.target.files||[])); e.target.value='' }}/>
+                    </label>
+                    {attachments.length > 0 && (
+                      <div className="flex flex-wrap gap-1 justify-end">
+                        {attachments.map((a, i) => (
+                          <span key={i} className="inline-flex items-center gap-1 text-[10px] bg-white/5 border border-white/10 rounded px-2 py-0.5">
+                            <Paperclip className="w-2.5 h-2.5 text-[#A52443]"/>{a.filename.length > 20 ? a.filename.slice(0, 18)+'…' : a.filename}
+                            <button onClick={()=>setAttachments(prev => prev.filter((_, idx) => idx !== i))}><X className="w-2.5 h-2.5"/></button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <button onClick={send} disabled={sending || uploading} className="nz-orange-btn px-4 py-2 rounded-full text-xs inline-flex items-center gap-1.5">
+                    {sending ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Sending…</> : <><Send className="w-3.5 h-3.5"/>Send reply to {email}</>}
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

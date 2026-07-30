@@ -1806,6 +1806,31 @@ Rules:
       return handleCORS(NextResponse.json({ ok: true }))
     }
 
+    // Log a customer reply manually — Ashley copies text from her Hostinger inbox and pastes it here
+    const threadLogInMatch = route.match(/^\/admin\/threads\/([^/]+)\/log-inbound$/)
+    if (threadLogInMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const email = decodeURIComponent(threadLogInMatch[1]).toLowerCase()
+      const { subject, body, receivedAt, attachments = [] } = await request.json()
+      if (!body || !body.trim()) return handleCORS(NextResponse.json({ error: 'body is required' }, { status: 400 }))
+      const entry = {
+        id: uuidv4(),
+        threadEmail: email,
+        direction: 'inbound',
+        subject: subject || 'Customer reply',
+        body,
+        html: null,
+        attachments,
+        sentAt: receivedAt ? new Date(receivedAt).toISOString() : new Date().toISOString(),
+        by: 'customer',
+        channel: 'email',
+        source: 'manual_log',
+        read: false,
+      }
+      await db.collection('email_messages').insertOne(entry)
+      return handleCORS(NextResponse.json({ ok: true, message: { ...entry, _id: undefined } }))
+    }
+
     // Customer: fetch their in-app notifications
     if (route === '/notifications' && method === 'GET') {
       const u = getCustomer()
