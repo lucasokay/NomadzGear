@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { motion } from 'framer-motion'
 import { Heart, MapPin, Printer, Star, Truck, Sparkles, ArrowRight, Coffee } from 'lucide-react'
 
-const ASHLEY_PHOTO = 'https://customer-assets-jt897jd0.emergentagent.net/job_gear-studio-3/artifacts/vvs9mmzf_Ashley.jpeg'
+const ASHLEY_PHOTO = '/ashley.jpeg'
 
 const FEATURES = [
   { icon: Heart,    title: 'Mom Owned',       desc: 'A small business run with love' },
