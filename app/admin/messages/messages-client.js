@@ -281,6 +281,8 @@ function ThreadsInbox({ initialEmail, clearInitial }) {
   const [q, setQ] = useState('')
   const [openEmail, setOpenEmail] = useState(initialEmail || null)
   const [filterUnread, setFilterUnread] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [syncMsg, setSyncMsg] = useState(null)
 
   useEffect(() => { if (initialEmail) { setOpenEmail(initialEmail); clearInitial && clearInitial() } }, [initialEmail])
 
@@ -290,7 +292,20 @@ function ThreadsInbox({ initialEmail, clearInitial }) {
     if (r.ok) { const j = await r.json(); setThreads(j.threads || []) }
     setLoading(false)
   }
-  useEffect(() => { load() }, [])
+  useEffect(() => { load(); syncInbox() }, [])
+
+  const syncInbox = async () => {
+    setSyncing(true); setSyncMsg(null)
+    try {
+      const r = await fetch('/api/admin/threads/sync-inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Sync failed')
+      setSyncMsg({ ok: true, text: j.imported > 0 ? `Pulled ${j.imported} new email${j.imported!==1?'s':''} from Hostinger inbox ✓` : 'Inbox is up to date — no new replies yet' })
+      await load()
+    } catch (e) { setSyncMsg({ ok: false, text: `Sync failed: ${e.message}` }) }
+    setSyncing(false)
+    setTimeout(()=>setSyncMsg(null), 6000)
+  }
 
   const filtered = useMemo(() => threads.filter(t => {
     if (filterUnread && !t.unread) return false
@@ -311,8 +326,17 @@ function ThreadsInbox({ initialEmail, clearInitial }) {
         <label className="inline-flex items-center gap-2 text-xs text-white/70 cursor-pointer">
           <input type="checkbox" checked={filterUnread} onChange={e=>setFilterUnread(e.target.checked)} className="accent-[#7A1028]"/>Unread only
         </label>
+        <button onClick={syncInbox} disabled={syncing} className="nz-ghost-btn px-3 py-1.5 rounded-full text-xs inline-flex items-center gap-1.5 disabled:opacity-50">
+          {syncing ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Syncing…</> : <><Inbox className="w-3.5 h-3.5"/>Sync Hostinger inbox</>}
+        </button>
         <div className="text-xs text-white/50">{filtered.length} of {threads.length}</div>
       </div>
+      {syncMsg && (
+        <div className={`px-4 py-2 text-xs border-b border-white/5 ${syncMsg.ok ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300'}`}>
+          {syncMsg.ok ? <Check className="w-3 h-3 inline mr-1"/> : <AlertCircle className="w-3 h-3 inline mr-1"/>}
+          {syncMsg.text}
+        </div>
+      )}
       {loading ? (
         <div className="p-8 text-center text-white/50 text-sm"><Loader2 className="w-4 h-4 animate-spin inline mr-2"/>Loading…</div>
       ) : filtered.length === 0 ? (
@@ -470,8 +494,8 @@ function ThreadDetail({ email, onBack }) {
               <div className="px-3 py-2.5 rounded-xl border border-white/10 bg-white/[0.02] text-[11px] text-white/70 flex items-start gap-2">
                 <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#A52443]"/>
                 <div className="flex-1">
-                  <div className="font-semibold text-white text-xs mb-0.5">How replies work right now</div>
-                  <div>Your replies below <b>go straight to the customer via email</b> and stay saved here. When the customer replies, their email lands in <b>ashley@nomadzgear.com</b> — automatic pull-in requires SendGrid/Mailgun inbound parsing (say the word and I&apos;ll wire it up). Meanwhile, use <b>Log customer reply</b> to paste what they sent you so the whole conversation stays in one place.</div>
+                  <div className="font-semibold text-white text-xs mb-0.5">Two-way messaging via Hostinger</div>
+                  <div>Your replies go out via SMTP (with delivery status shown on each message). Customer replies arriving at <b>ashley@nomadzgear.com</b> are pulled in via IMAP — click <b>Sync Hostinger inbox</b> from the thread list any time to refresh. Everything is stored here permanently.</div>
                 </div>
                 <button onClick={()=>setShowInboundInfo(false)} className="opacity-60 hover:opacity-100"><X className="w-3.5 h-3.5"/></button>
               </div>

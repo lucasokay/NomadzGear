@@ -8,6 +8,7 @@ import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
 import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml, sendOrderConfirmationEmail, sendOrderStatusEmail } from '@/lib/mailer'
+import { fetchNewInboxEmails } from '@/lib/imap-poller'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 import { v2 as cloudinary } from 'cloudinary'
@@ -1708,7 +1709,10 @@ Rules:
     }
 
     const threadDetailMatch = route.match(/^\/admin\/threads\/([^/]+)$/)
-    if (threadDetailMatch && method === 'GET') {
+    // Guard: `sync-inbox` and other reserved actions must not be treated as an email
+    const RESERVED_THREAD_ACTIONS = ['sync-inbox']
+    const isReservedThreadAction = threadDetailMatch && RESERVED_THREAD_ACTIONS.includes(threadDetailMatch[1])
+    if (threadDetailMatch && !isReservedThreadAction && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const email = decodeURIComponent(threadDetailMatch[1]).toLowerCase()
       const [emsgs, mlogs, cust, quotes, orders] = await Promise.all([
@@ -1763,7 +1767,7 @@ Rules:
       }))
     }
 
-    if (threadDetailMatch && method === 'POST') {
+    if (threadDetailMatch && !isReservedThreadAction && method === 'POST') {
       // Reply in-thread — sends an outbound email + logs it
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const email = decodeURIComponent(threadDetailMatch[1]).toLowerCase()
@@ -1794,7 +1798,7 @@ Rules:
       return handleCORS(NextResponse.json({ ok: true, message: { ...entry, _id: undefined }, deliveryStatus: entry.deliveryStatus }))
     }
 
-    if (threadDetailMatch && method === 'PATCH') {
+    if (threadDetailMatch && !isReservedThreadAction && method === 'PATCH') {
       // Toggle read/archive status on the whole thread
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const email = decodeURIComponent(threadDetailMatch[1]).toLowerCase()
@@ -1804,6 +1808,59 @@ Rules:
       if (unread != null) $set.read = !unread
       await db.collection('email_messages').updateMany({ threadEmail: email }, { $set })
       return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Sync new customer replies from Hostinger IMAP inbox
+    if (route === '/admin/threads/sync-inbox' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      // Persistent cursor so we only import new mail on each poll
+      const cursorDoc = await db.collection('kv').findOne({ key: 'imap_inbox_cursor' })
+      const sinceUid = cursorDoc?.value?.uid || 0
+      const res = await fetchNewInboxEmails({ sinceUid, limit: 100 })
+      if (!res.ok) return handleCORS(NextResponse.json({ error: res.error }, { status: 500 }))
+
+      let imported = 0, skipped = 0
+      for (const em of res.emails) {
+        // Dedupe on messageId within the same thread
+        if (em.messageId) {
+          const dup = await db.collection('email_messages').findOne({ 'imap.messageId': em.messageId })
+          if (dup) { skipped++; continue }
+        }
+        const entry = {
+          id: uuidv4(),
+          threadEmail: em.from,
+          direction: 'inbound',
+          subject: em.subject,
+          body: em.text || '',
+          html: em.html || null,
+          attachments: em.attachments || [],
+          sentAt: new Date(em.date).toISOString(),
+          by: 'customer',
+          channel: 'email',
+          source: 'imap_hostinger',
+          read: false,
+          imap: {
+            uid: em.uid,
+            messageId: em.messageId,
+            inReplyTo: em.inReplyTo,
+            references: em.references,
+            fromName: em.fromName,
+            to: em.to,
+          },
+        }
+        await db.collection('email_messages').insertOne(entry)
+        imported++
+      }
+
+      // Update cursor
+      if (res.latestUid && res.latestUid > sinceUid) {
+        await db.collection('kv').updateOne(
+          { key: 'imap_inbox_cursor' },
+          { $set: { key: 'imap_inbox_cursor', value: { uid: res.latestUid, at: new Date().toISOString() } } },
+          { upsert: true }
+        )
+      }
+      return handleCORS(NextResponse.json({ ok: true, imported, skipped, latestUid: res.latestUid, totalFound: res.emails.length }))
     }
 
     // Log a customer reply manually — Ashley copies text from her Hostinger inbox and pastes it here
