@@ -2037,8 +2037,20 @@ Rules:
       const finalEmail = (authed?.email || customerEmail || '').toLowerCase().trim() || null
       const finalName = authed?.name || customerName || null
 
-      // Load / create conversation
+      // Load / create conversation.
+      // Groups conversations by customer email — if the same person submits the contact
+      // form again (fresh browser session / different device), reuse their existing
+      // conversation instead of piling up disconnected threads in the admin inbox.
       let convo = await db.collection('conversations').findOne({ sessionId })
+      if (!convo && finalEmail) {
+        // Prefer the customer&apos;s most recent conversation (any status).
+        const existing = await db.collection('conversations')
+          .find({ customerEmail: finalEmail })
+          .sort({ lastAt: -1, createdAt: -1 })
+          .limit(1)
+          .toArray()
+        if (existing.length > 0) convo = existing[0]
+      }
       if (!convo) {
         convo = {
           id: uuidv4(), sessionId, messages: [],
@@ -2054,8 +2066,11 @@ Rules:
         if (finalEmail && !convo.customerEmail) patch.customerEmail = finalEmail
         if (finalName && !convo.customerName) patch.customerName = finalName
         if (authed?.cid && !convo.customerId) patch.customerId = authed.cid
-        if (Object.keys(patch).length) await db.collection('conversations').updateOne({ sessionId }, { $set: patch })
+        if (Object.keys(patch).length) await db.collection('conversations').updateOne({ sessionId: convo.sessionId }, { $set: patch })
       }
+      // Always operate on the resolved sessionId — this way the browser can keep its own
+      // sid and we still write everything into the customer&apos;s canonical conversation.
+      const resolvedSid = convo.sessionId
 
       const userMsg = { role: 'user', content: message || '(image only)', image: image || null, ts: new Date().toISOString() }
       const history = (convo.messages || []).slice(-12).map(m => ({ role: m.role, content: m.content }))
@@ -2077,10 +2092,10 @@ Rules:
       }
       const botMsg = { role: 'assistant', content: reply, ts: new Date().toISOString(), aiError: aiError || undefined }
       await db.collection('conversations').updateOne(
-        { sessionId },
+        { sessionId: resolvedSid },
         { $push: { messages: { $each: [userMsg, botMsg] } }, $inc: { unreadForAdmin: 1 }, $set: { lastAt: new Date().toISOString() } }
       )
-      return handleCORS(NextResponse.json({ reply, aiError }))
+      return handleCORS(NextResponse.json({ reply, aiError, sessionId: resolvedSid }))
     }
 
     // Fetch conversation

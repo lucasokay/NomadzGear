@@ -16,8 +16,12 @@ export default function ContactPage() {
     try {
       const sessionId = (typeof window!=='undefined' && localStorage.getItem('nz_chat_session')) || `contact-${Date.now()}`
       const message = `[Contact Form · ${form.subject}]\nName: ${form.name}\nEmail: ${form.email}\nPhone: ${form.phone || '—'}\n\n${form.message}`
-      const r = await fetch('/api/chat', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ sessionId, message }) })
-      if (r.ok) { setSent(true); setForm({ name:'', email:'', phone:'', subject:'General', message:'' }) }
+      const r = await fetch('/api/chat', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ sessionId, message, customerEmail: form.email, customerName: form.name }) })
+      if (r.ok) {
+        // Backend may resolve to an existing conversation for this email — persist the resolved sid
+        try { const j = await r.json(); if (j.sessionId) localStorage.setItem('nz_chat_session', j.sessionId) } catch { /* ignore */ }
+        setSent(true); setForm({ name:'', email:'', phone:'', subject:'General', message:'' })
+      }
       else setErr('Could not send — try again or DM us on Instagram.')
     } catch { setErr('Network error') }
     setSending(false)

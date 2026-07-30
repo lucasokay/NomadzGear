@@ -7,7 +7,7 @@ const nextConfig = {
     ],
   },
   // Renamed from experimental.serverComponentsExternalPackages in Next 15
-  serverExternalPackages: ['mongodb'],
+  serverExternalPackages: ['mongodb', 'imapflow', 'mailparser', '@zone-eu/mailsplit'],
   webpack(config, { dev }) {
     if (dev) {
       // Reduce CPU/memory from file watching
