@@ -2,7 +2,8 @@ import { MongoClient } from 'mongodb'
 import { v4 as uuidv4 } from 'uuid'
 import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
-import { calcQuote, PRODUCTS, PRINT_SIZES } from '@/lib/pricing'
+import { calcQuote, PRODUCTS, PRINT_SIZES, computeProductPrice, mergePricing } from '@/lib/pricing'
+import { getPricingConfig, invalidatePricingCache } from '@/lib/pricing-config'
 import { priceTransfer, priceGangSheet } from '@/lib/transfers'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
@@ -164,12 +165,28 @@ async function handleRoute(request, { params }) {
     }
 
     if (route === '/products' && method === 'GET') {
-      return handleCORS(NextResponse.json({ products: PRODUCTS, printSizes: PRINT_SIZES }))
+      // Merge the live pricing config into the static catalog so the storefront always
+      // reflects the current admin-managed prices.
+      const cfg = await getPricingConfig(db).catch(() => null)
+      const merged = mergePricing(cfg || {})
+      return handleCORS(NextResponse.json({ products: merged, printSizes: PRINT_SIZES }))
+    }
+
+    // Public: current live pricing config (used by cart/checkout/studio to hydrate).
+    if (route === '/pricing' && method === 'GET') {
+      const cfg = await getPricingConfig(db).catch(() => ({}))
+      // Only expose active products publicly.
+      const publicCfg = {}
+      for (const [pid, c] of Object.entries(cfg)) {
+        if (c.status !== 'inactive') publicCfg[pid] = { basePrice: c.basePrice, includedDesigns: c.includedDesigns, additionalDesignFee: c.additionalDesignFee, status: c.status }
+      }
+      return handleCORS(NextResponse.json({ pricing: publicCfg }))
     }
 
     if (route === '/quote' && method === 'POST') {
       const body = await request.json()
-      const quote = calcQuote(body)
+      const cfg = await getPricingConfig(db).catch(() => null)
+      const quote = calcQuote({ ...body, config: cfg })
       if (quote.error) return handleCORS(NextResponse.json(quote, { status: 400 }))
       return handleCORS(NextResponse.json(quote))
     }
@@ -177,7 +194,8 @@ async function handleRoute(request, { params }) {
     // Save design / quote request
     if (route === '/designs' && method === 'POST') {
       const body = await request.json()
-      const quote = calcQuote(body.config || {})
+      const cfg = await getPricingConfig(db).catch(() => null)
+      const quote = calcQuote({ ...(body.config || {}), config: cfg })
       const doc = {
         id: uuidv4(),
         code: genQuoteCode(),
@@ -213,6 +231,9 @@ async function handleRoute(request, { params }) {
       const delivery = body.delivery || null
       if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
 
+      // Load fresh pricing config so backend NEVER trusts client-side unit prices.
+      const pricingCfg = await getPricingConfig(db).catch(() => null)
+
       // Recompute totals server-side
       let subtotal = 0, shipping = 0, allPickup = true
       const line_items = []
@@ -240,8 +261,21 @@ async function handleRoute(request, { params }) {
           })
           continue
         }
-        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: it.locations || 1, rush: it.rush, pickup: it.pickup })
+        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, designCount: it.designCount, locations: it.locations || 1, rush: it.rush, pickup: it.pickup, config: pricingCfg })
         if (q.error) return handleCORS(NextResponse.json({ error: q.error }, { status: 400 }))
+        // Snapshot the pricing breakdown onto the cart item so the order/quote row will
+        // preserve WHAT the customer actually paid — even if the admin changes pricing later.
+        it.priceBreakdown = {
+          basePrice: q.basePrice,
+          includedDesigns: q.includedDesigns,
+          additionalDesignFee: q.additionalDesignFee,
+          designCount: q.designCount,
+          extraDesigns: q.extraDesigns,
+          printSize: q.printSize,
+          printFee: q.printFee,
+          discountPct: q.discountPct,
+          unitPrice: q.unitPrice,
+        }
         subtotal += q.subtotal
         if (!it.pickup) { shipping += q.shipping; allPickup = false }
         line_items.push({
@@ -350,6 +384,8 @@ async function handleRoute(request, { params }) {
       if (!confirmationCode || !String(confirmationCode).trim()) return handleCORS(NextResponse.json({ error: 'Confirmation code required' }, { status: 400 }))
 
       let subtotal = 0, shipping = 0
+      // Load fresh pricing config so the backend NEVER trusts client-side unit prices.
+      const pricingCfg = await getPricingConfig(db).catch(() => null)
       for (const it of items) {
         if (it.productId === 'transfer' && it.transferMode === 'individual') {
           const p = priceTransfer(it.transferSizeId, it.quantity)
@@ -361,7 +397,12 @@ async function handleRoute(request, { params }) {
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
           subtotal += p.total; continue
         }
-        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, locations: it.locations || 1, rush: it.rush, pickup: it.pickup })
+        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, designCount: it.designCount, locations: it.locations || 1, rush: it.rush, pickup: it.pickup, config: pricingCfg })
+        it.priceBreakdown = {
+          basePrice: q.basePrice, includedDesigns: q.includedDesigns, additionalDesignFee: q.additionalDesignFee,
+          designCount: q.designCount, extraDesigns: q.extraDesigns, printSize: q.printSize, printFee: q.printFee,
+          discountPct: q.discountPct, unitPrice: q.unitPrice,
+        }
         subtotal += q.subtotal
         if (!it.pickup) shipping += q.shipping
       }
@@ -695,6 +736,87 @@ async function handleRoute(request, { params }) {
       return handleCORS(NextResponse.json({ orders: rows }))
     }
 
+    // ----- Admin: Product Pricing Management -----
+    // GET /api/admin/pricing → returns the FULL config (including inactive products)
+    if (route === '/admin/pricing' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const cfg = await getPricingConfig(db)
+      // Build a display-friendly rows array so the admin table can bind directly.
+      const rows = Object.entries(PRODUCTS).map(([pid, p]) => {
+        const c = cfg[pid] || {}
+        return {
+          productId: pid,
+          name: p.name,
+          basePrice: Number.isFinite(Number(c.basePrice)) ? Number(c.basePrice) : Number(p.basePrice),
+          includedDesigns: Number.isFinite(Number(c.includedDesigns)) ? Number(c.includedDesigns) : Number(p.includedDesigns ?? 1),
+          additionalDesignFee: Number.isFinite(Number(c.additionalDesignFee)) ? Number(c.additionalDesignFee) : Number(p.additionalDesignFee ?? p.extraLocationFee ?? 3),
+          status: c.status || 'active',
+          updatedAt: c.updatedAt || null,
+        }
+      })
+      return handleCORS(NextResponse.json({ pricing: rows }))
+    }
+
+    // PUT /api/admin/pricing/:productId → update one product's pricing config
+    const adminPricingMatch = route.match(/^\/admin\/pricing\/([\w-]+)$/)
+    if (adminPricingMatch && method === 'PUT') {
+      const admin = getAdminUser()
+      if (!admin) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const productId = adminPricingMatch[1]
+      if (!PRODUCTS[productId]) return handleCORS(NextResponse.json({ error: 'Unknown product' }, { status: 404 }))
+      const body = await request.json().catch(() => ({}))
+      // Validation
+      const upd = {}
+      if (body.basePrice !== undefined) {
+        const v = Number(body.basePrice)
+        if (!Number.isFinite(v) || v < 0) return handleCORS(NextResponse.json({ error: 'Base price must be 0 or greater.' }, { status: 400 }))
+        upd.basePrice = +v.toFixed(2)
+      }
+      if (body.includedDesigns !== undefined) {
+        const v = parseInt(body.includedDesigns)
+        if (!Number.isInteger(v) || v < 0) return handleCORS(NextResponse.json({ error: 'Included designs must be a whole number 0 or greater.' }, { status: 400 }))
+        upd.includedDesigns = v
+      }
+      if (body.additionalDesignFee !== undefined) {
+        const v = Number(body.additionalDesignFee)
+        if (!Number.isFinite(v) || v < 0) return handleCORS(NextResponse.json({ error: 'Additional design fee must be 0 or greater.' }, { status: 400 }))
+        upd.additionalDesignFee = +v.toFixed(2)
+      }
+      if (body.status !== undefined) {
+        if (!['active', 'inactive'].includes(body.status)) return handleCORS(NextResponse.json({ error: 'Status must be "active" or "inactive".' }, { status: 400 }))
+        upd.status = body.status
+      }
+      if (Object.keys(upd).length === 0) return handleCORS(NextResponse.json({ error: 'Nothing to update.' }, { status: 400 }))
+      upd.updatedAt = new Date().toISOString()
+      upd.updatedBy = admin?.username || 'admin'
+      await db.collection('product_pricing').updateOne(
+        { productId },
+        {
+          $set: upd,
+          $setOnInsert: { productId, name: PRODUCTS[productId].name, createdAt: new Date().toISOString() },
+        },
+        { upsert: true }
+      )
+      invalidatePricingCache()
+      // Return the fresh row so the UI can rebind without a second fetch.
+      const doc = await db.collection('product_pricing').findOne({ productId })
+      return handleCORS(NextResponse.json({
+        ok: true,
+        message: 'Product pricing updated successfully.',
+        product: {
+          productId,
+          name: doc?.name || PRODUCTS[productId].name,
+          basePrice: Number(doc?.basePrice),
+          includedDesigns: Number(doc?.includedDesigns),
+          additionalDesignFee: Number(doc?.additionalDesignFee),
+          status: doc?.status || 'active',
+          updatedAt: doc?.updatedAt,
+        },
+      }))
+    }
+
+
+
 
 
     // ----- Hoodie Waitlist (Coming Soon signup) -----
@@ -866,6 +988,8 @@ async function handleRoute(request, { params }) {
     if (route === '/custom-mockups' && method === 'POST') {
       const u = getCustomer()
       const body = await request.json()
+      const placement = ['front','back','front_back'].includes(body.placement) ? body.placement : 'front'
+      const designCount = placement === 'front_back' ? 2 : 1
       const doc = {
         id: uuidv4(),
         productId: String(body.productId || ''),
@@ -873,6 +997,8 @@ async function handleRoute(request, { params }) {
         quantity: Math.max(1, Math.min(500, parseInt(body.quantity) || 1)),
         note: String(body.note || ''),
         imageDataUrl: String(body.imageDataUrl || ''),
+        placement,
+        designCount,
         customerId: u?.cid || null,
         customerEmail: (u?.email || body.email || '').toLowerCase().trim() || null,
         customerName: (u?.name || body.name || '').trim() || null,
@@ -902,6 +1028,8 @@ async function handleRoute(request, { params }) {
       const upd = { updatedAt: new Date().toISOString() }
       if (body.status) upd.status = body.status // new | approved | rejected | paid | quote_sent | link_sent | converted
       if (body.quotedPrice !== undefined) upd.quotedPrice = Math.max(0, Number(body.quotedPrice))
+      if (body.designCount !== undefined) upd.designCount = Math.max(0, parseInt(body.designCount) || 0)
+      if (body.placement && ['front','back','front_back','both','multi'].includes(body.placement)) upd.placement = body.placement
       if (body.adminNotes !== undefined) upd.adminNotes = String(body.adminNotes || '')
       if (body.linkedQuoteId) upd.linkedQuoteId = String(body.linkedQuoteId)
       if (body.linkedQuoteCode) upd.linkedQuoteCode = String(body.linkedQuoteCode)

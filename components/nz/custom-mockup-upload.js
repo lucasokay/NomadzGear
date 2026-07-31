@@ -20,6 +20,12 @@ export default function CustomMockupUpload() {
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
+  // Design placement — determines the design count that flows into pricing.
+  //   'front'     → 1 design
+  //   'back'      → 1 design
+  //   'front_back'→ 2 designs
+  const [placement, setPlacement] = useState('front')
+  const designCount = placement === 'front_back' ? 2 : 1
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [feedback, setFeedback] = useState(null)
@@ -70,7 +76,7 @@ export default function CustomMockupUpload() {
       }
       const r = await fetch('/api/custom-mockups', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ productId, colorId, quantity, note, imageDataUrl: upJson.url, email: email || customer?.email, name: name || customer?.name, phone: phone || customer?.phone })
+        body: JSON.stringify({ productId, colorId, quantity, note, placement, designCount, imageDataUrl: upJson.url, email: email || customer?.email, name: name || customer?.name, phone: phone || customer?.phone })
       })
       const j = await r.json()
       if (r.ok) {
@@ -145,6 +151,31 @@ export default function CustomMockupUpload() {
           <input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email *" className="bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
         </div>
       )}
+      {/* Design placement — drives the design count that flows into the price */}
+      <div className="mb-2">
+        <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Design placement · counts toward price</div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {[
+            { id: 'front',      label: 'Front',      count: 1 },
+            { id: 'back',       label: 'Back',       count: 1 },
+            { id: 'front_back', label: 'Front + Back', count: 2 },
+          ].map(opt => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setPlacement(opt.id)}
+              className={`px-2 py-1.5 rounded-lg text-[11px] border transition ${
+                placement === opt.id
+                  ? 'border-[#A52443] bg-[#7A1028]/25 text-white font-semibold'
+                  : 'border-white/10 bg-white/5 text-white/70 hover:border-white/30'
+              }`}
+            >
+              {opt.label}
+              <div className="text-[9px] text-white/50">{opt.count} design{opt.count > 1 ? 's' : ''}</div>
+            </button>
+          ))}
+        </div>
+      </div>
       {/* Phone is ALWAYS required — even for logged-in customers whose profile may not have one on file */}
       <input required type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="Phone number * (for order updates)" className="w-full mb-2 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
       <textarea value={note} onChange={e=>setNote(e.target.value)} placeholder="Notes: size, placement, deadline…" rows={2} className="w-full mb-3 bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>

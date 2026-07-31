@@ -1,13 +1,14 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell, Shirt, FileText } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell, Shirt, FileText, DollarSign } from 'lucide-react'
 import { useState } from 'react'
 
 const LINKS = [
   { href: '/admin/dashboard',       label: 'Dashboard',           icon: LayoutDashboard },
   { href: '/admin/orders',          label: 'Orders',              icon: ShoppingCart },
   { href: '/admin/manage-products', label: 'Manage Products',     icon: Shirt },
+  { href: '/admin/pricing',         label: 'Product Pricing',     icon: DollarSign },
   { href: '/admin/custom-mockups',  label: 'Custom Mockups',      icon: Palette },
   { href: '/admin/customers',       label: 'Customers',           icon: Users },
   { href: '/admin/marketing',       label: 'Marketing',           icon: Tag },

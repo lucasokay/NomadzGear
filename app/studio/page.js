@@ -151,9 +151,22 @@ export default function StudioPage() {
     if (!p.printLocations.includes(location)) setLocation(p.printLocations[0])
   }, [productId]) // eslint-disable-line
 
+  // Fetch live pricing config so admin-updated prices show immediately in Studio.
+  const [livePricing, setLivePricing] = useState(null)
+  useEffect(() => {
+    fetch('/api/pricing', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : { pricing: null })
+      .then(j => setLivePricing(j.pricing || null))
+      .catch(() => {})
+  }, [])
+
   const color = product.colors.find(c => c.id === colorId) || product.colors[0]
   const layout = MOCKUP_LAYOUT[productId]
-  const quote = useMemo(() => calcQuote({ productId, quantity, printSizeId: printSize, locations, rush, pickup }), [productId, quantity, printSize, locations, rush, pickup])
+  // Use designCount instead of legacy "locations" so the pricing follows the new admin-managed rules.
+  const quote = useMemo(
+    () => calcQuote({ productId, quantity, printSizeId: printSize, designCount: totalDesignCount, locations, rush, pickup, config: livePricing }),
+    [productId, quantity, printSize, totalDesignCount, locations, rush, pickup, livePricing]
+  )
 
   const fileRef = useRef(null)
   const onFile = (file) => {
@@ -556,7 +569,11 @@ export default function StudioPage() {
 
       const cartItem = {
         productId, productName: product.name, colorId, colorHex: color.hex, colorName: color.name,
-        size, location, printSize, quantity, rush, pickup, locations, quote,
+        size, location, printSize, quantity, rush, pickup, locations,
+        // designCount is the authoritative field for the new pricing model — send it to
+        // the backend so pricing snapshots line up with what the customer saw in the Studio.
+        designCount: totalDesignCount,
+        quote,
         mockupMethod: socialMediaOrder ? 'social' : (hasStudioWork && hasUpload ? 'both' : (hasUpload ? 'upload' : 'studio')),
         socialMediaOrder,
         layers: bundle.compressedFront,
@@ -897,18 +914,18 @@ export default function StudioPage() {
               <div className="mt-3 pt-3 border-t border-white/5">
                 <div className="text-[10px] uppercase tracking-widest text-white/40 mb-2 inline-flex items-center gap-1.5"><Layers className="w-3 h-3 text-[#A52443]"/>Design counter</div>
                 <div className="grid grid-cols-2 gap-y-1 gap-x-3 text-[11px]">
-                  <div className="text-white/60">Total designs</div><div className="text-right font-semibold text-white">{totalDesignCount || 1}</div>
-                  <div className="text-white/60">Included</div><div className="text-right text-white/70">1 (in base)</div>
-                  <div className="text-white/60">Extra designs</div><div className="text-right text-white/70">{Math.max(0, (totalDesignCount || 1) - 1)}</div>
-                  <div className="text-white/60">Additional cost</div><div className="text-right text-[#A52443] font-semibold">+${(Math.max(0, (totalDesignCount || 1) - 1) * (product.extraLocationFee ?? 3)).toFixed(2)}</div>
+                  <div className="text-white/60">Total designs</div><div className="text-right font-semibold text-white">{quote.designCount || 0}</div>
+                  <div className="text-white/60">Included in base</div><div className="text-right text-white/70">{quote.includedDesigns}</div>
+                  <div className="text-white/60">Extra designs</div><div className="text-right text-white/70">{quote.extraDesigns}</div>
+                  <div className="text-white/60">Additional cost</div><div className="text-right text-[#A52443] font-semibold">+${(quote.extraDesigns * quote.additionalDesignFee).toFixed(2)}</div>
                   <div className="text-white/85 pt-1 border-t border-white/5 col-span-2 flex items-center justify-between"><span className="uppercase tracking-widest text-[10px] text-white/60">Updated total</span><span className="text-sm font-semibold nz-orange-text">${quote.total.toFixed(2)}</span></div>
                 </div>
               </div>
               {/* Price breakdown */}
               <div className="mt-3 pt-3 border-t border-white/5 text-[11px] text-white/50 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
-                <div>Base ({product.name.split(' ').slice(-1)[0]})</div><div className="text-right">${quote.basePrice.toFixed(2)}</div>
+                <div>{product.name} base — includes {quote.includedDesigns} design{quote.includedDesigns === 1 ? '' : 's'}</div><div className="text-right">${quote.basePrice.toFixed(2)}</div>
                 {quote.printFee > 0 && (<><div>{quote.printSize.split(' (')[0]} print size</div><div className="text-right">+${quote.printFee.toFixed(2)}</div></>)}
-                {quote.locFee > 0 && (<><div>{locations - 1} extra design{locations > 2 ? 's' : ''} × ${product.extraLocationFee ?? 3}</div><div className="text-right">+${quote.locFee.toFixed(2)}</div></>)}
+                {quote.extraDesigns > 0 && (<><div>{quote.extraDesigns} additional design{quote.extraDesigns === 1 ? '' : 's'} × ${quote.additionalDesignFee.toFixed(2)}</div><div className="text-right">+${(quote.extraDesigns * quote.additionalDesignFee).toFixed(2)}</div></>)}
                 {rush && (<><div>Rush upcharge</div><div className="text-right">×1.30</div></>)}
                 {quote.discountPct > 0 && (<><div>Quantity discount</div><div className="text-right text-[#A52443]">−{Math.round(quote.discountPct*100)}%</div></>)}
               </div>
