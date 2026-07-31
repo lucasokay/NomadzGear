@@ -773,9 +773,9 @@ async function handleRoute(request, { params }) {
         upd.basePrice = +v.toFixed(2)
       }
       if (body.includedDesigns !== undefined) {
-        const v = parseInt(body.includedDesigns)
-        if (!Number.isInteger(v) || v < 0) return handleCORS(NextResponse.json({ error: 'Included designs must be a whole number 0 or greater.' }, { status: 400 }))
-        upd.includedDesigns = v
+        const raw = Number(body.includedDesigns)
+        if (!Number.isFinite(raw) || raw < 0 || !Number.isInteger(raw)) return handleCORS(NextResponse.json({ error: 'Included designs must be a whole number 0 or greater.' }, { status: 400 }))
+        upd.includedDesigns = raw
       }
       if (body.additionalDesignFee !== undefined) {
         const v = Number(body.additionalDesignFee)
