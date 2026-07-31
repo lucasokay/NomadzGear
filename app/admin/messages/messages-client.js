@@ -56,7 +56,7 @@ export default function MessagesClient() {
     setUploadingFiles(true)
     try {
       for (const f of files) {
-        if (f.size > 15 * 1024 * 1024) { setFeedback({ type: 'error', text: `${f.name}: too large (max 15MB)` }); continue }
+        if (f.size > 100 * 1024 * 1024) { setFeedback({ type: 'error', text: `${f.name}: too large (max 100MB)` }); continue }
         const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f) })
         const rsp = await fetch('/api/upload-mockup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl }) })
         const j = await rsp.json()
@@ -202,7 +202,7 @@ export default function MessagesClient() {
           <div>
             <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1 inline-flex items-center gap-1.5"><Paperclip className="w-3 h-3"/>Attachments ({attachments.length})</div>
             <label className="block relative rounded-lg border border-dashed border-white/15 hover:border-[#A52443] bg-black/20 p-3 text-center cursor-pointer text-xs text-white/60 transition">
-              {uploadingFiles ? <><Loader2 className="w-3 h-3 animate-spin inline mr-1"/>Uploading…</> : <><Upload className="w-3 h-3 inline mr-1"/>Click to attach PNG · JPG · WEBP · SVG · PDF (max 15MB each)</>}
+              {uploadingFiles ? <><Loader2 className="w-3 h-3 animate-spin inline mr-1"/>Uploading…</> : <><Upload className="w-3 h-3 inline mr-1"/>Click to attach PNG · JPG · WEBP · SVG · PDF (max 100MB each)</>}
               <input type="file" multiple accept="image/*,application/pdf,image/svg+xml" className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploadingFiles} onChange={e=>{ uploadAttachments(Array.from(e.target.files || [])); e.target.value='' }}/>
             </label>
             {attachments.length > 0 && (
@@ -401,7 +401,7 @@ function ThreadDetail({ email, onBack }) {
     setUploading(true)
     try {
       for (const f of files) {
-        if (f.size > 15 * 1024 * 1024) { setFeedback({ type: 'error', text: `${f.name}: too large (15MB max)` }); continue }
+        if (f.size > 100 * 1024 * 1024) { setFeedback({ type: 'error', text: `${f.name}: too large (100MB max)` }); continue }
         const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f) })
         const rsp = await fetch('/api/upload-mockup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl }) })
         const j = await rsp.json()

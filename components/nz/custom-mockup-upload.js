@@ -4,7 +4,7 @@ import { Upload, Send, Loader2, Check, X } from 'lucide-react'
 import { PRODUCTS } from '@/lib/pricing'
 import { useCustomer } from '@/lib/customer'
 
-const MAX_UPLOAD_MB = 15
+const MAX_UPLOAD_MB = 100
 const ACCEPTED_MIMES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'application/pdf']
 
 export default function CustomMockupUpload() {
@@ -21,6 +21,7 @@ export default function CustomMockupUpload() {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
   const [busy, setBusy] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [feedback, setFeedback] = useState(null)
 
   // Pre-fill phone from logged-in customer if available
@@ -30,7 +31,7 @@ export default function CustomMockupUpload() {
 
   const onFile = (f) => {
     if (!f) return
-    // Only reject when the file is ACTUALLY larger than 15MB
+    // Only reject files ACTUALLY larger than 100MB
     if (f.size > MAX_UPLOAD_MB * 1024 * 1024) {
       setFeedback({ type: 'error', text: `File must be under ${MAX_UPLOAD_MB}MB` })
       return
@@ -53,16 +54,30 @@ export default function CustomMockupUpload() {
     if (!phone.trim()) { setFeedback({ type: 'error', text: 'Please enter your phone number.' }); return }
     setBusy(true); setFeedback(null)
     try {
+      // Upload the file to Cloudinary FIRST so we don't shove a huge base64 blob into MongoDB.
+      // We keep imageDataUrl as the returned https URL (backwards-compatible with existing consumers
+      // which already handle both http and data: URLs).
+      setUploading(true)
+      const upRes = await fetch('/api/upload-mockup', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl }),
+      })
+      const upJson = await upRes.json()
+      setUploading(false)
+      if (!upRes.ok || !upJson?.url) {
+        setFeedback({ type: 'error', text: upJson?.error || 'Upload failed. Please try a smaller file.' })
+        setBusy(false); return
+      }
       const r = await fetch('/api/custom-mockups', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ productId, colorId, quantity, note, imageDataUrl: dataUrl, email: email || customer?.email, name: name || customer?.name, phone: phone || customer?.phone })
+        body: JSON.stringify({ productId, colorId, quantity, note, imageDataUrl: upJson.url, email: email || customer?.email, name: name || customer?.name, phone: phone || customer?.phone })
       })
       const j = await r.json()
       if (r.ok) {
         setFeedback({ type: 'ok', text: "Received! We'll reach out shortly with a quote." })
         setFile(null); setDataUrl(''); setNote(''); setQuantity(1)
       } else setFeedback({ type: 'error', text: j.error || 'Upload failed' })
-    } catch { setFeedback({ type: 'error', text: 'Network error' }) }
+    } catch { setFeedback({ type: 'error', text: 'Network error' }); setUploading(false) }
     setBusy(false)
   }
 
@@ -137,7 +152,7 @@ export default function CustomMockupUpload() {
       {feedback && <div className={`text-xs mb-2 ${feedback.type==='ok'?'text-teal-300':'text-red-400'}`}>{feedback.text}</div>}
 
       <button onClick={submit} disabled={busy || !dataUrl} className="w-full nz-orange-btn py-2.5 rounded-full text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-40">
-        {busy ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Sending…</> : <><Send className="w-3.5 h-3.5"/>Send for a quote</>}
+        {uploading ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Uploading design…</> : busy ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Sending…</> : <><Send className="w-3.5 h-3.5"/>Send for a quote</>}
       </button>
     </div>
   )

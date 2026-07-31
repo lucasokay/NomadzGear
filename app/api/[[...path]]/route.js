@@ -741,7 +741,7 @@ async function handleRoute(request, { params }) {
       const body = await request.json().catch(() => ({}))
       const dataUrl = String(body.dataUrl || '')
       if (!dataUrl.startsWith('data:')) return handleCORS(NextResponse.json({ error: 'Invalid file data.' }, { status: 400 }))
-      if (dataUrl.length > 15 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'File too large (max 15MB).' }, { status: 400 }))
+      if (dataUrl.length > 100 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'File too large (max 100MB).' }, { status: 400 }))
       try {
         const res = await cloudinary.uploader.upload(dataUrl, {
           folder: 'nomadz-gear/customer-mockups',
@@ -763,8 +763,8 @@ async function handleRoute(request, { params }) {
       const body = await request.json().catch(() => ({}))
       const dataUrl = String(body.dataUrl || '')
       if (!dataUrl.startsWith('data:image/')) return handleCORS(NextResponse.json({ error: 'Invalid image data.' }, { status: 400 }))
-      // Enforce ~8MB max
-      if (dataUrl.length > 8 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'Image too large (max 8MB).' }, { status: 400 }))
+      // Enforce ~100MB max (matches all other upload flows across the site)
+      if (dataUrl.length > 100 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'Image too large (max 100MB).' }, { status: 400 }))
       try {
         const res = await cloudinary.uploader.upload(dataUrl, {
           folder: 'nomadz-gear/product-colors',

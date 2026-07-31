@@ -113,7 +113,7 @@ function CreateQuoteModal({ onClose, onCreated }) {
     setUploading(true)
     try {
       for (const f of files) {
-        if (f.size > 15 * 1024 * 1024) { setErr(`${f.name}: too large`); continue }
+        if (f.size > 100 * 1024 * 1024) { setErr(`${f.name}: too large`); continue }
         const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f) })
         const rsp = await fetch('/api/upload-mockup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl }) })
         const j = await rsp.json()

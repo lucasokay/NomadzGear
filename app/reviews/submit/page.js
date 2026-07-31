@@ -35,7 +35,7 @@ function ReviewSubmitInner() {
 
   const pickImage = (file) => {
     if (!file) return
-    if (file.size > 5 * 1024 * 1024) { setErr('Image must be under 5 MB'); return }
+    if (file.size > 100 * 1024 * 1024) { setErr('Image must be under 100 MB'); return }
     const reader = new FileReader()
     reader.onload = e => setImageDataUrl(e.target.result)
     reader.readAsDataURL(file)

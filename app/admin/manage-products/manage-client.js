@@ -196,7 +196,7 @@ function ColorForm({ initial, onCancel, onSave, saving }) {
   async function handleUpload(kind, file) {
     if (!file) return
     if (!/^image\//.test(file.type)) { setErr('Please choose an image file.'); return }
-    if (file.size > 8 * 1024 * 1024) { setErr('Image too large (max 8MB).'); return }
+    if (file.size > 100 * 1024 * 1024) { setErr('Image too large (max 100MB).'); return }
     setErr('')
     setUploading(u => ({ ...u, [kind]: true }))
     try {
@@ -310,7 +310,7 @@ function ImageUpload({ label, url, uploading, onFile, onClear }) {
           <div className="absolute inset-0 flex flex-col items-center justify-center text-white/50 text-xs gap-2">
             {uploading ? <Loader2 className="w-6 h-6 animate-spin text-[#A52443]"/> : <ImagePlus className="w-6 h-6 text-[#A52443]"/>}
             <div>{uploading ? 'Uploading…' : 'Click to upload'}</div>
-            <div className="text-[10px] text-white/30">PNG/WebP/JPG · max 8MB</div>
+            <div className="text-[10px] text-white/30">PNG/WebP/JPG · max 100MB</div>
           </div>
         )}
         <input type="file" accept="image/*" onChange={e => onFile(e.target.files?.[0])} className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploading}/>

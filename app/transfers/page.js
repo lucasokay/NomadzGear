@@ -8,7 +8,7 @@ import { TRANSFER_SIZES, GANG_SHEETS, priceTransfer, priceGangSheet } from '@/li
 import { useCart } from '@/lib/cart'
 
 const ACCEPT = 'image/png,image/svg+xml,image/jpeg,image/webp'
-const MAX_MB = 25
+const MAX_MB = 100
 
 // Convert File → dataURL (used for the local preview only). The Cloudinary URL is what we ship in the cart.
 async function fileToDataUrl(file) {

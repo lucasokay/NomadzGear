@@ -13,7 +13,7 @@ export default function ReviewWrite() {
 
   const onFile = (f) => {
     if (!f) return
-    if (f.size > 5 * 1024 * 1024) { setFeedback({ type: 'error', text: 'Photo must be under 5MB' }); return }
+    if (f.size > 100 * 1024 * 1024) { setFeedback({ type: 'error', text: 'Photo must be under 100MB' }); return }
     const reader = new FileReader()
     reader.onload = () => setDataUrl(reader.result)
     reader.readAsDataURL(f)

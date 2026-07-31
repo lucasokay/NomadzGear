@@ -946,7 +946,7 @@ export default function StudioPage() {
                       ) : (
                         <div className="text-xs text-white/70">
                           <div className="text-[#A52443] font-semibold text-sm">Click to upload {uploadedMockups.length > 0 ? 'more files' : 'your finished mockup(s)'}</div>
-                          <div className="mt-1 text-[10px] text-white/40">PNG, JPG, WEBP, PDF · max 15MB each · multiple files allowed</div>
+                          <div className="mt-1 text-[10px] text-white/40">PNG, JPG, WEBP, PDF · max 100MB each · multiple files allowed</div>
                         </div>
                       )}
                       <input type="file" multiple accept="image/*,application/pdf" className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploadingMockup} onChange={async (e) => {
@@ -955,7 +955,7 @@ export default function StudioPage() {
                         setUploadError(''); setUploadingMockup(true)
                         try {
                           for (const f of files) {
-                            if (f.size > 15 * 1024 * 1024) { setUploadError(`${f.name}: file too large (max 15MB)`); continue }
+                            if (f.size > 100 * 1024 * 1024) { setUploadError(`${f.name}: file too large (max 100MB)`); continue }
                             const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f) })
                             const rsp = await fetch('/api/upload-mockup', { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify({ dataUrl }) })
                             const j = await rsp.json()
