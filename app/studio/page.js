@@ -7,7 +7,7 @@ import NzNav from '@/components/nz/nav'
 import ProductMockup, { MOCKUP_LAYOUT, photoPathFor } from '@/components/nz/product-mockup'
 import TryOnModal from '@/components/nz/tryon-modal'
 import CustomMockupUpload from '@/components/nz/custom-mockup-upload'
-import { PRODUCTS, PRINT_SIZES, calcQuote } from '@/lib/pricing'
+import { PRODUCTS, PRINT_SIZES, calcQuote, mergePricing } from '@/lib/pricing'
 import { useCart } from '@/lib/cart'
 
 function useSearchProduct() {
@@ -828,10 +828,10 @@ export default function StudioPage() {
             <div className="nz-card p-5">
               <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Product</div>
               <div className="grid grid-cols-3 gap-2">
-                {Object.values(PRODUCTS).map(p => (
+                {Object.values(mergePricing(livePricing || {})).filter(p => p.status !== 'inactive').map(p => (
                   <button key={p.id} onClick={()=>setProductId(p.id)} className={`rounded-xl px-2 py-3 text-sm transition border ${productId===p.id ? 'border-[#A52443] bg-[#7A1028]/10 text-white' : 'border-white/10 bg-white/5 text-white/70 hover:bg-white/8'}`}>
                     <div className="font-medium">{p.name.split(' ').slice(-1)[0]}</div>
-                    <div className="text-[10px] text-white/50">from ${p.basePrice}</div>
+                    <div className="text-[10px] text-white/50">from ${Number(p.basePrice).toFixed(2)}</div>
                   </button>
                 ))}
               </div>

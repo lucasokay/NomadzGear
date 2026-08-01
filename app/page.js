@@ -10,7 +10,7 @@ import ReviewsSection from '@/components/nz/reviews-section'
 import HoodieWaitlistModal from '@/components/nz/hoodie-waitlist-modal'
 import AboutUs from '@/components/nz/about-us'
 import ReviewsCarousel from '@/components/nz/reviews-carousel'
-import { PRODUCTS } from '@/lib/pricing'
+import { PRODUCTS, mergePricing } from '@/lib/pricing'
 
 // Maroon particle haze behind the hero product — dense cinematic powder explosion
 function ParticleHaze() {
@@ -141,6 +141,15 @@ function Home() {
   const heroRef = useRef(null)
   const [mouse, setMouse] = useState({ x: 0, y: 0 })
   const [waitlistOpen, setWaitlistOpen] = useState(false)
+  // Hydrate the catalog with the live admin-managed pricing so the "OUR PRODUCTS" cards
+  // reflect price edits instantly instead of showing the seed defaults.
+  const [liveProducts, setLiveProducts] = useState(PRODUCTS)
+  useEffect(() => {
+    fetch('/api/pricing', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : { pricing: null })
+      .then(j => { if (j?.pricing) setLiveProducts(mergePricing(j.pricing)) })
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     const el = heroRef.current; if (!el) return
@@ -311,7 +320,7 @@ function Home() {
             </Link>
           </div>
           <div className="grid md:grid-cols-3 gap-5">
-            {Object.values(PRODUCTS).map((p, i) => (
+            {Object.values(liveProducts).filter(p => p.status !== 'inactive').map((p, i) => (
               <motion.div key={p.id}
                 initial={{opacity:0, y:24}}
                 whileInView={{opacity:1, y:0}}
