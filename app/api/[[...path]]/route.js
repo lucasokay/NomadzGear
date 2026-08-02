@@ -5,7 +5,7 @@ import Stripe from 'stripe'
 import { calcQuote, PRODUCTS, PRINT_SIZES, computeProductPrice, mergePricing } from '@/lib/pricing'
 import { getPricingConfig, invalidatePricingCache } from '@/lib/pricing-config'
 import { priceTransfer, priceGangSheet } from '@/lib/transfers'
-import { SHOP_SIZES, SHOP_STATUS, slugify as shopSlugify, generateShopSku, validateShopProduct, defaultShopProduct, toPublicShopProduct } from '@/lib/shop-utils'
+import { SHOP_SIZES, SHOP_STATUS, slugify as shopSlugify, generateShopSku, validateShopProduct, defaultShopProduct, toPublicShopProduct, computeShopItemForCheckout } from '@/lib/shop-utils'
 import { getEasyPost, easypostConfigured, easypostMode, mockAllowed, easypostStatus } from '@/lib/easypost'
 import { ensureProfilesSeed, normalizeCart, buildParcels, orderFingerprint, applyShippingRules, getShippingSettings, DEFAULT_PROFILE_SEED } from '@/lib/shipping-easypost'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
@@ -241,6 +241,34 @@ async function handleRoute(request, { params }) {
       let subtotal = 0, shipping = 0, allPickup = true
       const line_items = []
       for (const it of items) {
+        // Pre-Designed Shop items: fetch product from DB, validate variant, compute price server-side.
+        if (it.type === 'shop') {
+          const r = await computeShopItemForCheckout(db, it)
+          if (r.error) return handleCORS(NextResponse.json({ error: r.error, code: r.code }, { status: 400 }))
+          it.priceBreakdown = r.priceBreakdown
+          it.productName = r.product.title
+          it.colorId    = r.resolved.colorId
+          it.colorName  = r.resolved.colorName
+          it.colorHex   = r.resolved.colorHex
+          it.size       = r.resolved.size
+          it.sku        = r.product.sku
+          it.slug       = r.product.slug
+          it.unitPrice  = r.unitPrice
+          subtotal += r.subtotal
+          if (!it.pickup && r.needsShipping) allPickup = false
+          line_items.push({
+            price_data: {
+              currency: 'usd',
+              product_data: {
+                name: r.displayName,
+                description: r.description || undefined,
+              },
+              unit_amount: r.unitAmountCents,
+            },
+            quantity: r.quantity,
+          })
+          continue
+        }
         // Handle DTF Transfer items separately — their pricing is different (size × qty tiers or gang-sheet flat).
         if (it.productId === 'transfer' && it.transferMode === 'individual') {
           const p = priceTransfer(it.transferSizeId, it.quantity)
@@ -433,6 +461,22 @@ async function handleRoute(request, { params }) {
       // Load fresh pricing config so the backend NEVER trusts client-side unit prices.
       const pricingCfg = await getPricingConfig(db).catch(() => null)
       for (const it of items) {
+        // Pre-Designed Shop items: authoritative server-side pricing.
+        if (it.type === 'shop') {
+          const r = await computeShopItemForCheckout(db, it)
+          if (r.error) return handleCORS(NextResponse.json({ error: r.error, code: r.code }, { status: 400 }))
+          it.priceBreakdown = r.priceBreakdown
+          it.productName = r.product.title
+          it.colorId    = r.resolved.colorId
+          it.colorName  = r.resolved.colorName
+          it.colorHex   = r.resolved.colorHex
+          it.size       = r.resolved.size
+          it.sku        = r.product.sku
+          it.slug       = r.product.slug
+          it.unitPrice  = r.unitPrice
+          subtotal += r.subtotal
+          continue
+        }
         if (it.productId === 'transfer' && it.transferMode === 'individual') {
           const p = priceTransfer(it.transferSizeId, it.quantity)
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
