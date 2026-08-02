@@ -13,7 +13,7 @@ import time
 from datetime import datetime
 
 # Base URL from environment
-BASE_URL = "https://gear-studio-3.preview.emergentagent.com/api"
+BASE_URL = "https://pricing-hub-76.preview.emergentagent.com/api"
 
 # Admin credentials
 ADMIN_USERNAME = "nomadzgear"

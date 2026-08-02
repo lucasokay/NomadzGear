@@ -7,7 +7,7 @@ import requests
 import time
 import re
 
-BASE_URL = "https://gear-studio-3.preview.emergentagent.com/api"
+BASE_URL = "https://pricing-hub-76.preview.emergentagent.com/api"
 
 def extract_cookie_from_header(set_cookie_header):
     """Extract cookie value from Set-Cookie header"""

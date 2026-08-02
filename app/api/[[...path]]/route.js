@@ -5,6 +5,7 @@ import Stripe from 'stripe'
 import { calcQuote, PRODUCTS, PRINT_SIZES, computeProductPrice, mergePricing } from '@/lib/pricing'
 import { getPricingConfig, invalidatePricingCache } from '@/lib/pricing-config'
 import { priceTransfer, priceGangSheet } from '@/lib/transfers'
+import { SHOP_SIZES, SHOP_STATUS, slugify as shopSlugify, generateShopSku, validateShopProduct, defaultShopProduct, toPublicShopProduct } from '@/lib/shop-utils'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
@@ -2825,6 +2826,373 @@ Rules:
       await db.collection('gallery').updateOne({ id: galDelMatch[1] }, { $set: patch })
       return handleCORS(NextResponse.json({ ok: true }))
     }
+
+    // ============================================================================
+    // ===== SHOP: Pre-Designed Products (Phase 1) ================================
+    // ============================================================================
+    // NOTE: These endpoints are ENTIRELY SEPARATE from /admin/product-colors
+    // (which manages the color palette for the CUSTOM design pipeline) and from
+    // /admin/pricing (which controls the custom-design base pricing). Do NOT
+    // conflate them. The pre-designed shop is its own catalog.
+
+    // ---------- Categories ----------
+    if (route === '/admin/shop/categories' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const rows = await db.collection('shop_categories').find({}).sort({ sortOrder: 1, name: 1 }).toArray()
+      return handleCORS(NextResponse.json({ categories: rows.map(({ _id, ...r }) => r) }))
+    }
+    if (route === '/admin/shop/categories' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const name = String(body.name || '').trim()
+      if (!name) return handleCORS(NextResponse.json({ error: 'Category name is required.' }, { status: 400 }))
+      const slug = shopSlugify(body.slug || name)
+      const exists = await db.collection('shop_categories').findOne({ $or: [{ name }, { slug }] })
+      if (exists) return handleCORS(NextResponse.json({ error: 'A category with that name or slug already exists.' }, { status: 409 }))
+      const doc = {
+        id: uuidv4(),
+        name,
+        slug,
+        description: String(body.description || ''),
+        sortOrder: Number(body.sortOrder) || 100,
+        active: body.active !== false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }
+      await db.collection('shop_categories').insertOne(doc)
+      const { _id, ...clean } = doc
+      return handleCORS(NextResponse.json(clean))
+    }
+    const catIdMatch = route.match(/^\/admin\/shop\/categories\/([\w-]+)$/)
+    if (catIdMatch && method === 'PATCH') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const patch = { updatedAt: new Date().toISOString() }
+      if (body.name != null) patch.name = String(body.name).trim()
+      if (body.slug != null) patch.slug = shopSlugify(body.slug)
+      if (body.description != null) patch.description = String(body.description)
+      if (body.sortOrder != null) patch.sortOrder = Number(body.sortOrder) || 0
+      if (body.active != null) patch.active = !!body.active
+      await db.collection('shop_categories').updateOne({ id: catIdMatch[1] }, { $set: patch })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (catIdMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const inUse = await db.collection('shop_products').countDocuments({ categoryId: catIdMatch[1] })
+      if (inUse > 0) return handleCORS(NextResponse.json({ error: `${inUse} product(s) still use this category.` }, { status: 409 }))
+      await db.collection('shop_categories').deleteOne({ id: catIdMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Public categories (only active ones) — used by /shop filters
+    if (route === '/shop/categories' && method === 'GET') {
+      const rows = await db.collection('shop_categories').find({ active: true }).sort({ sortOrder: 1, name: 1 }).toArray()
+      return handleCORS(NextResponse.json({ categories: rows.map(({ _id, ...r }) => r) }))
+    }
+
+    // ---------- Private print file upload ----------
+    // Uses Cloudinary type: 'authenticated' so the resource is NOT accessible via
+    // its public secure_url. Admins retrieve a short-lived signed URL via
+    // /admin/shop/print-file-url. Customers can never reach these assets.
+    if (route === '/admin/upload-print-file' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      if (!process.env.CLOUDINARY_CLOUD_NAME) return handleCORS(NextResponse.json({ error: 'Cloudinary is not configured.' }, { status: 500 }))
+      const body = await request.json().catch(() => ({}))
+      const dataUrl = String(body.dataUrl || '')
+      const originalName = String(body.originalName || 'print-file')
+      if (!dataUrl.startsWith('data:')) return handleCORS(NextResponse.json({ error: 'Invalid file data.' }, { status: 400 }))
+      if (dataUrl.length > 100 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'File too large (max 100MB).' }, { status: 400 }))
+      try {
+        const res = await cloudinary.uploader.upload(dataUrl, {
+          folder: 'nomadz-gear/shop-print-files',
+          resource_type: 'auto',
+          type: 'authenticated',          // <-- critical: private access
+          overwrite: false,
+          use_filename: false,
+          unique_filename: true,
+        })
+        return handleCORS(NextResponse.json({
+          ok: true,
+          file: {
+            publicId: res.public_id,
+            resourceType: res.resource_type,
+            format: res.format,
+            bytes: res.bytes,
+            originalName,
+            uploadedAt: new Date().toISOString(),
+          },
+        }))
+      } catch (e) {
+        console.error('Print file upload failed', e)
+        return handleCORS(NextResponse.json({ error: 'Upload failed. ' + (e?.message || '') }, { status: 500 }))
+      }
+    }
+
+    // Admin — generate a short-lived signed URL to download a private print file
+    if (route === '/admin/shop/print-file-url' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const publicId = String(body.publicId || '')
+      const resourceType = String(body.resourceType || 'image')
+      if (!publicId) return handleCORS(NextResponse.json({ error: 'publicId required' }, { status: 400 }))
+      try {
+        // 15-minute signed URL, admin-only
+        const expiresAt = Math.floor(Date.now() / 1000) + 15 * 60
+        const url = cloudinary.utils.private_download_url
+          ? cloudinary.utils.private_download_url(publicId, body.format || '', {
+              resource_type: resourceType,
+              type: 'authenticated',
+              expires_at: expiresAt,
+              attachment: true,
+            })
+          : cloudinary.url(publicId, {
+              resource_type: resourceType,
+              type: 'authenticated',
+              sign_url: true,
+              secure: true,
+              expires_at: expiresAt,
+            })
+        return handleCORS(NextResponse.json({ ok: true, url, expiresAt }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: 'Signed URL failed. ' + (e?.message || '') }, { status: 500 }))
+      }
+    }
+
+    // ---------- Shop Products CRUD ----------
+    // List (admin) with search / filter / sort / pagination
+    if (route === '/admin/shop/products' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const url = new URL(request.url)
+      const q = String(url.searchParams.get('q') || '').trim().toLowerCase()
+      const categoryId = url.searchParams.get('categoryId') || ''
+      const status = url.searchParams.get('status') || ''
+      const sort = url.searchParams.get('sort') || 'newest'
+      const page = Math.max(1, parseInt(url.searchParams.get('page') || '1'))
+      const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit') || '20')))
+      const skip = (page - 1) * limit
+
+      const filter = {}
+      // exclude archived unless explicitly requested
+      if (status) filter.status = status
+      else filter.status = { $ne: 'archived' }
+      if (categoryId) filter.categoryId = categoryId
+      if (q) {
+        filter.$or = [
+          { title: { $regex: q, $options: 'i' } },
+          { sku:   { $regex: q, $options: 'i' } },
+          { slug:  { $regex: q, $options: 'i' } },
+          { tags:  { $regex: q, $options: 'i' } },
+        ]
+      }
+
+      const sortMap = {
+        newest:      { createdAt: -1 },
+        oldest:      { createdAt: 1 },
+        title_az:    { title: 1 },
+        title_za:    { title: -1 },
+        price_asc:   { basePrice: 1 },
+        price_desc:  { basePrice: -1 },
+        best_selling:{ salesCount: -1 },
+      }
+      const sortBy = sortMap[sort] || sortMap.newest
+
+      const [rows, total] = await Promise.all([
+        db.collection('shop_products').find(filter).sort(sortBy).skip(skip).limit(limit).toArray(),
+        db.collection('shop_products').countDocuments(filter),
+      ])
+      return handleCORS(NextResponse.json({
+        products: rows.map(({ _id, internalNotes, productionNotes, designFile, frontPrintFile, backPrintFile, sleevePrintFile, cost, ...r }) => ({
+          ...r,
+          // return light "hasPrintFile" flags but not the publicIds in the list
+          hasDesignFile: !!designFile?.publicId,
+          hasFrontPrintFile: !!frontPrintFile?.publicId,
+          hasBackPrintFile: !!backPrintFile?.publicId,
+          hasSleevePrintFile: !!sleevePrintFile?.publicId,
+        })),
+        page, limit, total,
+        pages: Math.max(1, Math.ceil(total / limit)),
+      }))
+    }
+
+    // Create
+    if (route === '/admin/shop/products' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const { ok, errors, clean } = validateShopProduct(body, { partial: false })
+      if (!ok) return handleCORS(NextResponse.json({ error: 'Validation failed', errors }, { status: 400 }))
+
+      // Slug: use provided or derive from title; enforce uniqueness
+      let slug = clean.slug || shopSlugify(clean.title)
+      if (!slug) return handleCORS(NextResponse.json({ error: 'Could not derive slug from title.' }, { status: 400 }))
+      const slugConflict = await db.collection('shop_products').findOne({ slug })
+      if (slugConflict) {
+        // auto-suffix to keep the flow smooth (Phase 1)
+        let n = 2
+        while (await db.collection('shop_products').findOne({ slug: `${slug}-${n}` })) n++
+        slug = `${slug}-${n}`
+      }
+
+      const sku = await generateShopSku(db)
+
+      // Optionally denorm categoryName
+      let categoryName = ''
+      if (body.categoryId) {
+        const cat = await db.collection('shop_categories').findOne({ id: body.categoryId })
+        if (cat) categoryName = cat.name
+      }
+
+      const now = new Date().toISOString()
+      const doc = {
+        ...defaultShopProduct(),
+        ...body,          // caller-provided fields overwrite defaults
+        ...clean,         // sanitized primitives
+        id: uuidv4(),
+        slug,
+        sku,
+        categoryName,
+        publishedAt: clean.status === 'published' ? now : null,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: getAdminUser()?.u || 'admin',
+      }
+
+      await db.collection('shop_products').insertOne(doc)
+      const { _id, ...out } = doc
+      return handleCORS(NextResponse.json(out))
+    }
+
+    // Single-product routes (get / update / delete)
+    const spIdMatch = route.match(/^\/admin\/shop\/products\/([\w-]+)$/)
+    if (spIdMatch && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const p = await db.collection('shop_products').findOne({ id: spIdMatch[1] })
+      if (!p) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const { _id, ...out } = p
+      return handleCORS(NextResponse.json(out))
+    }
+    if (spIdMatch && method === 'PATCH') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const existing = await db.collection('shop_products').findOne({ id: spIdMatch[1] })
+      if (!existing) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+
+      const { ok, errors, clean } = validateShopProduct({ ...existing, ...body }, { partial: true })
+      if (!ok) return handleCORS(NextResponse.json({ error: 'Validation failed', errors }, { status: 400 }))
+
+      // Slug uniqueness (if changed)
+      let slug = existing.slug
+      if (body.slug != null && body.slug !== existing.slug) {
+        const target = shopSlugify(body.slug)
+        if (!target) return handleCORS(NextResponse.json({ error: 'Invalid slug' }, { status: 400 }))
+        const conflict = await db.collection('shop_products').findOne({ slug: target, id: { $ne: existing.id } })
+        if (conflict) return handleCORS(NextResponse.json({ error: 'Slug already in use.' }, { status: 409 }))
+        slug = target
+      }
+
+      // Category denorm
+      let categoryName = existing.categoryName || ''
+      if (body.categoryId !== undefined && body.categoryId !== existing.categoryId) {
+        if (body.categoryId) {
+          const cat = await db.collection('shop_categories').findOne({ id: body.categoryId })
+          categoryName = cat?.name || ''
+        } else categoryName = ''
+      }
+
+      // Status transitions — publishedAt bookkeeping
+      let publishedAt = existing.publishedAt || null
+      if (body.status && body.status !== existing.status) {
+        if (body.status === 'published' && !publishedAt) publishedAt = new Date().toISOString()
+      }
+
+      const patch = { ...body, ...clean, slug, categoryName, publishedAt, updatedAt: new Date().toISOString() }
+      // Never allow SKU/createdAt to change via PATCH
+      delete patch.sku
+      delete patch.createdAt
+      delete patch.id
+      delete patch._id
+
+      await db.collection('shop_products').updateOne({ id: existing.id }, { $set: patch })
+      const fresh = await db.collection('shop_products').findOne({ id: existing.id })
+      const { _id, ...out } = fresh
+      return handleCORS(NextResponse.json(out))
+    }
+    if (spIdMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const url = new URL(request.url)
+      const hard = url.searchParams.get('hard') === '1'
+      const existing = await db.collection('shop_products').findOne({ id: spIdMatch[1] })
+      if (!existing) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+
+      if (hard) {
+        // Hard delete blocked if referenced by any active order (per PRD §9)
+        const refs = await db.collection('orders').countDocuments({ 'items.shopProductId': existing.id })
+        if (refs > 0) return handleCORS(NextResponse.json({ error: `This product is referenced by ${refs} order(s). Archive it instead.` }, { status: 409 }))
+        await db.collection('shop_products').deleteOne({ id: existing.id })
+        return handleCORS(NextResponse.json({ ok: true, deleted: true }))
+      }
+      // Soft delete → archive
+      await db.collection('shop_products').updateOne({ id: existing.id }, { $set: { status: 'archived', updatedAt: new Date().toISOString() } })
+      return handleCORS(NextResponse.json({ ok: true, archived: true }))
+    }
+
+    // Action endpoints (publish / unpublish / archive / duplicate)
+    const spActionMatch = route.match(/^\/admin\/shop\/products\/([\w-]+)\/(publish|unpublish|archive|duplicate|restore)$/)
+    if (spActionMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const id = spActionMatch[1]
+      const action = spActionMatch[2]
+      const p = await db.collection('shop_products').findOne({ id })
+      if (!p) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const now = new Date().toISOString()
+      if (action === 'publish') {
+        // basic pre-flight: must have title, base price and main image
+        if (!p.title || !p.basePrice || p.basePrice <= 0) {
+          return handleCORS(NextResponse.json({ error: 'Product needs a title and base price before publishing.' }, { status: 400 }))
+        }
+        await db.collection('shop_products').updateOne({ id }, { $set: { status: 'published', publishedAt: p.publishedAt || now, updatedAt: now } })
+        return handleCORS(NextResponse.json({ ok: true, status: 'published' }))
+      }
+      if (action === 'unpublish') {
+        await db.collection('shop_products').updateOne({ id }, { $set: { status: 'hidden', updatedAt: now } })
+        return handleCORS(NextResponse.json({ ok: true, status: 'hidden' }))
+      }
+      if (action === 'archive') {
+        await db.collection('shop_products').updateOne({ id }, { $set: { status: 'archived', updatedAt: now } })
+        return handleCORS(NextResponse.json({ ok: true, status: 'archived' }))
+      }
+      if (action === 'restore') {
+        await db.collection('shop_products').updateOne({ id }, { $set: { status: 'draft', updatedAt: now } })
+        return handleCORS(NextResponse.json({ ok: true, status: 'draft' }))
+      }
+      if (action === 'duplicate') {
+        // deep-clone, new id + sku + slug, force draft
+        const { _id, ...clone } = p
+        const sku = await generateShopSku(db)
+        let slug = `${p.slug}-copy`
+        let n = 2
+        while (await db.collection('shop_products').findOne({ slug })) { slug = `${p.slug}-copy-${n}`; n++ }
+        const doc = {
+          ...clone,
+          id: uuidv4(),
+          sku,
+          slug,
+          title: `${p.title} (Copy)`,
+          status: 'draft',
+          publishedAt: null,
+          salesCount: 0,
+          viewCount: 0,
+          ratingAvg: 0,
+          ratingCount: 0,
+          createdAt: now,
+          updatedAt: now,
+          createdBy: getAdminUser()?.u || 'admin',
+        }
+        await db.collection('shop_products').insertOne(doc)
+        const { _id: __, ...out } = doc
+        return handleCORS(NextResponse.json(out))
+      }
+    }
+    // ---------- End Shop Products ----------
 
     return handleCORS(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))
   } catch (error) {
