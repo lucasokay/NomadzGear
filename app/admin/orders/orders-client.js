@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Search, Filter, X, User, Mail, Phone, CreditCard, DollarSign, Package, ChevronRight, Copy, ExternalLink, Loader2, Check, FileText, Send, Repeat, RefreshCw, ArrowRightCircle, Trash2, MoreVertical, Plus, PlusCircle } from 'lucide-react'
@@ -98,6 +98,17 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
     if (r.ok) {
       setOrders(prev => prev.map(o => o.id === id ? { ...o, status } : o))
     }
+  }
+  // Phase 5B — refetch an order (used by ShippingPanel after label actions)
+  const reload = async () => {
+    if (!openId) return
+    try {
+      const r = await fetch(`/api/admin/orders/${openId}`, { credentials: 'include', cache: 'no-store' })
+      if (r.ok) {
+        const fresh = await r.json()
+        setOrders(prev => prev.map(o => o.id === openId ? { ...o, ...fresh } : o))
+      }
+    } catch (_e) { /* silent */ }
   }
 
   return (
@@ -288,6 +299,17 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
                         {open.delivery.pickupNote && (
                           <div className="mt-2 text-xs text-white/70 italic border-t border-white/5 pt-2">Note: {open.delivery.pickupNote}</div>
                         )}
+                      </div>
+                    )}
+
+                    {/* Phase 5B — EasyPost shipping panel */}
+                    {open.deliveryMethod === 'shipping' && (
+                      <ShippingPanel order={open} onChange={reload}/>
+                    )}
+                    {open.deliveryMethod === 'local_pickup' && (
+                      <div className="nz-glass rounded-xl p-4 text-xs text-white/70 border border-white/10">
+                        <span className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">Local Pickup</span>
+                        <div className="mt-1">No shipping label needed for this order.</div>
                       </div>
                     )}
                   </div>
@@ -1088,3 +1110,95 @@ function SelectField({ value, onChange, options, tiny }) {
   )
 }
 
+
+// ---- Phase 5B: EasyPost shipping actions panel (admin only) ----
+function ShippingPanel({ order, onChange }) {
+  const [busy, setBusy] = React.useState(false)
+  const [flash, setFlash] = React.useState(null)
+  const [showVoid, setShowVoid] = React.useState(false)
+  const paid = order.status === 'paid' || order.paymentStatus === 'paid'
+  const hasLabel = !!order.labelUrl && order.labelVoidStatus !== 'voided'
+  const voided = order.labelVoidStatus === 'voided'
+  const trackingStatus = order.trackingStatus || null
+  const shipStatusLabel = order.shipmentStatus || (trackingStatus ? trackingStatus.replace(/_/g, ' ').replace(/\b\w/g, s => s.toUpperCase()) : 'Ready for Label')
+
+  const act = async (action, opts = {}) => {
+    setBusy(true); setFlash(null)
+    try {
+      const url = `/api/admin/orders/${order.id}/${action}`
+      const r = await fetch(url, { method: 'POST', credentials: 'include' })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Action failed')
+      setFlash({ ok: true, msg: opts.msg || 'Done.' })
+      if (onChange) await onChange()
+    } catch (e) { setFlash({ ok: false, msg: e.message }) }
+    setBusy(false); setTimeout(() => setFlash(null), 4000)
+  }
+  const openLabel = async () => {
+    const r = await fetch(`/api/admin/orders/${order.id}/label-url`, { credentials: 'include' })
+    const j = await r.json()
+    if (j.url) window.open(j.url, '_blank', 'noopener')
+    else setFlash({ ok: false, msg: j.error || 'No label' })
+  }
+  const copyTracking = async () => {
+    try { await navigator.clipboard.writeText(order.trackingCode || ''); setFlash({ ok: true, msg: 'Tracking copied.' }) } catch (_e) { setFlash({ ok: false, msg: 'Copy failed.' }) }
+    setTimeout(() => setFlash(null), 2000)
+  }
+
+  return (
+    <div className="nz-glass rounded-xl p-4 border border-white/10">
+      <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+        <div className="text-xs uppercase tracking-widest text-white/50 inline-flex items-center gap-1.5">📦 Shipping</div>
+        <span className={`text-[10px] uppercase tracking-widest font-bold px-2 py-0.5 rounded-full border ${hasLabel ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' : voided ? 'bg-red-500/15 border-red-500/30 text-red-300' : 'bg-white/5 border-white/15 text-white/70'}`}>
+          {voided ? 'Voided' : shipStatusLabel}
+        </span>
+      </div>
+      {flash && <div className={`mb-2 rounded-md border px-3 py-2 text-xs ${flash.ok ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>{flash.msg}</div>}
+
+      <dl className="text-xs text-white/75 space-y-1 mb-3">
+        <div className="flex justify-between"><dt className="text-white/50">Carrier / Service</dt><dd>{order.shippingCarrier || '—'} {order.shippingService || ''}</dd></div>
+        <div className="flex justify-between"><dt className="text-white/50">Shipping Cost</dt><dd className="text-[#A52443] font-semibold">${(Number(order.shippingAmount) || 0).toFixed(2)}</dd></div>
+        {order.shippingEstimateDays && <div className="flex justify-between"><dt className="text-white/50">Estimated Delivery</dt><dd>{order.shippingEstimateDays} business days</dd></div>}
+        {order.parcelSnapshot && <div className="flex justify-between"><dt className="text-white/50">Parcel</dt><dd>{order.parcelSnapshot.length}×{order.parcelSnapshot.width}×{order.parcelSnapshot.height} in, {order.parcelSnapshot.weight} oz</dd></div>}
+        {order.easypostShipmentId && <div className="flex justify-between"><dt className="text-white/50">Shipment ID</dt><dd className="font-mono text-[10px]">{order.easypostShipmentId}</dd></div>}
+        {order.trackingCode && <div className="flex justify-between"><dt className="text-white/50">Tracking</dt><dd className="font-mono text-[10px]">{order.trackingCode}</dd></div>}
+        {order.labelPostageCost != null && <div className="flex justify-between"><dt className="text-white/50">Actual Postage</dt><dd>${Number(order.labelPostageCost).toFixed(2)}</dd></div>}
+        {order.labelPurchasedAt && <div className="flex justify-between"><dt className="text-white/50">Label Purchased</dt><dd>{new Date(order.labelPurchasedAt).toLocaleString()}</dd></div>}
+      </dl>
+
+      <div className="flex items-center gap-2 flex-wrap">
+        {!hasLabel && !voided && (
+          <button disabled={!paid || busy} onClick={() => act('create-label', { msg: 'Label created.' })} className="nz-primary-btn rounded-lg px-3 py-2 text-xs disabled:opacity-40" title={!paid ? 'Order must be paid first' : ''}>
+            {busy ? 'Working…' : 'Create Shipping Label'}
+          </button>
+        )}
+        {hasLabel && !voided && (
+          <>
+            <button onClick={openLabel} className="nz-ghost-btn rounded-lg px-3 py-2 text-xs">View / Print Label</button>
+            <button onClick={openLabel} className="nz-ghost-btn rounded-lg px-3 py-2 text-xs">Download</button>
+            <button onClick={copyTracking} className="nz-ghost-btn rounded-lg px-3 py-2 text-xs">Copy Tracking</button>
+            {order.trackingUrl && <a href={order.trackingUrl} target="_blank" rel="noopener noreferrer" className="nz-ghost-btn rounded-lg px-3 py-2 text-xs">Open Tracking</a>}
+            <button disabled={busy} onClick={() => act('resend-tracking', { msg: 'Tracking email resent.' })} className="nz-ghost-btn rounded-lg px-3 py-2 text-xs">Resend Tracking Email</button>
+            <button disabled={busy} onClick={() => setShowVoid(true)} className="rounded-lg px-3 py-2 text-xs bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/20">Void Label</button>
+          </>
+        )}
+        {voided && (
+          <button disabled={!paid || busy} onClick={() => act('create-label', { msg: 'New label created.' })} className="nz-primary-btn rounded-lg px-3 py-2 text-xs">Create New Label</button>
+        )}
+      </div>
+
+      {showVoid && (
+        <div onClick={() => setShowVoid(false)} className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div onClick={e => e.stopPropagation()} className="w-full max-w-sm bg-[#0d0a0e] border border-white/10 rounded-xl p-5">
+            <div className="text-sm font-semibold mb-2">Void this shipping label?</div>
+            <p className="text-xs text-white/60 mb-4">Are you sure you want to void this shipping label? If the label has already been used by the carrier, this cannot be undone.</p>
+            <div className="flex items-center justify-end gap-2">
+              <button onClick={() => setShowVoid(false)} className="nz-ghost-btn rounded-lg px-3 py-1.5 text-xs">Cancel</button>
+              <button disabled={busy} onClick={async () => { setShowVoid(false); await act('void-label', { msg: 'Label voided.' }) }} className="rounded-lg px-3 py-1.5 text-xs bg-red-500 text-white hover:bg-red-600">Void Label</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

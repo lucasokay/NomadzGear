@@ -408,6 +408,8 @@ async function handleRoute(request, { params }) {
         const order = await db.collection('orders').findOne({ stripeSessionId: sid })
         if (order && session.payment_status === 'paid' && order.status !== 'paid') {
           await db.collection('orders').updateOne({ id: order.id }, { $set: { status: 'paid', paidAt: new Date().toISOString(), stripePaymentIntent: session.payment_intent } })
+          // Phase 5B — decrement variant inventory (idempotent per order id)
+          decrementInventoryForOrder({ ...order, status: 'paid' }).catch(() => {})
           // Send branded confirmation email now that Stripe has confirmed payment.
           sendOrderConfirmationEmail({ order: { ...order, status: 'paid' }, paidNow: true }).catch(() => {})
           // Fire the post-payment review request (idempotent per order).
@@ -2356,6 +2358,13 @@ Rules:
 
     // Orders update status
     const ordMatch = route.match(/^\/admin\/orders\/([\w-]+)$/)
+    if (ordMatch && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const o = await db.collection('orders').findOne({ id: ordMatch[1] })
+      if (!o) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const { _id, ...clean } = o
+      return handleCORS(NextResponse.json(clean))
+    }
     if (ordMatch && method === 'PUT') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const id = ordMatch[1]
@@ -2378,6 +2387,10 @@ Rules:
         // Fire the post-payment review request the first time the order becomes paid.
         if (order && body.status === 'paid') {
           triggerReviewRequest(order).catch(() => {})
+        }
+        // Phase 5B — restore variant inventory on cancel/refund (idempotent)
+        if (order && (body.status === 'cancelled' || body.paymentStatus === 'refunded' || body.status === 'refunded')) {
+          restoreInventoryForOrder(order, body.status === 'refunded' ? 'refunded' : 'cancelled').catch(() => {})
         }
       }
       return handleCORS(NextResponse.json({ ok: true, ...upd }))
@@ -3526,13 +3539,268 @@ Rules:
       const q = await db.collection('shipping_quotes').findOne({ id: String(b.quoteId || '') })
       if (!q) return handleCORS(NextResponse.json({ ok: false, reason: 'Quote not found. Please recalculate shipping.' }, { status: 404 }))
       if (new Date(q.expiresAt).getTime() < Date.now()) return handleCORS(NextResponse.json({ ok: false, reason: 'Shipping rate expired. Please recalculate shipping.' }, { status: 410 }))
-      // Fingerprint match
       const fp = orderFingerprint(b.items || [], b.address || null)
       if (fp !== q.fingerprint) return handleCORS(NextResponse.json({ ok: false, reason: 'Cart or address changed. Please recalculate shipping.' }, { status: 409 }))
       return handleCORS(NextResponse.json({
         ok: true,
         rate: { carrier: q.carrier, service: q.service, amount: q.customerAmount, deliveryDays: q.deliveryDays, isMock: !!q.mock },
       }))
+    }
+
+    // ============================================================================
+    // ===== PHASE 5B · Labels, Tracking, Webhook, Inventory ======================
+    // ============================================================================
+    // Helper: adjust variant stock (idempotent per order via inventory_transactions log).
+    async function decrementInventoryForOrder(order) {
+      if (!order || !order.items) return { changed: 0 }
+      const already = await db.collection('inventory_transactions').findOne({ orderId: order.id, changeType: 'decrement' })
+      if (already) return { changed: 0, skipped: 'idempotent' }
+      let changed = 0
+      const txs = []
+      for (const it of order.items) {
+        if (it.type !== 'shop' || !it.shopProductId) continue
+        const p = await db.collection('shop_products').findOne({ id: it.shopProductId })
+        if (!p || p.trackInventory !== true) continue
+        const key = `${it.colorId || 'default'}::${it.size || 'default'}`
+        const currentInv = p.inventory || {}
+        const prev = Number(currentInv[key] || 0)
+        const dec = Number(it.quantity || 1)
+        const next = Math.max(0, prev - dec)
+        await db.collection('shop_products').updateOne({ id: p.id }, { $set: { [`inventory.${key}`]: next, updatedAt: new Date().toISOString() }, $inc: { salesCount: dec } })
+        txs.push({ id: uuidv4(), orderId: order.id, productId: p.id, variantKey: key, changeType: 'decrement', quantity: dec, previousStock: prev, newStock: next, reason: 'payment_confirmed', createdAt: new Date().toISOString() })
+        changed++
+      }
+      if (txs.length) await db.collection('inventory_transactions').insertMany(txs)
+      return { changed }
+    }
+    async function restoreInventoryForOrder(order, reason = 'cancelled') {
+      if (!order || !order.items) return { changed: 0 }
+      const already = await db.collection('inventory_transactions').findOne({ orderId: order.id, changeType: 'restore' })
+      if (already) return { changed: 0, skipped: 'idempotent' }
+      let changed = 0
+      const txs = []
+      for (const it of order.items) {
+        if (it.type !== 'shop' || !it.shopProductId) continue
+        const p = await db.collection('shop_products').findOne({ id: it.shopProductId })
+        if (!p || p.trackInventory !== true) continue
+        const key = `${it.colorId || 'default'}::${it.size || 'default'}`
+        const currentInv = p.inventory || {}
+        const prev = Number(currentInv[key] || 0)
+        const inc = Number(it.quantity || 1)
+        const next = prev + inc
+        await db.collection('shop_products').updateOne({ id: p.id }, { $set: { [`inventory.${key}`]: next, updatedAt: new Date().toISOString() }, $inc: { salesCount: -inc } })
+        txs.push({ id: uuidv4(), orderId: order.id, productId: p.id, variantKey: key, changeType: 'restore', quantity: inc, previousStock: prev, newStock: next, reason, createdAt: new Date().toISOString() })
+        changed++
+      }
+      if (txs.length) await db.collection('inventory_transactions').insertMany(txs)
+      return { changed }
+    }
+
+    // ---- Admin: Create shipping label ----
+    const labelBuyMatch = route.match(/^\/admin\/orders\/([\w-]+)\/create-label$/)
+    if (labelBuyMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const order = await db.collection('orders').findOne({ id: labelBuyMatch[1] })
+      if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
+      if (order.deliveryMethod === 'local_pickup') return handleCORS(NextResponse.json({ error: 'Local pickup orders do not need a shipping label.' }, { status: 400 }))
+      if (order.status !== 'paid' && order.paymentStatus !== 'paid') return handleCORS(NextResponse.json({ error: 'Order must be paid before creating a label.' }, { status: 400 }))
+      if (order.labelUrl && order.labelVoidStatus !== 'voided') return handleCORS(NextResponse.json({ error: 'Shipping label already exists for this order.' }, { status: 409 }))
+      if (!order.easypostShipmentId || !order.easypostRateId) return handleCORS(NextResponse.json({ error: 'Shipping quote is missing on this order.' }, { status: 400 }))
+
+      const settings = await getShippingSettings(db)
+      const client = getEasyPost()
+      let labelData
+
+      if (!client) {
+        if (!mockAllowed()) return handleCORS(NextResponse.json({ error: 'EasyPost is not configured. Please add the API key in project environment variables.' }, { status: 503 }))
+        labelData = {
+          labelUrl: 'https://easypost-files.s3.amazonaws.com/mock/label-' + order.id.slice(0,8) + '.pdf',
+          trackingCode: 'MOCK' + Date.now().toString().slice(-10),
+          trackingUrl: 'https://track.easypost.com/mock/' + order.id.slice(0, 8),
+          easypostTrackerId: 'mock_trk_' + uuidv4(),
+          labelPostageCost: order.shippingQuoteSnapshot?.actualCost || order.shippingAmount || 0,
+          isMock: true,
+        }
+      } else {
+        try {
+          const bought = await client.Shipment.buy(order.easypostShipmentId, order.easypostRateId, undefined, settings.insuranceEnabled ? String(order.totals?.subtotal || 0) : undefined)
+          labelData = {
+            labelUrl: bought.postage_label?.label_url,
+            labelFormat: bought.postage_label?.label_file_type,
+            trackingCode: bought.tracking_code,
+            trackingUrl: bought.tracker?.public_url || bought.public_url || null,
+            easypostTrackerId: bought.tracker?.id || null,
+            labelPostageCost: Number(bought.selected_rate?.rate) || null,
+            isMock: false,
+          }
+        } catch (e) {
+          return handleCORS(NextResponse.json({ error: 'Shipping label could not be created.', detail: String(e?.message || '').slice(0, 300) }, { status: 502 }))
+        }
+      }
+
+      const now = new Date().toISOString()
+      await db.collection('orders').updateOne({ id: order.id }, { $set: {
+        ...labelData,
+        labelPurchasedAt: now,
+        labelVoidStatus: null,
+        trackingStatus: 'pre_transit',
+        shipmentStatus: 'Label Created',
+        updatedAt: now,
+      }})
+      // Send tracking email using existing mailer (fire and forget)
+      if (settings.autoEmailTracking !== false && (order.contact?.email || order.customerEmail)) {
+        const to = order.contact?.email || order.customerEmail
+        const subject = 'Your Nomadz Gear Order Has Shipped'
+        const trackHref = labelData.trackingUrl || '#'
+        const bodyHtml = `
+          <p>Hi ${(order.contact?.name || 'there').split(' ')[0]},</p>
+          <p>Great news — your order <b>${order.code}</b> has shipped!</p>
+          <table cellpadding="6" style="border-collapse:collapse;">
+            <tr><td><b>Carrier</b></td><td>${labelData.isMock ? 'MOCK · ' : ''}${order.shippingCarrier || 'USPS'}</td></tr>
+            <tr><td><b>Service</b></td><td>${order.shippingService || ''}</td></tr>
+            <tr><td><b>Tracking Number</b></td><td><code>${labelData.trackingCode}</code></td></tr>
+            ${order.shippingEstimateDays ? `<tr><td><b>Estimated Delivery</b></td><td>${order.shippingEstimateDays} business days</td></tr>` : ''}
+          </table>
+          <p style="margin:20px 0;"><a href="${trackHref}" style="display:inline-block;background:#A52443;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;">Track Package →</a></p>
+          <p>Questions? Reply to this email — we're here to help.</p>
+        `
+        sendEmail({ to, subject, html: wrapHtmlEmail({ subject, bodyHtml, previewText: `Tracking ${labelData.trackingCode}` }) }).catch(() => {})
+        await db.collection('orders').updateOne({ id: order.id }, { $set: { trackingEmailSentAt: now } })
+      }
+      return handleCORS(NextResponse.json({ ok: true, ...labelData }))
+    }
+
+    // ---- Admin: Void shipping label ----
+    const labelVoidMatch = route.match(/^\/admin\/orders\/([\w-]+)\/void-label$/)
+    if (labelVoidMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const order = await db.collection('orders').findOne({ id: labelVoidMatch[1] })
+      if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
+      if (!order.labelUrl) return handleCORS(NextResponse.json({ error: 'No label to void.' }, { status: 400 }))
+      if (order.labelVoidStatus === 'voided') return handleCORS(NextResponse.json({ error: 'Label already voided.' }, { status: 409 }))
+
+      const client = getEasyPost()
+      const now = new Date().toISOString()
+      if (!client) {
+        if (!mockAllowed()) return handleCORS(NextResponse.json({ error: 'EasyPost is not configured.' }, { status: 503 }))
+        await db.collection('orders').updateOne({ id: order.id }, { $set: { labelVoidStatus: 'voided', labelVoidedAt: now, labelUrl: null, updatedAt: now } })
+        return handleCORS(NextResponse.json({ ok: true, mock: true }))
+      }
+      try {
+        await db.collection('orders').updateOne({ id: order.id }, { $set: { labelVoidStatus: 'void_requested', updatedAt: now } })
+        await client.Shipment.refund(order.easypostShipmentId)
+        await db.collection('orders').updateOne({ id: order.id }, { $set: { labelVoidStatus: 'voided', labelVoidedAt: new Date().toISOString(), labelUrl: null, updatedAt: new Date().toISOString() } })
+        return handleCORS(NextResponse.json({ ok: true }))
+      } catch (e) {
+        await db.collection('orders').updateOne({ id: order.id }, { $set: { labelVoidStatus: 'void_failed', labelVoidError: String(e?.message || '').slice(0, 200), updatedAt: new Date().toISOString() } })
+        return handleCORS(NextResponse.json({ error: 'Label void failed. ' + (e?.message || '').slice(0, 200) }, { status: 502 }))
+      }
+    }
+
+    // ---- Admin: Resend tracking email ----
+    const resendTrkMatch = route.match(/^\/admin\/orders\/([\w-]+)\/resend-tracking$/)
+    if (resendTrkMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const order = await db.collection('orders').findOne({ id: resendTrkMatch[1] })
+      if (!order?.trackingCode) return handleCORS(NextResponse.json({ error: 'No tracking on this order.' }, { status: 400 }))
+      const to = order.contact?.email || order.customerEmail
+      if (!to) return handleCORS(NextResponse.json({ error: 'No customer email on file.' }, { status: 400 }))
+      const subject = 'Your Nomadz Gear Order Tracking (Resent)'
+      const bodyHtml = `<p>Hi ${(order.contact?.name || 'there').split(' ')[0]},</p>
+        <p>Here is the tracking info for order <b>${order.code}</b>:</p>
+        <p><b>Tracking Number:</b> <code>${order.trackingCode}</code><br/><b>Carrier:</b> ${order.shippingCarrier}<br/><b>Service:</b> ${order.shippingService || ''}</p>
+        ${order.trackingUrl ? `<p><a href="${order.trackingUrl}" style="display:inline-block;background:#A52443;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;">Track Package →</a></p>` : ''}`
+      await sendEmail({ to, subject, html: wrapHtmlEmail({ subject, bodyHtml }) })
+      await db.collection('orders').updateOne({ id: order.id }, { $set: { trackingEmailSentAt: new Date().toISOString() } })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // ---- Admin: Signed label URL (secure download — never exposed to customer) ----
+    const labelUrlMatch = route.match(/^\/admin\/orders\/([\w-]+)\/label-url$/)
+    if (labelUrlMatch && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const order = await db.collection('orders').findOne({ id: labelUrlMatch[1] })
+      if (!order?.labelUrl) return handleCORS(NextResponse.json({ error: 'No label available.' }, { status: 404 }))
+      return handleCORS(NextResponse.json({ url: order.labelUrl, format: order.labelFormat || 'PDF' }))
+    }
+
+    // ---- EasyPost Webhook ----
+    // Endpoint URL to add in EasyPost dashboard: ${NEXT_PUBLIC_BASE_URL}/api/webhooks/easypost
+    // Signature header: X-Hmac-Signature (validated via easypost.validateWebhook)
+    if (route === '/webhooks/easypost' && method === 'POST') {
+      const raw = await request.text()
+      let event
+      const secret = process.env.EASYPOST_WEBHOOK_SECRET || ''
+      const client = getEasyPost()
+      const sig = request.headers.get('x-hmac-signature') || request.headers.get('X-Hmac-Signature') || ''
+      if (client && secret) {
+        try {
+          event = client.Webhook.validateWebhook(Buffer.from(raw), { 'x-hmac-signature': sig }, secret)
+        } catch (_e) {
+          return handleCORS(NextResponse.json({ error: 'Invalid webhook signature' }, { status: 401 }))
+        }
+      } else {
+        // Unconfigured — parse best-effort so dev testing still works
+        try { event = JSON.parse(raw) } catch (_e) { return handleCORS(NextResponse.json({ error: 'Bad JSON' }, { status: 400 })) }
+      }
+      const eventId = event?.id || event?.result?.id || uuidv4()
+      // Idempotency guard
+      const seen = await db.collection('webhook_events').findOne({ id: eventId })
+      if (seen) return handleCORS(NextResponse.json({ ok: true, duplicate: true }))
+      await db.collection('webhook_events').insertOne({ id: eventId, source: 'easypost', receivedAt: new Date().toISOString(), payload: event })
+
+      // Tracker updated → sync status onto order
+      const tracker = event?.result
+      if (tracker?.tracking_code) {
+        const status = String(tracker.status || 'unknown').toLowerCase()
+        const order = await db.collection('orders').findOne({ trackingCode: tracker.tracking_code })
+        if (order) {
+          const patch = {
+            trackingStatus: status,
+            shipmentStatus: status.replace(/_/g, ' ').replace(/\b\w/g, s => s.toUpperCase()),
+            trackingUrl: tracker.public_url || order.trackingUrl,
+            updatedAt: new Date().toISOString(),
+          }
+          const events = tracker.tracking_details || []
+          if (events.length) patch.shipmentEvents = events
+          await db.collection('orders').updateOne({ id: order.id }, { $set: patch, $push: { shipmentEventLog: { status, receivedAt: new Date().toISOString() } } })
+          // Send milestone emails (delivered / out for delivery) — deduped by status
+          if (['delivered', 'out_for_delivery'].includes(status) && order.contact?.email) {
+            const already = await db.collection('shipment_email_log').findOne({ orderId: order.id, status })
+            if (!already) {
+              const subject = status === 'delivered' ? 'Delivered! Your Nomadz Gear order has arrived' : 'Out for Delivery — Your Nomadz Gear order arrives today'
+              const body = `<p>Hi ${(order.contact?.name || 'there').split(' ')[0]},</p><p>Order <b>${order.code}</b> · Tracking <code>${order.trackingCode}</code></p>${order.trackingUrl ? `<p><a href="${order.trackingUrl}">View tracking</a></p>` : ''}`
+              sendEmail({ to: order.contact.email, subject, html: wrapHtmlEmail({ subject, bodyHtml: body }) }).catch(() => {})
+              await db.collection('shipment_email_log').insertOne({ orderId: order.id, status, sentAt: new Date().toISOString() })
+            }
+          }
+        }
+      }
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // ---- Inventory: Low stock report ----
+    if (route === '/admin/inventory/low-stock' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const products = await db.collection('shop_products').find({ trackInventory: true, status: { $in: ['published', 'sold_out'] } }).toArray()
+      const rows = []
+      for (const p of products) {
+        const threshold = Number(p.lowStockThreshold) || 3
+        const inv = p.inventory || {}
+        for (const key of Object.keys(inv)) {
+          const stock = Number(inv[key]) || 0
+          if (stock <= threshold) rows.push({ productId: p.id, title: p.title, sku: p.sku, variantKey: key, stock, threshold })
+        }
+      }
+      return handleCORS(NextResponse.json({ items: rows }))
+    }
+
+    // ---- Inventory: Transaction log for an order ----
+    const invLogMatch = route.match(/^\/admin\/orders\/([\w-]+)\/inventory-log$/)
+    if (invLogMatch && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const rows = await db.collection('inventory_transactions').find({ orderId: invLogMatch[1] }).sort({ createdAt: 1 }).toArray()
+      return handleCORS(NextResponse.json({ transactions: rows.map(({ _id, ...r }) => r) }))
     }
 
     // ---------- Private print file upload ----------
