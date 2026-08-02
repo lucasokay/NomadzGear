@@ -2854,14 +2854,31 @@ Rules:
         name,
         slug,
         description: String(body.description || ''),
+        imageUrl: String(body.imageUrl || ''),
+        imagePublicId: String(body.imagePublicId || ''),
         sortOrder: Number(body.sortOrder) || 100,
         active: body.active !== false,
+        status: body.status || (body.active === false ? 'archived' : 'active'),
+        seoTitle: String(body.seoTitle || ''),
+        seoDescription: String(body.seoDescription || ''),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       }
       await db.collection('shop_categories').insertOne(doc)
       const { _id, ...clean } = doc
       return handleCORS(NextResponse.json(clean))
+    }
+    // Bulk reorder (categories)
+    if (route === '/admin/shop/categories/reorder' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const ids = Array.isArray(body.ids) ? body.ids : []
+      const now = new Date().toISOString()
+      const ops = ids.map((id, i) => ({
+        updateOne: { filter: { id }, update: { $set: { sortOrder: (i + 1) * 10, updatedAt: now } } },
+      }))
+      if (ops.length) await db.collection('shop_categories').bulkWrite(ops)
+      return handleCORS(NextResponse.json({ ok: true, updated: ops.length }))
     }
     const catIdMatch = route.match(/^\/admin\/shop\/categories\/([\w-]+)$/)
     if (catIdMatch && method === 'PATCH') {
@@ -2871,9 +2888,18 @@ Rules:
       if (body.name != null) patch.name = String(body.name).trim()
       if (body.slug != null) patch.slug = shopSlugify(body.slug)
       if (body.description != null) patch.description = String(body.description)
+      if (body.imageUrl != null) patch.imageUrl = String(body.imageUrl)
+      if (body.imagePublicId != null) patch.imagePublicId = String(body.imagePublicId)
       if (body.sortOrder != null) patch.sortOrder = Number(body.sortOrder) || 0
       if (body.active != null) patch.active = !!body.active
+      if (body.status != null) patch.status = String(body.status)
+      if (body.seoTitle != null) patch.seoTitle = String(body.seoTitle)
+      if (body.seoDescription != null) patch.seoDescription = String(body.seoDescription)
       await db.collection('shop_categories').updateOne({ id: catIdMatch[1] }, { $set: patch })
+      // If name changed, re-denorm in products (best effort)
+      if (patch.name != null) {
+        await db.collection('shop_products').updateMany({ categoryId: catIdMatch[1] }, { $set: { categoryName: patch.name } })
+      }
       return handleCORS(NextResponse.json({ ok: true }))
     }
     if (catIdMatch && method === 'DELETE') {
@@ -2888,6 +2914,210 @@ Rules:
     if (route === '/shop/categories' && method === 'GET') {
       const rows = await db.collection('shop_categories').find({ active: true }).sort({ sortOrder: 1, name: 1 }).toArray()
       return handleCORS(NextResponse.json({ categories: rows.map(({ _id, ...r }) => r) }))
+    }
+
+    // ---------- Colors (Global Palette) ----------
+    if (route === '/admin/shop/colors' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const rows = await db.collection('shop_colors').find({}).sort({ sortOrder: 1, name: 1 }).toArray()
+      return handleCORS(NextResponse.json({ colors: rows.map(({ _id, ...r }) => r) }))
+    }
+    if (route === '/admin/shop/colors' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const name = String(body.name || '').trim()
+      const hex = String(body.hex || '').trim()
+      if (!name) return handleCORS(NextResponse.json({ error: 'Name is required.' }, { status: 400 }))
+      if (!/^#[0-9a-f]{6}$/i.test(hex)) return handleCORS(NextResponse.json({ error: 'Hex must be like #A52443.' }, { status: 400 }))
+      const dup = await db.collection('shop_colors').findOne({ $or: [{ name }, { hex: hex.toLowerCase() }] })
+      if (dup) return handleCORS(NextResponse.json({ error: 'A color with that name or hex already exists.' }, { status: 409 }))
+      const doc = {
+        id: uuidv4(),
+        name,
+        hex: hex.toLowerCase(),
+        active: body.active !== false,
+        sortOrder: Number(body.sortOrder) || 100,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }
+      await db.collection('shop_colors').insertOne(doc)
+      const { _id, ...clean } = doc
+      return handleCORS(NextResponse.json(clean))
+    }
+    if (route === '/admin/shop/colors/reorder' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const ids = Array.isArray(body.ids) ? body.ids : []
+      const now = new Date().toISOString()
+      const ops = ids.map((id, i) => ({ updateOne: { filter: { id }, update: { $set: { sortOrder: (i + 1) * 10, updatedAt: now } } } }))
+      if (ops.length) await db.collection('shop_colors').bulkWrite(ops)
+      return handleCORS(NextResponse.json({ ok: true, updated: ops.length }))
+    }
+    const colorIdMatch = route.match(/^\/admin\/shop\/colors\/([\w-]+)$/)
+    if (colorIdMatch && method === 'PATCH') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const patch = { updatedAt: new Date().toISOString() }
+      if (body.name != null) patch.name = String(body.name).trim()
+      if (body.hex != null) {
+        const h = String(body.hex).trim()
+        if (!/^#[0-9a-f]{6}$/i.test(h)) return handleCORS(NextResponse.json({ error: 'Invalid hex.' }, { status: 400 }))
+        patch.hex = h.toLowerCase()
+      }
+      if (body.active != null) patch.active = !!body.active
+      if (body.sortOrder != null) patch.sortOrder = Number(body.sortOrder) || 0
+      await db.collection('shop_colors').updateOne({ id: colorIdMatch[1] }, { $set: patch })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (colorIdMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('shop_colors').deleteOne({ id: colorIdMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    // Public colors
+    if (route === '/shop/colors' && method === 'GET') {
+      const rows = await db.collection('shop_colors').find({ active: true }).sort({ sortOrder: 1, name: 1 }).toArray()
+      return handleCORS(NextResponse.json({ colors: rows.map(({ _id, ...r }) => r) }))
+    }
+
+    // ---------- Sizes (Global) ----------
+    // Auto-seed defaults if empty (Youth XS→Adult 5XL)
+    async function ensureSizesSeed() {
+      const count = await db.collection('shop_sizes').countDocuments({})
+      if (count > 0) return
+      const defaults = [
+        { code: 'YXS',  label: 'Youth XS',  group: 'Youth' },
+        { code: 'YS',   label: 'Youth S',   group: 'Youth' },
+        { code: 'YM',   label: 'Youth M',   group: 'Youth' },
+        { code: 'YL',   label: 'Youth L',   group: 'Youth' },
+        { code: 'YXL',  label: 'Youth XL',  group: 'Youth' },
+        { code: 'S',    label: 'Adult S',   group: 'Adult' },
+        { code: 'M',    label: 'Adult M',   group: 'Adult' },
+        { code: 'L',    label: 'Adult L',   group: 'Adult' },
+        { code: 'XL',   label: 'Adult XL',  group: 'Adult' },
+        { code: '2XL',  label: 'Adult 2XL', group: 'Adult' },
+        { code: '3XL',  label: 'Adult 3XL', group: 'Adult' },
+        { code: '4XL',  label: 'Adult 4XL', group: 'Adult' },
+        { code: '5XL',  label: 'Adult 5XL', group: 'Adult' },
+      ]
+      const now = new Date().toISOString()
+      await db.collection('shop_sizes').insertMany(defaults.map((s, i) => ({
+        id: uuidv4(), ...s, active: true, sortOrder: (i + 1) * 10, createdAt: now, updatedAt: now,
+      })))
+    }
+    if (route === '/admin/shop/sizes' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await ensureSizesSeed()
+      const rows = await db.collection('shop_sizes').find({}).sort({ sortOrder: 1, code: 1 }).toArray()
+      return handleCORS(NextResponse.json({ sizes: rows.map(({ _id, ...r }) => r) }))
+    }
+    if (route === '/admin/shop/sizes' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const code = String(body.code || '').trim().toUpperCase()
+      const label = String(body.label || '').trim()
+      const group = String(body.group || 'Adult').trim()
+      if (!code || !label) return handleCORS(NextResponse.json({ error: 'Code and label are required.' }, { status: 400 }))
+      const dup = await db.collection('shop_sizes').findOne({ code })
+      if (dup) return handleCORS(NextResponse.json({ error: 'A size with that code already exists.' }, { status: 409 }))
+      const doc = {
+        id: uuidv4(), code, label, group,
+        active: body.active !== false,
+        sortOrder: Number(body.sortOrder) || 999,
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      }
+      await db.collection('shop_sizes').insertOne(doc)
+      const { _id, ...clean } = doc
+      return handleCORS(NextResponse.json(clean))
+    }
+    if (route === '/admin/shop/sizes/reorder' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const ids = Array.isArray(body.ids) ? body.ids : []
+      const now = new Date().toISOString()
+      const ops = ids.map((id, i) => ({ updateOne: { filter: { id }, update: { $set: { sortOrder: (i + 1) * 10, updatedAt: now } } } }))
+      if (ops.length) await db.collection('shop_sizes').bulkWrite(ops)
+      return handleCORS(NextResponse.json({ ok: true, updated: ops.length }))
+    }
+    const sizeIdMatch = route.match(/^\/admin\/shop\/sizes\/([\w-]+)$/)
+    if (sizeIdMatch && method === 'PATCH') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const patch = { updatedAt: new Date().toISOString() }
+      if (body.code != null) patch.code = String(body.code).trim().toUpperCase()
+      if (body.label != null) patch.label = String(body.label).trim()
+      if (body.group != null) patch.group = String(body.group).trim()
+      if (body.active != null) patch.active = !!body.active
+      if (body.sortOrder != null) patch.sortOrder = Number(body.sortOrder) || 0
+      await db.collection('shop_sizes').updateOne({ id: sizeIdMatch[1] }, { $set: patch })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (sizeIdMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('shop_sizes').deleteOne({ id: sizeIdMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (route === '/shop/sizes' && method === 'GET') {
+      await ensureSizesSeed()
+      const rows = await db.collection('shop_sizes').find({ active: true }).sort({ sortOrder: 1, code: 1 }).toArray()
+      return handleCORS(NextResponse.json({ sizes: rows.map(({ _id, ...r }) => r) }))
+    }
+
+    // ---------- Tags (Global) ----------
+    if (route === '/admin/shop/tags' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const url = new URL(request.url)
+      const q = String(url.searchParams.get('q') || '').trim().toLowerCase()
+      const filter = {}
+      if (q) filter.$or = [{ name: { $regex: q, $options: 'i' } }, { slug: { $regex: q, $options: 'i' } }]
+      const rows = await db.collection('shop_tags').find(filter).sort({ name: 1 }).limit(500).toArray()
+      return handleCORS(NextResponse.json({ tags: rows.map(({ _id, ...r }) => r) }))
+    }
+    if (route === '/admin/shop/tags' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const name = String(body.name || '').trim()
+      if (!name) return handleCORS(NextResponse.json({ error: 'Tag name is required.' }, { status: 400 }))
+      const slug = shopSlugify(body.slug || name)
+      const dup = await db.collection('shop_tags').findOne({ $or: [{ slug }, { name }] })
+      if (dup) {
+        // idempotent creation for autocomplete: if it exists, just return it
+        const { _id, ...clean } = dup
+        return handleCORS(NextResponse.json(clean))
+      }
+      const doc = {
+        id: uuidv4(),
+        name,
+        slug,
+        color: /^#[0-9a-f]{6}$/i.test(String(body.color || '')) ? String(body.color).toLowerCase() : '#A52443',
+        status: body.status === 'inactive' ? 'inactive' : 'active',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }
+      await db.collection('shop_tags').insertOne(doc)
+      const { _id, ...clean } = doc
+      return handleCORS(NextResponse.json(clean))
+    }
+    const tagIdMatch = route.match(/^\/admin\/shop\/tags\/([\w-]+)$/)
+    if (tagIdMatch && method === 'PATCH') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const patch = { updatedAt: new Date().toISOString() }
+      if (body.name != null) patch.name = String(body.name).trim()
+      if (body.slug != null) patch.slug = shopSlugify(body.slug)
+      if (body.color != null && /^#[0-9a-f]{6}$/i.test(String(body.color))) patch.color = String(body.color).toLowerCase()
+      if (body.status != null) patch.status = String(body.status)
+      await db.collection('shop_tags').updateOne({ id: tagIdMatch[1] }, { $set: patch })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (tagIdMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('shop_tags').deleteOne({ id: tagIdMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (route === '/shop/tags' && method === 'GET') {
+      const rows = await db.collection('shop_tags').find({ status: 'active' }).sort({ name: 1 }).toArray()
+      return handleCORS(NextResponse.json({ tags: rows.map(({ _id, ...r }) => r) }))
     }
 
     // ---------- Private print file upload ----------

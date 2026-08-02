@@ -2,6 +2,7 @@
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { Plus, Search, Loader2, Trash2, Edit3, Eye, Copy, Archive, CheckSquare, Square, ChevronDown, ChevronLeft, ChevronRight, ShoppingBag, MoreHorizontal, Upload as UploadIcon } from 'lucide-react'
+import ShopSubNav from '@/components/nz/shop-subnav'
 
 const STATUS_STYLES = {
   draft:     { label: 'Draft',     cls: 'bg-white/5 text-white/60 border-white/10' },
@@ -125,6 +126,7 @@ export default function ShopListClient() {
 
   return (
     <div className="space-y-5">
+      <ShopSubNav/>
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
           <div className="text-[11px] tracking-[0.28em] font-semibold uppercase text-[#A52443]">Products · All Products</div>

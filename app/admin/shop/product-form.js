@@ -3,9 +3,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, Save, Send, Eye, Loader2, X, Plus, Trash2, Image as ImageIcon, Upload, Copy as CopyIcon, Archive, Lock, ExternalLink, Check, ChevronDown, DollarSign, Info, FileText, Tag as TagIcon, Palette, Settings2 } from 'lucide-react'
+import ShopSubNav from '@/components/nz/shop-subnav'
 
-// ---- Constants mirrored from /lib/shop-utils.js so the client can render options ----
-const SHOP_SIZES = [
+// Fallback constants — used ONLY if the global taxonomy collections are empty
+// (which will never happen in practice because sizes auto-seed and admin manages the rest).
+const FALLBACK_SIZES = [
   { code: 'YXS',  label: 'Youth XS',  group: 'Youth' },
   { code: 'YS',   label: 'Youth S',   group: 'Youth' },
   { code: 'YM',   label: 'Youth M',   group: 'Youth' },
@@ -26,27 +28,6 @@ const STATUS_OPTIONS = [
   { value: 'hidden',    label: 'Hidden' },
   { value: 'sold_out',  label: 'Sold Out' },
   { value: 'archived',  label: 'Archived' },
-]
-const DEFAULT_COLOR_PRESETS = [
-  { name: 'Black',         hex: '#0e0e11' },
-  { name: 'White',         hex: '#f6f6f4' },
-  { name: 'Sport Gray',    hex: '#c9cbcc' },
-  { name: 'Sand',          hex: '#e0cfa8' },
-  { name: 'Natural',       hex: '#e5d9b8' },
-  { name: 'Military Green',hex: '#4a5031' },
-  { name: 'Forest Green',  hex: '#2b4a2f' },
-  { name: 'Sage',          hex: '#a3b58e' },
-  { name: 'Cherry Red',    hex: '#a4212b' },
-  { name: 'Maroon',        hex: '#5b1a1a' },
-  { name: 'Navy',          hex: '#161f3d' },
-  { name: 'Royal Blue',    hex: '#2440a8' },
-  { name: 'Light Blue',    hex: '#a9c9e2' },
-  { name: 'Pink',          hex: '#f4b5cb' },
-  { name: 'Hot Pink',      hex: '#e63a89' },
-  { name: 'Yellow',        hex: '#f2d040' },
-  { name: 'Orange',        hex: '#e88530' },
-  { name: 'Purple',        hex: '#6d3fa0' },
-  { name: 'Brown',         hex: '#6b4a2b' },
 ]
 
 function slugify(s) {
@@ -94,13 +75,26 @@ export default function ProductForm({ mode = 'create', productId = null }) {
   const [autoSlug, setAutoSlug] = useState(mode === 'create')
   const [tagInput, setTagInput] = useState('')
   const [errors, setErrors] = useState({})
+  // Dynamic taxonomy from Phase 2 collections
+  const [globalColors, setGlobalColors] = useState([])
+  const [globalSizes, setGlobalSizes] = useState(FALLBACK_SIZES.map((s, i) => ({ ...s, id: s.code, active: true, sortOrder: (i + 1) * 10 })))
+  const [globalTags, setGlobalTags] = useState([])
+  const [tagSuggestions, setTagSuggestions] = useState([])
 
-  // load categories + product (edit)
+  // load categories + colors + sizes + tags + product (edit)
   useEffect(() => {
     (async () => {
       try {
-        const c = await fetch('/api/admin/shop/categories', { credentials: 'include', cache: 'no-store' }).then(r => r.json())
-        setCategories(c.categories || [])
+        const [cats, cols, szs, tgs] = await Promise.all([
+          fetch('/api/admin/shop/categories', { credentials: 'include', cache: 'no-store' }).then(r => r.json()).catch(() => ({})),
+          fetch('/api/admin/shop/colors',     { credentials: 'include', cache: 'no-store' }).then(r => r.json()).catch(() => ({})),
+          fetch('/api/admin/shop/sizes',      { credentials: 'include', cache: 'no-store' }).then(r => r.json()).catch(() => ({})),
+          fetch('/api/admin/shop/tags',       { credentials: 'include', cache: 'no-store' }).then(r => r.json()).catch(() => ({})),
+        ])
+        setCategories(cats.categories || [])
+        if (Array.isArray(cols.colors)) setGlobalColors(cols.colors.filter(c => c.active !== false))
+        if (Array.isArray(szs.sizes) && szs.sizes.length) setGlobalSizes(szs.sizes.filter(s => s.active !== false))
+        if (Array.isArray(tgs.tags)) setGlobalTags(tgs.tags.filter(t => t.status !== 'inactive'))
       } catch (_e) { /* silent */ }
       if (mode === 'edit' && productId) {
         try {
@@ -163,17 +157,31 @@ export default function ProductForm({ mode = 'create', productId = null }) {
   }
 
   // ---------- Tags ----------
-  const addTag = (t) => {
+  const addTag = async (t) => {
     const clean = String(t || '').trim().toLowerCase()
     if (!clean) return
     if (form.tags.includes(clean)) return
     update('tags', [...form.tags, clean])
+    // Best-effort: ensure tag exists in global taxonomy (idempotent — server returns existing on dup)
+    try {
+      const r = await fetch('/api/admin/shop/tags', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: clean }) })
+      if (r.ok) {
+        const j = await r.json()
+        setGlobalTags(prev => prev.find(x => x.slug === j.slug) ? prev : [...prev, j])
+      }
+    } catch (_e) { /* silent */ }
   }
   const removeTag = (t) => update('tags', form.tags.filter(x => x !== t))
   const onTagKey = (e) => {
-    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag(tagInput); setTagInput('') }
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag(tagInput); setTagInput(''); setTagSuggestions([]) }
     if (e.key === 'Backspace' && !tagInput && form.tags.length > 0) update('tags', form.tags.slice(0, -1))
   }
+  useEffect(() => {
+    const q = tagInput.trim().toLowerCase()
+    if (!q) { setTagSuggestions([]); return }
+    const sugg = globalTags.filter(t => !form.tags.includes(t.name) && (t.name.toLowerCase().includes(q) || t.slug.includes(q))).slice(0, 6)
+    setTagSuggestions(sugg)
+  }, [tagInput, globalTags, form.tags])
 
   // ---------- Category ----------
   const addCategoryInline = async () => {
@@ -194,12 +202,20 @@ export default function ProductForm({ mode = 'create', productId = null }) {
     if (form.colors.find(c => c.hex.toLowerCase() === preset.hex.toLowerCase())) return
     update('colors', [...form.colors, { id: slugify(preset.name), name: preset.name, hex: preset.hex, mockupUrl: '' }])
   }
-  const addCustomColor = () => {
+  const addCustomColor = async () => {
     const name = prompt('Color name?')
     if (!name) return
     const hex = prompt('Hex color (e.g. #1a2b3c)?', '#7A1028')
     if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) { setFlash({ ok: false, msg: 'Invalid hex.' }); return }
-    update('colors', [...form.colors, { id: slugify(name), name, hex, mockupUrl: '' }])
+    // Also persist to global palette so this color is reusable in future products.
+    try {
+      const r = await fetch('/api/admin/shop/colors', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, hex, sortOrder: (globalColors.length + 1) * 10 }) })
+      if (r.ok) {
+        const j = await r.json()
+        setGlobalColors(prev => prev.find(x => x.hex.toLowerCase() === j.hex.toLowerCase()) ? prev : [...prev, j])
+      }
+    } catch (_e) { /* silent — still add to this product below */ }
+    update('colors', [...form.colors, { id: slugify(name), name, hex: hex.toLowerCase(), mockupUrl: '' }])
   }
   const removeColor = (idx) => update('colors', form.colors.filter((_, i) => i !== idx))
   const setColorMockup = async (idx, file) => {
@@ -298,6 +314,7 @@ export default function ProductForm({ mode = 'create', productId = null }) {
 
   return (
     <div className="space-y-5">
+      <ShopSubNav/>
       {/* Header */}
       <div className="flex items-start justify-between flex-wrap gap-4">
         <div className="min-w-0">
@@ -396,15 +413,32 @@ export default function ProductForm({ mode = 'create', productId = null }) {
               <Field label="Full Description">
                 <textarea value={form.fullDescription} onChange={e => update('fullDescription', e.target.value)} rows={8} placeholder="Write a detailed description about the product…" className={inputCls}/>
               </Field>
-              <Field label="Tags" hint={<span className="text-[10px] text-white/40">Press Enter to add</span>}>
-                <div className={`${inputCls} min-h-[44px] flex items-center flex-wrap gap-1.5 p-2`}>
-                  {form.tags.map(t => (
-                    <span key={t} className="inline-flex items-center gap-1 bg-white/10 border border-white/15 rounded-full px-2 py-0.5 text-[11px]">
-                      {t}
-                      <button onClick={() => removeTag(t)} className="text-white/50 hover:text-red-300"><X className="w-3 h-3"/></button>
-                    </span>
-                  ))}
-                  <input value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={onTagKey} placeholder={form.tags.length ? '' : 'e.g. camping, dad, outdoor…'} className="flex-1 min-w-[140px] bg-transparent outline-none text-sm"/>
+              <Field label="Tags" hint={<span className="text-[10px] text-white/40">Press Enter to add · <Link href="/admin/shop/tags" className="text-[#A52443] hover:underline">Manage</Link></span>}>
+                <div className="relative">
+                  <div className={`${inputCls} min-h-[44px] flex items-center flex-wrap gap-1.5 p-2`}>
+                    {form.tags.map(t => {
+                      const g = globalTags.find(x => x.name.toLowerCase() === t.toLowerCase() || x.slug === t)
+                      return (
+                        <span key={t} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] border" style={g?.color ? { background: g.color + '22', borderColor: g.color + '66', color: '#fff' } : { background: 'rgba(255,255,255,0.1)', borderColor: 'rgba(255,255,255,0.15)' }}>
+                          {g?.color && <span className="w-1.5 h-1.5 rounded-full" style={{ background: g.color }}/>}
+                          {t}
+                          <button onClick={() => removeTag(t)} className="text-white/60 hover:text-red-300"><X className="w-3 h-3"/></button>
+                        </span>
+                      )
+                    })}
+                    <input value={tagInput} onChange={e => setTagInput(e.target.value)} onKeyDown={onTagKey} placeholder={form.tags.length ? '' : 'e.g. camping, dad, outdoor…'} className="flex-1 min-w-[140px] bg-transparent outline-none text-sm"/>
+                  </div>
+                  {tagSuggestions.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full mt-1 z-10 bg-[#111] border border-white/10 rounded-lg shadow-xl overflow-hidden">
+                      {tagSuggestions.map(s => (
+                        <button key={s.id} type="button" onMouseDown={e => { e.preventDefault(); addTag(s.name); setTagInput(''); setTagSuggestions([]) }} className="w-full text-left px-3 py-2 text-xs hover:bg-white/5 inline-flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full" style={{ background: s.color || '#A52443' }}/>
+                          {s.name}
+                          <span className="text-white/30 ml-auto font-mono">/{s.slug}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </Field>
             </div>
@@ -495,19 +529,28 @@ export default function ProductForm({ mode = 'create', productId = null }) {
             <div className="nz-card p-5 space-y-6">
               <SectionTitle icon={Palette}>Colors</SectionTitle>
               <div>
-                <div className="text-xs text-white/60 mb-2">Quick-add from library:</div>
-                <div className="flex items-center flex-wrap gap-2">
-                  {DEFAULT_COLOR_PRESETS.map(p => {
-                    const already = form.colors.find(c => c.hex.toLowerCase() === p.hex.toLowerCase())
-                    return (
-                      <button key={p.hex} onClick={() => addColorPreset(p)} disabled={!!already} title={p.name} className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] border ${already ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/5' : 'border-white/15 bg-white/5 hover:bg-white/10'}`}>
-                        <span className="w-3 h-3 rounded-full border border-white/25" style={{ background: p.hex }}/>
-                        {p.name}
-                      </button>
-                    )
-                  })}
-                  <button onClick={addCustomColor} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] border border-[#A52443]/40 bg-[#A52443]/10 text-[#A52443] hover:bg-[#A52443]/20"><Plus className="w-3 h-3"/> Custom</button>
+                <div className="text-xs text-white/60 mb-2 flex items-center justify-between">
+                  <span>Quick-add from Global Palette{globalColors.length ? ` (${globalColors.length})` : ''}:</span>
+                  <Link href="/admin/shop/colors" target="_blank" className="text-[10px] text-[#A52443] hover:underline inline-flex items-center gap-1"><ExternalLink className="w-3 h-3"/> Manage</Link>
                 </div>
+                {globalColors.length === 0 ? (
+                  <div className="text-[11px] text-white/40 border border-dashed border-white/10 rounded-lg p-3">
+                    No global colors defined yet. <Link href="/admin/shop/colors" className="text-[#A52443] hover:underline">Add colors →</Link> or use “Custom” below to add one directly to this product.
+                  </div>
+                ) : (
+                  <div className="flex items-center flex-wrap gap-2">
+                    {globalColors.map(p => {
+                      const already = form.colors.find(c => c.hex.toLowerCase() === p.hex.toLowerCase())
+                      return (
+                        <button key={p.id || p.hex} onClick={() => addColorPreset(p)} disabled={!!already} title={p.name} className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[11px] border ${already ? 'opacity-40 cursor-not-allowed border-white/10 bg-white/5' : 'border-white/15 bg-white/5 hover:bg-white/10'}`}>
+                          <span className="w-3 h-3 rounded-full border border-white/25" style={{ background: p.hex }}/>
+                          {p.name}
+                        </button>
+                      )
+                    })}
+                    <button onClick={addCustomColor} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] border border-[#A52443]/40 bg-[#A52443]/10 text-[#A52443] hover:bg-[#A52443]/20"><Plus className="w-3 h-3"/> Custom</button>
+                  </div>
+                )}
               </div>
               {form.colors.length > 0 ? (
                 <div className="space-y-2">
@@ -539,22 +582,28 @@ export default function ProductForm({ mode = 'create', productId = null }) {
 
               <SectionTitle icon={Settings2}>Sizes</SectionTitle>
               <div>
-                <div className="text-xs text-white/60 mb-2">Toggle sizes offered for this product:</div>
-                {['Youth', 'Adult'].map(group => (
-                  <div key={group} className="mb-3">
-                    <div className="text-[10px] uppercase tracking-widest text-white/40 mb-1">{group}</div>
-                    <div className="flex items-center flex-wrap gap-2">
-                      {SHOP_SIZES.filter(s => s.group === group).map(s => {
-                        const on = form.sizes.includes(s.code)
-                        return (
-                          <button key={s.code} onClick={() => update('sizes', on ? form.sizes.filter(x => x !== s.code) : [...form.sizes, s.code])} className={`px-3 py-1.5 rounded-md text-xs border ${on ? 'bg-[#A52443]/20 border-[#A52443]/40 text-white' : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10'}`}>
-                            {s.code}
-                          </button>
-                        )
-                      })}
+                <div className="text-xs text-white/60 mb-2 flex items-center justify-between">
+                  <span>Toggle sizes offered for this product:</span>
+                  <Link href="/admin/shop/sizes" target="_blank" className="text-[10px] text-[#A52443] hover:underline inline-flex items-center gap-1"><ExternalLink className="w-3 h-3"/> Manage</Link>
+                </div>
+                {(() => {
+                  const groups = [...new Set(globalSizes.map(s => s.group))]
+                  return groups.map(group => (
+                    <div key={group} className="mb-3">
+                      <div className="text-[10px] uppercase tracking-widest text-white/40 mb-1">{group}</div>
+                      <div className="flex items-center flex-wrap gap-2">
+                        {globalSizes.filter(s => s.group === group).map(s => {
+                          const on = form.sizes.includes(s.code)
+                          return (
+                            <button key={s.code} onClick={() => update('sizes', on ? form.sizes.filter(x => x !== s.code) : [...form.sizes, s.code])} className={`px-3 py-1.5 rounded-md text-xs border ${on ? 'bg-[#A52443]/20 border-[#A52443]/40 text-white' : 'bg-white/5 border-white/10 text-white/50 hover:bg-white/10'}`}>
+                              {s.code}
+                            </button>
+                          )
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                })()}
               </div>
             </div>
           )}
