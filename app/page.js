@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { motion, useScroll, useTransform } from 'framer-motion'
 import { ArrowRight, ArrowUpRight, ShieldCheck, Zap, Gem, Pencil, Truck, Lock, MapPin } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
+import NzFooter from '@/components/nz/footer'
 import ProductMockup from '@/components/nz/product-mockup'
 import RecentWork from '@/components/nz/recent-work'
 import ReviewsSection from '@/components/nz/reviews-section'
@@ -476,25 +477,7 @@ function Home() {
       <ReviewsCarousel/>
 
       {/* Footer */}
-      <footer className="border-t border-white/5 py-10 px-5 mt-10">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-white/50">
-          <div className="flex items-center gap-2">
-            <img src="/brand/nomadz-logo.png" alt="" className="h-6 w-6 object-contain"/>
-            <span>© {new Date().getFullYear()} Nomadz Gear · St. Louis, MO · 100% cotton apparel</span>
-          </div>
-          <div className="flex gap-5 items-center flex-wrap">
-            <Link href="/studio">Designer Studio</Link>
-            <a href="#products">Shop</a>
-            <a href="#faq">FAQ</a>
-            <Link href="/contact">Contact</Link>
-            <Link href="/checkout">Cart</Link>
-            <a href="https://instagram.com/stlmadeco" target="_blank" rel="noopener noreferrer" className="text-[#A52443] hover:text-white">
-              @stlmadeco
-            </a>
-            <Link href="/admin/login" className="text-white/30 hover:text-white/60">Admin</Link>
-          </div>
-        </div>
-      </footer>
+      <NzFooter/>
 
       {/* Hoodie waitlist modal */}
       <HoodieWaitlistModal open={waitlistOpen} onOpenChange={setWaitlistOpen}/>

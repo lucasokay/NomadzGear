@@ -29,7 +29,7 @@ export default function NzNav() {
     { href: '/#about',    label: 'ABOUT US' },
     { href: '/studio',    label: 'DESIGN STUDIO' },
     { href: '/transfers', label: 'TRANSFERS' },
-    { href: '/#products', label: 'SHOP' },
+    { href: '/shop',      label: 'SHOP' },
     { href: '/#how',      label: 'HOW IT WORKS' },
     { href: '/#faq',      label: 'FAQ' },
     { href: '/contact',   label: 'CONTACT' },

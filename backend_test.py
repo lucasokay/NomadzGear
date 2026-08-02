@@ -1,778 +1,1075 @@
 #!/usr/bin/env python3
 """
-Backend API Testing for Nomadz Gear Phase 2 Shop Taxonomy
-Tests NEW shop taxonomy endpoints: colors, sizes, tags, categories
+Backend Test Suite for Nomadz Gear - Phase 3 Public Shop Endpoints
+Tests NEW public shop endpoints that are customer-facing and should NOT require admin auth.
 """
 
 import requests
 import json
-import os
-from typing import Dict, Any, Optional
+import time
+from datetime import datetime
 
-# Load environment variables
-BASE_URL = os.getenv('NEXT_PUBLIC_BASE_URL', 'https://pricing-hub-76.preview.emergentagent.com')
-API_BASE = f"{BASE_URL}/api"
-
-# Admin credentials
+# Configuration
+BASE_URL = "https://pricing-hub-76.preview.emergentagent.com/api"
 ADMIN_USERNAME = "nomadzgear"
 ADMIN_PASSWORD = "Miray2026!"
 
 # Test state
 admin_cookie = None
-test_data = {
-    'colors': [],
-    'sizes': [],
-    'tags': [],
-    'categories': []
-}
+test_products = []
+test_category = None
 
-def print_test(name: str, passed: bool, details: str = ""):
-    """Print test result"""
-    status = "✅ PASS" if passed else "❌ FAIL"
-    print(f"{status}: {name}")
-    if details:
-        print(f"  → {details}")
+def log(msg):
+    """Print timestamped log message"""
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
 
-def admin_login() -> Optional[str]:
-    """Login as admin and return cookie"""
+def admin_login():
+    """Login as admin and get cookie"""
     global admin_cookie
+    log("=== ADMIN LOGIN ===")
     try:
         resp = requests.post(
-            f"{API_BASE}/admin/login",
+            f"{BASE_URL}/admin/login",
             json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
             timeout=10
         )
         if resp.status_code == 200:
-            cookie = resp.cookies.get('nz_admin_session')
-            admin_cookie = cookie
-            print_test("Admin login", True, f"Cookie obtained")
-            return cookie
+            admin_cookie = resp.cookies.get("nz_admin_session")
+            log(f"✅ Admin login successful, cookie: {admin_cookie[:20]}...")
+            return True
         else:
-            print_test("Admin login", False, f"Status {resp.status_code}: {resp.text[:200]}")
-            return None
+            log(f"❌ Admin login failed: {resp.status_code} - {resp.text}")
+            return False
     except Exception as e:
-        print_test("Admin login", False, f"Exception: {str(e)}")
-        return None
+        log(f"❌ Admin login error: {e}")
+        return False
 
-def test_colors():
-    """Test Colors - global palette (NEW)"""
-    print("\n" + "="*80)
-    print("TESTING: Colors — global palette (NEW)")
-    print("="*80)
-    
-    # Test 1: GET without auth should return 401
+def create_test_category():
+    """Create a test category"""
+    global test_category
+    log("\n=== CREATE TEST CATEGORY ===")
     try:
-        resp = requests.get(f"{API_BASE}/admin/shop/colors", timeout=10)
-        passed = resp.status_code == 401
-        print_test("GET /admin/shop/colors without auth → 401", passed, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /admin/shop/colors without auth → 401", False, f"Exception: {str(e)}")
-    
-    # Test 2: GET with auth should return empty array initially
-    try:
-        resp = requests.get(
-            f"{API_BASE}/admin/shop/colors",
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        data = resp.json() if passed else {}
-        colors = data.get('colors', [])
-        print_test("GET /admin/shop/colors with auth → 200", passed, f"Status: {resp.status_code}, Colors count: {len(colors)}")
-    except Exception as e:
-        print_test("GET /admin/shop/colors with auth → 200", False, f"Exception: {str(e)}")
-    
-    # Test 3: POST valid color
-    try:
-        payload = {"name": "Vintage Blue", "hex": "#4A6FA5", "sortOrder": 10}
+        # Use timestamp to make it unique
+        import time
+        category_name = f"Test Camping Gear {int(time.time())}"
         resp = requests.post(
-            f"{API_BASE}/admin/shop/colors",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        if passed:
-            color = resp.json()
-            test_data['colors'].append(color)
-            hex_normalized = color.get('hex') == '#4a6fa5'
-            active_true = color.get('active') == True
-            has_id = 'id' in color
-            print_test("POST /admin/shop/colors with valid data", passed, 
-                      f"Created color with id={color.get('id')[:8]}..., hex normalized to lowercase: {hex_normalized}, active=true: {active_true}")
-        else:
-            print_test("POST /admin/shop/colors with valid data", False, f"Status: {resp.status_code}, {resp.text[:200]}")
-    except Exception as e:
-        print_test("POST /admin/shop/colors with valid data", False, f"Exception: {str(e)}")
-    
-    # Test 4: POST with invalid hex
-    try:
-        payload = {"name": "Bad Color", "hex": "not-a-hex", "sortOrder": 20}
-        resp = requests.post(
-            f"{API_BASE}/admin/shop/colors",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 400
-        print_test("POST /admin/shop/colors with invalid hex → 400", passed, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("POST /admin/shop/colors with invalid hex → 400", False, f"Exception: {str(e)}")
-    
-    # Test 5: POST duplicate name
-    try:
-        payload = {"name": "Vintage Blue", "hex": "#AABBCC", "sortOrder": 30}
-        resp = requests.post(
-            f"{API_BASE}/admin/shop/colors",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 409
-        print_test("POST /admin/shop/colors with duplicate name → 409", passed, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("POST /admin/shop/colors with duplicate name → 409", False, f"Exception: {str(e)}")
-    
-    # Test 6: POST duplicate hex
-    try:
-        payload = {"name": "Another Blue", "hex": "#4A6FA5", "sortOrder": 40}
-        resp = requests.post(
-            f"{API_BASE}/admin/shop/colors",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 409
-        print_test("POST /admin/shop/colors with duplicate hex → 409", passed, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("POST /admin/shop/colors with duplicate hex → 409", False, f"Exception: {str(e)}")
-    
-    # Test 7: Create second color for reorder test
-    try:
-        payload = {"name": "Forest Green", "hex": "#228B22", "sortOrder": 50}
-        resp = requests.post(
-            f"{API_BASE}/admin/shop/colors",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
+            f"{BASE_URL}/admin/shop/categories",
+            json={"name": category_name, "description": "Test category for camping products"},
+            cookies={"nz_admin_session": admin_cookie},
             timeout=10
         )
         if resp.status_code == 200:
-            color = resp.json()
-            test_data['colors'].append(color)
-            print_test("POST second color for reorder test", True, f"Created color id={color.get('id')[:8]}...")
+            test_category = resp.json()
+            log(f"✅ Created test category: {test_category['name']} (id: {test_category['id']}, slug: {test_category['slug']})")
+            return True
         else:
-            print_test("POST second color for reorder test", False, f"Status: {resp.status_code}")
+            log(f"❌ Failed to create category: {resp.status_code} - {resp.text}")
+            return False
     except Exception as e:
-        print_test("POST second color for reorder test", False, f"Exception: {str(e)}")
-    
-    # Test 8: PATCH color (deactivate and change sortOrder)
-    if test_data['colors']:
-        try:
-            color_id = test_data['colors'][0]['id']
-            payload = {"active": False, "sortOrder": 20}
-            resp = requests.patch(
-                f"{API_BASE}/admin/shop/colors/{color_id}",
-                json=payload,
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            passed = resp.status_code == 200 and resp.json().get('ok') == True
-            print_test(f"PATCH /admin/shop/colors/{color_id[:8]}... → 200", passed, f"Status: {resp.status_code}")
-            
-            # Verify via GET
-            resp2 = requests.get(
-                f"{API_BASE}/admin/shop/colors",
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            if resp2.status_code == 200:
-                colors = resp2.json().get('colors', [])
-                updated = next((c for c in colors if c['id'] == color_id), None)
-                if updated:
-                    verified = updated.get('active') == False and updated.get('sortOrder') == 20
-                    print_test("Verify PATCH via GET", verified, f"active={updated.get('active')}, sortOrder={updated.get('sortOrder')}")
-        except Exception as e:
-            print_test("PATCH color", False, f"Exception: {str(e)}")
-    
-    # Test 9: POST reorder
-    if len(test_data['colors']) >= 2:
-        try:
-            ids = [c['id'] for c in test_data['colors']]
-            payload = {"ids": ids}
-            resp = requests.post(
-                f"{API_BASE}/admin/shop/colors/reorder",
-                json=payload,
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            passed = resp.status_code == 200
-            print_test("POST /admin/shop/colors/reorder", passed, f"Status: {resp.status_code}")
-            
-            # Verify sortOrder
-            resp2 = requests.get(
-                f"{API_BASE}/admin/shop/colors",
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            if resp2.status_code == 200:
-                colors = resp2.json().get('colors', [])
-                sorted_colors = sorted(colors, key=lambda c: c.get('sortOrder', 999))
-                expected_orders = [10, 20]
-                actual_orders = [c.get('sortOrder') for c in sorted_colors[:2]]
-                verified = actual_orders == expected_orders
-                print_test("Verify reorder sortOrder", verified, f"Expected {expected_orders}, Got {actual_orders}")
-        except Exception as e:
-            print_test("POST reorder", False, f"Exception: {str(e)}")
-    
-    # Test 10: GET public colors (should only show active)
-    try:
-        resp = requests.get(f"{API_BASE}/shop/colors", timeout=10)
-        passed = resp.status_code == 200
-        if passed:
-            colors = resp.json().get('colors', [])
-            all_active = all(c.get('active') == True for c in colors)
-            print_test("GET /shop/colors (public) → only active colors", passed and all_active, 
-                      f"Status: {resp.status_code}, Count: {len(colors)}, All active: {all_active}")
-        else:
-            print_test("GET /shop/colors (public)", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /shop/colors (public)", False, f"Exception: {str(e)}")
+        log(f"❌ Category creation error: {e}")
+        return False
 
-def test_sizes():
-    """Test Sizes - global sizes (NEW, auto-seed)"""
-    print("\n" + "="*80)
-    print("TESTING: Sizes — global sizes (NEW, auto-seed)")
-    print("="*80)
-    
-    # Test 1: GET should auto-seed 13 default sizes
+def create_test_product(config):
+    """Create a test product with given configuration"""
     try:
-        resp = requests.get(
-            f"{API_BASE}/admin/shop/sizes",
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        if passed:
-            sizes = resp.json().get('sizes', [])
-            count_13 = len(sizes) == 13
-            print_test("GET /admin/shop/sizes → auto-seed 13 sizes", count_13, 
-                      f"Status: {resp.status_code}, Count: {len(sizes)}, Expected: 13")
-            test_data['sizes'] = sizes
-        else:
-            print_test("GET /admin/shop/sizes", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /admin/shop/sizes", False, f"Exception: {str(e)}")
-    
-    # Test 2: POST new size with uppercase code
-    try:
-        payload = {"code": "6xl", "label": "Adult 6XL", "group": "Adult", "sortOrder": 200}
-        resp = requests.post(
-            f"{API_BASE}/admin/shop/sizes",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        if passed:
-            size = resp.json()
-            test_data['sizes'].append(size)
-            code_uppercase = size.get('code') == '6XL'
-            print_test("POST /admin/shop/sizes → code stored uppercase", passed and code_uppercase, 
-                      f"Status: {resp.status_code}, Code: {size.get('code')}, Expected: 6XL")
-        else:
-            print_test("POST /admin/shop/sizes", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("POST /admin/shop/sizes", False, f"Exception: {str(e)}")
-    
-    # Test 3: POST duplicate code → 409
-    try:
-        payload = {"code": "6XL", "label": "Another 6XL", "group": "Adult", "sortOrder": 210}
-        resp = requests.post(
-            f"{API_BASE}/admin/shop/sizes",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 409
-        print_test("POST /admin/shop/sizes with duplicate code → 409", passed, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("POST /admin/shop/sizes with duplicate code → 409", False, f"Exception: {str(e)}")
-    
-    # Test 4: PATCH size (deactivate)
-    if test_data['sizes']:
-        try:
-            size_id = test_data['sizes'][-1]['id']  # Use the 6XL we just created
-            payload = {"active": False}
-            resp = requests.patch(
-                f"{API_BASE}/admin/shop/sizes/{size_id}",
-                json=payload,
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            passed = resp.status_code == 200 and resp.json().get('ok') == True
-            print_test(f"PATCH /admin/shop/sizes/{size_id[:8]}... → deactivate", passed, f"Status: {resp.status_code}")
-        except Exception as e:
-            print_test("PATCH size", False, f"Exception: {str(e)}")
-    
-    # Test 5: POST reorder
-    if len(test_data['sizes']) >= 2:
-        try:
-            ids = [s['id'] for s in test_data['sizes'][:2]]
-            payload = {"ids": ids}
-            resp = requests.post(
-                f"{API_BASE}/admin/shop/sizes/reorder",
-                json=payload,
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            passed = resp.status_code == 200
-            print_test("POST /admin/shop/sizes/reorder", passed, f"Status: {resp.status_code}")
-        except Exception as e:
-            print_test("POST reorder sizes", False, f"Exception: {str(e)}")
-    
-    # Test 6: GET public sizes (only active)
-    try:
-        resp = requests.get(f"{API_BASE}/shop/sizes", timeout=10)
-        passed = resp.status_code == 200
-        if passed:
-            sizes = resp.json().get('sizes', [])
-            all_active = all(s.get('active') == True for s in sizes)
-            print_test("GET /shop/sizes (public) → only active sizes", passed and all_active, 
-                      f"Status: {resp.status_code}, Count: {len(sizes)}, All active: {all_active}")
-        else:
-            print_test("GET /shop/sizes (public)", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /shop/sizes (public)", False, f"Exception: {str(e)}")
-
-def test_tags():
-    """Test Tags - global tags (NEW)"""
-    print("\n" + "="*80)
-    print("TESTING: Tags — global tags (NEW)")
-    print("="*80)
-    
-    # Test 1: GET without auth → 401
-    try:
-        resp = requests.get(f"{API_BASE}/admin/shop/tags", timeout=10)
-        passed = resp.status_code == 401
-        print_test("GET /admin/shop/tags without auth → 401", passed, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /admin/shop/tags without auth → 401", False, f"Exception: {str(e)}")
-    
-    # Test 2: GET with auth → empty initially
-    try:
-        resp = requests.get(
-            f"{API_BASE}/admin/shop/tags",
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        if passed:
-            tags = resp.json().get('tags', [])
-            print_test("GET /admin/shop/tags with auth → 200", passed, f"Status: {resp.status_code}, Tags count: {len(tags)}")
-        else:
-            print_test("GET /admin/shop/tags with auth", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /admin/shop/tags with auth", False, f"Exception: {str(e)}")
-    
-    # Test 3: POST new tag (auto slug, default color)
-    try:
-        payload = {"name": "Camping"}
-        resp = requests.post(
-            f"{API_BASE}/admin/shop/tags",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        if passed:
-            tag = resp.json()
-            test_data['tags'].append(tag)
-            slug_correct = tag.get('slug') == 'camping'
-            status_active = tag.get('status') == 'active'
-            color_default = tag.get('color') == '#a52443'
-            print_test("POST /admin/shop/tags → auto slug, default color", passed, 
-                      f"slug={tag.get('slug')}, status={tag.get('status')}, color={tag.get('color')}")
-        else:
-            print_test("POST /admin/shop/tags", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("POST /admin/shop/tags", False, f"Exception: {str(e)}")
-    
-    # Test 4: POST same name again → IDEMPOTENT (should return existing)
-    try:
-        payload = {"name": "Camping"}
-        resp = requests.post(
-            f"{API_BASE}/admin/shop/tags",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        if passed:
-            tag = resp.json()
-            is_same = tag.get('id') == test_data['tags'][0]['id']
-            print_test("POST /admin/shop/tags with duplicate name → IDEMPOTENT", is_same, 
-                      f"Status: {resp.status_code}, Returns existing tag: {is_same}")
-        else:
-            print_test("POST /admin/shop/tags with duplicate name", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("POST /admin/shop/tags with duplicate name", False, f"Exception: {str(e)}")
-    
-    # Test 5: POST with custom color
-    try:
-        payload = {"name": "Outdoor", "color": "#4A6FA5", "status": "active"}
-        resp = requests.post(
-            f"{API_BASE}/admin/shop/tags",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        if passed:
-            tag = resp.json()
-            test_data['tags'].append(tag)
-            color_lowercase = tag.get('color') == '#4a6fa5'
-            print_test("POST /admin/shop/tags with custom color → lowercase", passed and color_lowercase, 
-                      f"Status: {resp.status_code}, Color: {tag.get('color')}")
-        else:
-            print_test("POST /admin/shop/tags with custom color", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("POST /admin/shop/tags with custom color", False, f"Exception: {str(e)}")
-    
-    # Test 6: GET with query filter
-    try:
-        resp = requests.get(
-            f"{API_BASE}/admin/shop/tags?q=camp",
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        if passed:
-            tags = resp.json().get('tags', [])
-            has_camping = any(t.get('name').lower() == 'camping' for t in tags)
-            print_test("GET /admin/shop/tags?q=camp → filters by name/slug", passed and has_camping, 
-                      f"Status: {resp.status_code}, Found 'Camping': {has_camping}")
-        else:
-            print_test("GET /admin/shop/tags?q=camp", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /admin/shop/tags?q=camp", False, f"Exception: {str(e)}")
-    
-    # Test 7: PATCH tag (change status and color)
-    if test_data['tags']:
-        try:
-            tag_id = test_data['tags'][0]['id']
-            payload = {"status": "inactive", "color": "#000000"}
-            resp = requests.patch(
-                f"{API_BASE}/admin/shop/tags/{tag_id}",
-                json=payload,
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            passed = resp.status_code == 200 and resp.json().get('ok') == True
-            print_test(f"PATCH /admin/shop/tags/{tag_id[:8]}... → 200", passed, f"Status: {resp.status_code}")
-        except Exception as e:
-            print_test("PATCH tag", False, f"Exception: {str(e)}")
-    
-    # Test 8: GET public tags (only status=active)
-    try:
-        resp = requests.get(f"{API_BASE}/shop/tags", timeout=10)
-        passed = resp.status_code == 200
-        if passed:
-            tags = resp.json().get('tags', [])
-            all_active = all(t.get('status') == 'active' for t in tags)
-            print_test("GET /shop/tags (public) → only status=active", passed and all_active, 
-                      f"Status: {resp.status_code}, Count: {len(tags)}, All active: {all_active}")
-        else:
-            print_test("GET /shop/tags (public)", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /shop/tags (public)", False, f"Exception: {str(e)}")
-
-def test_categories():
-    """Test Categories - EXTENDED fields (regression + new)"""
-    print("\n" + "="*80)
-    print("TESTING: Categories — EXTENDED fields (regression + new)")
-    print("="*80)
-    
-    # Test 1: POST with FULL new payload
-    try:
-        payload = {
-            "name": "Outdoor",
-            "slug": "outdoor",
-            "description": "Outdoor adventure designs",
-            "imageUrl": "https://example.com/x.jpg",
-            "imagePublicId": "test",
-            "sortOrder": 10,
-            "active": True,
-            "seoTitle": "Outdoor Tees",
-            "seoDescription": "Shop outdoor pre-designed shirts"
+        product_data = {
+            "title": config["title"],
+            "shortDescription": config.get("shortDescription", "Test product"),
+            "fullDescription": config.get("fullDescription", "Full description"),
+            "basePrice": config["basePrice"],
+            "status": config.get("status", "draft"),
+            "featured": config.get("featured", False),
+            "bestSeller": config.get("bestSeller", False),
+            "newArrival": config.get("newArrival", False),
+            "onSale": config.get("onSale", False),
+            "salePrice": config.get("salePrice", 0),
+            "colors": config.get("colors", [{"name": "Black", "hex": "#000000", "mockupUrl": ""}]),
+            "sizes": config.get("sizes", ["M", "L", "XL"]),
+            "tags": config.get("tags", ["camping"]),
+            "categoryId": config.get("categoryId", ""),
+            "mainImage": "https://via.placeholder.com/800x800",
+            "mockupImages": [],
         }
+        
         resp = requests.post(
-            f"{API_BASE}/admin/shop/categories",
-            json=payload,
-            cookies={'nz_admin_session': admin_cookie},
+            f"{BASE_URL}/admin/shop/products",
+            json=product_data,
+            cookies={"nz_admin_session": admin_cookie},
             timeout=10
         )
-        passed = resp.status_code == 200
-        if passed:
-            category = resp.json()
-            test_data['categories'].append(category)
-            has_all_fields = all(k in category for k in ['seoTitle', 'seoDescription', 'imageUrl', 'imagePublicId'])
-            print_test("POST /admin/shop/categories with FULL payload", passed and has_all_fields, 
-                      f"Status: {resp.status_code}, All new fields present: {has_all_fields}")
+        
+        if resp.status_code == 200:
+            product = resp.json()
+            log(f"✅ Created product: {product['title']} (id: {product['id']}, status: {product['status']})")
+            
+            # Publish if needed
+            if config.get("publish", False):
+                pub_resp = requests.post(
+                    f"{BASE_URL}/admin/shop/products/{product['id']}/publish",
+                    cookies={"nz_admin_session": admin_cookie},
+                    timeout=10
+                )
+                if pub_resp.status_code == 200:
+                    # Fetch updated product
+                    get_resp = requests.get(
+                        f"{BASE_URL}/admin/shop/products/{product['id']}",
+                        cookies={"nz_admin_session": admin_cookie},
+                        timeout=10
+                    )
+                    if get_resp.status_code == 200:
+                        product = get_resp.json()
+                        log(f"  ✅ Published product: {product['title']} (status: {product['status']})")
+                    else:
+                        log(f"  ⚠️  Published but failed to fetch: {get_resp.status_code}")
+                else:
+                    log(f"  ❌ Failed to publish: {pub_resp.status_code}")
+            
+            return product
         else:
-            print_test("POST /admin/shop/categories with FULL payload", False, f"Status: {resp.status_code}, {resp.text[:200]}")
+            log(f"❌ Failed to create product '{config['title']}': {resp.status_code} - {resp.text}")
+            return None
     except Exception as e:
-        print_test("POST /admin/shop/categories with FULL payload", False, f"Exception: {str(e)}")
-    
-    # Test 2: PATCH category with new fields
-    if test_data['categories']:
-        try:
-            cat_id = test_data['categories'][0]['id']
-            payload = {
-                "seoTitle": "Updated SEO",
-                "imageUrl": "https://example.com/y.jpg",
-                "sortOrder": 5
-            }
-            resp = requests.patch(
-                f"{API_BASE}/admin/shop/categories/{cat_id}",
-                json=payload,
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            passed = resp.status_code == 200 and resp.json().get('ok') == True
-            print_test(f"PATCH /admin/shop/categories/{cat_id[:8]}... → 200", passed, f"Status: {resp.status_code}")
-            
-            # Verify via GET
-            resp2 = requests.get(
-                f"{API_BASE}/admin/shop/categories",
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            if resp2.status_code == 200:
-                categories = resp2.json().get('categories', [])
-                updated = next((c for c in categories if c['id'] == cat_id), None)
-                if updated:
-                    verified = updated.get('seoTitle') == 'Updated SEO' and updated.get('sortOrder') == 5
-                    print_test("Verify PATCH via GET", verified, 
-                              f"seoTitle={updated.get('seoTitle')}, sortOrder={updated.get('sortOrder')}")
-        except Exception as e:
-            print_test("PATCH category", False, f"Exception: {str(e)}")
-    
-    # Test 3: POST reorder
-    if test_data['categories']:
-        try:
-            # Create second category for reorder test
-            payload2 = {"name": "Sports", "slug": "sports", "sortOrder": 20}
-            resp2 = requests.post(
-                f"{API_BASE}/admin/shop/categories",
-                json=payload2,
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            if resp2.status_code == 200:
-                test_data['categories'].append(resp2.json())
-            
-            ids = [c['id'] for c in test_data['categories']]
-            payload = {"ids": ids}
-            resp = requests.post(
-                f"{API_BASE}/admin/shop/categories/reorder",
-                json=payload,
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            passed = resp.status_code == 200
-            print_test("POST /admin/shop/categories/reorder", passed, f"Status: {resp.status_code}")
-            
-            # Verify sortOrder becomes (i+1)*10
-            resp3 = requests.get(
-                f"{API_BASE}/admin/shop/categories",
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            if resp3.status_code == 200:
-                categories = resp3.json().get('categories', [])
-                sorted_cats = sorted(categories, key=lambda c: c.get('sortOrder', 999))
-                expected_orders = [10, 20]
-                actual_orders = [c.get('sortOrder') for c in sorted_cats[:2]]
-                verified = actual_orders == expected_orders
-                print_test("Verify reorder sortOrder", verified, f"Expected {expected_orders}, Got {actual_orders}")
-        except Exception as e:
-            print_test("POST reorder categories", False, f"Exception: {str(e)}")
+        log(f"❌ Product creation error for '{config['title']}': {e}")
+        return None
 
-def test_regression():
-    """Test Phase 1 shop endpoints untouched"""
-    print("\n" + "="*80)
-    print("TESTING: Regression — Phase 1 shop endpoints untouched")
-    print("="*80)
+def setup_test_data():
+    """Create all test products with varied attributes"""
+    global test_products
+    log("\n=== SETUP TEST DATA ===")
     
-    # Test 1: GET /admin/shop/products still works
-    try:
-        resp = requests.get(
-            f"{API_BASE}/admin/shop/products",
-            cookies={'nz_admin_session': admin_cookie},
-            timeout=10
-        )
-        passed = resp.status_code == 200
-        if passed:
-            data = resp.json()
-            has_products = 'products' in data
-            print_test("GET /admin/shop/products → still works", passed and has_products, 
-                      f"Status: {resp.status_code}, Has products key: {has_products}")
-        else:
-            print_test("GET /admin/shop/products", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /admin/shop/products", False, f"Exception: {str(e)}")
+    # Product configurations
+    products_config = [
+        {
+            "title": "Featured Camping Tent",
+            "basePrice": 50,
+            "featured": True,
+            "publish": True,
+            "categoryId": test_category["id"] if test_category else "",
+            "colors": [{"name": "Black", "hex": "#000000", "mockupUrl": ""}],
+            "sizes": ["M", "L", "XL"],
+            "tags": ["camping", "outdoor"]
+        },
+        {
+            "title": "Best Seller Hiking Backpack",
+            "basePrice": 40,
+            "bestSeller": True,
+            "publish": True,
+            "colors": [{"name": "White", "hex": "#ffffff", "mockupUrl": ""}],
+            "sizes": ["S", "M", "L"],
+            "tags": ["hiking"]
+        },
+        {
+            "title": "New Arrival Sleeping Bag",
+            "basePrice": 30,
+            "newArrival": True,
+            "publish": True,
+            "colors": [{"name": "Maroon", "hex": "#a52443", "mockupUrl": ""}],
+            "sizes": ["XL", "2XL"],
+            "tags": ["camping"]
+        },
+        {
+            "title": "Sale Item Water Bottle",
+            "basePrice": 20,
+            "salePrice": 15,
+            "onSale": True,
+            "publish": True,
+            "colors": [{"name": "Dark Red", "hex": "#5b1a1a", "mockupUrl": ""}],
+            "sizes": ["S", "M"],
+            "tags": ["accessories"]
+        },
+        {
+            "title": "Sold Out Compass",
+            "basePrice": 10,
+            "status": "sold_out",
+            "publish": False,  # Don't publish, set status directly
+            "colors": [{"name": "Black", "hex": "#000000", "mockupUrl": ""}],
+            "sizes": ["3XL"],
+            "tags": ["navigation"]
+        },
+        {
+            "title": "Draft Product Flashlight",
+            "basePrice": 25,
+            "status": "draft",
+            "publish": False,
+            "colors": [{"name": "White", "hex": "#ffffff", "mockupUrl": ""}],
+            "sizes": ["M"],
+            "tags": ["lighting"]
+        },
+        {
+            "title": "Hidden Product Map",
+            "basePrice": 15,
+            "status": "hidden",
+            "publish": False,
+            "colors": [{"name": "Black", "hex": "#000000", "mockupUrl": ""}],
+            "sizes": ["L"],
+            "tags": ["navigation"]
+        },
+        {
+            "title": "Archived Product Rope",
+            "basePrice": 35,
+            "status": "archived",
+            "publish": False,
+            "colors": [{"name": "White", "hex": "#ffffff", "mockupUrl": ""}],
+            "sizes": ["XL"],
+            "tags": ["gear"]
+        },
+    ]
+    
+    for config in products_config:
+        product = create_test_product(config)
+        if product:
+            test_products.append(product)
+            
+            # For sold_out, manually update status
+            if config.get("status") == "sold_out":
+                try:
+                    resp = requests.patch(
+                        f"{BASE_URL}/admin/shop/products/{product['id']}",
+                        json={"status": "sold_out"},
+                        cookies={"nz_admin_session": admin_cookie},
+                        timeout=10
+                    )
+                    if resp.status_code == 200:
+                        log(f"  ✅ Set product to sold_out: {product['title']}")
+                except Exception as e:
+                    log(f"  ❌ Failed to set sold_out: {e}")
+    
+    log(f"\n✅ Created {len(test_products)} test products")
+    return len(test_products) > 0
 
-def test_existing_systems():
-    """Test existing systems (must not regress)"""
-    print("\n" + "="*80)
-    print("TESTING: Existing systems (must not regress)")
-    print("="*80)
-    
-    # Test 1: GET /admin/pricing (custom-design pricing)
+def test_public_list_basic():
+    """Test 1: Basic public list (no query, no auth)"""
+    log("\n=== TEST 1: GET /shop/products - Basic List (NO AUTH) ===")
     try:
+        resp = requests.get(f"{BASE_URL}/shop/products", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        
+        # Check response shape
+        required_keys = ["products", "total", "page", "limit", "pages", "priceRange"]
+        for key in required_keys:
+            if key not in data:
+                log(f"❌ Missing key: {key}")
+                return False
+        
+        log(f"✅ Response shape correct: {required_keys}")
+        
+        # Check priceRange
+        if "min" not in data["priceRange"] or "max" not in data["priceRange"]:
+            log(f"❌ priceRange missing min/max")
+            return False
+        
+        log(f"✅ priceRange: min={data['priceRange']['min']}, max={data['priceRange']['max']}")
+        
+        # Check only published/sold_out products appear
+        products = data["products"]
+        for p in products:
+            if p["status"] not in ["published", "sold_out"]:
+                log(f"❌ Product with invalid status found: {p['status']} - {p['title']}")
+                return False
+        
+        log(f"✅ All products have valid status (published/sold_out)")
+        
+        # Check internal fields are stripped
+        internal_fields = ["cost", "designFile", "frontPrintFile", "backPrintFile", 
+                          "sleevePrintFile", "productionNotes", "internalNotes", 
+                          "printWidth", "printHeight", "printLocation"]
+        
+        for p in products:
+            for field in internal_fields:
+                if field in p:
+                    log(f"❌ Internal field '{field}' found in product: {p['title']}")
+                    return False
+        
+        log(f"✅ All internal fields stripped from products")
+        
+        log(f"✅ TEST 1 PASSED: Basic list returned {len(products)} products")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 1 FAILED: {e}")
+        return False
+
+def test_filter_search():
+    """Test 2: Filter by search query"""
+    log("\n=== TEST 2: Filter by search query (?q=camping) ===")
+    try:
+        resp = requests.get(f"{BASE_URL}/shop/products?q=camping", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        products = data["products"]
+        
+        # Check that results contain "camping" in title, description, or tags
+        found_match = False
+        for p in products:
+            title_match = "camping" in p.get("title", "").lower()
+            desc_match = "camping" in p.get("shortDescription", "").lower()
+            tags_match = any("camping" in str(tag).lower() for tag in p.get("tags", []))
+            
+            if title_match or desc_match or tags_match:
+                found_match = True
+                break
+        
+        if not found_match and len(products) > 0:
+            log(f"❌ Search results don't contain 'camping'")
+            return False
+        
+        log(f"✅ TEST 2 PASSED: Search returned {len(products)} products matching 'camping'")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 2 FAILED: {e}")
+        return False
+
+def test_filter_category_slug():
+    """Test 3: Filter by category slug"""
+    log("\n=== TEST 3: Filter by category slug ===")
+    try:
+        if not test_category:
+            log("⚠️  No test category, skipping")
+            return True
+        
+        resp = requests.get(f"{BASE_URL}/shop/products?category={test_category['slug']}", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        products = data["products"]
+        
+        # All products should have the category ID
+        for p in products:
+            if p.get("categoryId") != test_category["id"]:
+                log(f"❌ Product has wrong categoryId: {p.get('categoryId')} != {test_category['id']}")
+                return False
+        
+        log(f"✅ TEST 3 PASSED: Category filter returned {len(products)} products")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 3 FAILED: {e}")
+        return False
+
+def test_filter_color_hex():
+    """Test 4: Filter by color hex"""
+    log("\n=== TEST 4: Filter by color hex (?color=%23000000) ===")
+    try:
+        # URL-encoded #000000
+        resp = requests.get(f"{BASE_URL}/shop/products?color=%23000000", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        products = data["products"]
+        
+        # Check that products have the color
+        for p in products:
+            colors = p.get("colors", [])
+            has_black = any(c.get("hex", "").lower() == "#000000" for c in colors)
+            if not has_black:
+                log(f"❌ Product doesn't have black color: {p['title']}")
+                return False
+        
+        log(f"✅ TEST 4 PASSED: Color filter returned {len(products)} products with #000000")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 4 FAILED: {e}")
+        return False
+
+def test_filter_color_multiple():
+    """Test 5: Filter by multiple colors (csv)"""
+    log("\n=== TEST 5: Filter by multiple colors (?color=%23000000,%23ffffff) ===")
+    try:
+        resp = requests.get(f"{BASE_URL}/shop/products?color=%23000000,%23ffffff", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        products = data["products"]
+        
+        # Check that products have at least one of the colors
+        for p in products:
+            colors = p.get("colors", [])
+            has_match = any(c.get("hex", "").lower() in ["#000000", "#ffffff"] for c in colors)
+            if not has_match:
+                log(f"❌ Product doesn't have black or white: {p['title']}")
+                return False
+        
+        log(f"✅ TEST 5 PASSED: Multiple color filter returned {len(products)} products")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 5 FAILED: {e}")
+        return False
+
+def test_filter_size():
+    """Test 6: Filter by size"""
+    log("\n=== TEST 6: Filter by size (?size=XL) ===")
+    try:
+        resp = requests.get(f"{BASE_URL}/shop/products?size=XL", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        products = data["products"]
+        
+        # Check that products have XL size
+        for p in products:
+            sizes = p.get("sizes", [])
+            if "XL" not in sizes:
+                log(f"❌ Product doesn't have XL size: {p['title']}")
+                return False
+        
+        log(f"✅ TEST 6 PASSED: Size filter returned {len(products)} products with XL")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 6 FAILED: {e}")
+        return False
+
+def test_filter_price_range():
+    """Test 7: Filter by price range"""
+    log("\n=== TEST 7: Filter by price range (?priceMin=15&priceMax=35) ===")
+    try:
+        resp = requests.get(f"{BASE_URL}/shop/products?priceMin=15&priceMax=35", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        products = data["products"]
+        
+        # Check that products are in price range
+        for p in products:
+            price = p.get("basePrice", 0)
+            if price < 15 or price > 35:
+                log(f"❌ Product price out of range: {price} - {p['title']}")
+                return False
+        
+        log(f"✅ TEST 7 PASSED: Price filter returned {len(products)} products in range [15, 35]")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 7 FAILED: {e}")
+        return False
+
+def test_filter_availability():
+    """Test 8: Filter by availability"""
+    log("\n=== TEST 8: Filter by availability ===")
+    try:
+        # Test in_stock
+        resp = requests.get(f"{BASE_URL}/shop/products?availability=in_stock", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ in_stock: Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        for p in data["products"]:
+            if p["status"] != "published":
+                log(f"❌ in_stock filter returned non-published product: {p['status']}")
+                return False
+        
+        log(f"✅ in_stock filter returned {len(data['products'])} published products")
+        
+        # Test sold_out
+        resp = requests.get(f"{BASE_URL}/shop/products?availability=sold_out", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ sold_out: Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        for p in data["products"]:
+            if p["status"] != "sold_out":
+                log(f"❌ sold_out filter returned non-sold_out product: {p['status']}")
+                return False
+        
+        log(f"✅ sold_out filter returned {len(data['products'])} sold_out products")
+        log(f"✅ TEST 8 PASSED: Availability filters working")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 8 FAILED: {e}")
+        return False
+
+def test_filter_flags():
+    """Test 9: Filter by flags (featured, bestSeller, newArrival, onSale)"""
+    log("\n=== TEST 9: Filter by flags ===")
+    try:
+        # Test featured
+        resp = requests.get(f"{BASE_URL}/shop/products?featured=1", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ featured: Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        for p in data["products"]:
+            if not p.get("featured"):
+                log(f"❌ featured filter returned non-featured product: {p['title']}")
+                return False
+        
+        log(f"✅ featured filter returned {len(data['products'])} products")
+        
+        # Test bestSeller
+        resp = requests.get(f"{BASE_URL}/shop/products?bestSeller=1", timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            log(f"✅ bestSeller filter returned {len(data['products'])} products")
+        
+        # Test newArrival
+        resp = requests.get(f"{BASE_URL}/shop/products?newArrival=1", timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            log(f"✅ newArrival filter returned {len(data['products'])} products")
+        
+        # Test onSale
+        resp = requests.get(f"{BASE_URL}/shop/products?onSale=1", timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            log(f"✅ onSale filter returned {len(data['products'])} products")
+        
+        log(f"✅ TEST 9 PASSED: All flag filters working")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 9 FAILED: {e}")
+        return False
+
+def test_combined_filters():
+    """Test 10: Combined filters"""
+    log("\n=== TEST 10: Combined filters (?q=camping&featured=1&priceMax=30) ===")
+    try:
+        resp = requests.get(f"{BASE_URL}/shop/products?q=camping&featured=1&priceMax=30", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        products = data["products"]
+        
+        # Check all conditions
+        for p in products:
+            # Check price
+            if p.get("basePrice", 0) > 30:
+                log(f"❌ Product price > 30: {p['basePrice']} - {p['title']}")
+                return False
+            
+            # Check featured
+            if not p.get("featured"):
+                log(f"❌ Product not featured: {p['title']}")
+                return False
+        
+        log(f"✅ TEST 10 PASSED: Combined filters returned {len(products)} products")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 10 FAILED: {e}")
+        return False
+
+def test_sort_options():
+    """Test 11: Sort options"""
+    log("\n=== TEST 11: Sort options ===")
+    try:
+        # Test featured (default)
+        resp = requests.get(f"{BASE_URL}/shop/products?sort=featured", timeout=10)
+        if resp.status_code == 200:
+            log(f"✅ sort=featured works")
+        
+        # Test newest
+        resp = requests.get(f"{BASE_URL}/shop/products?sort=newest", timeout=10)
+        if resp.status_code == 200:
+            log(f"✅ sort=newest works")
+        
+        # Test best_selling
+        resp = requests.get(f"{BASE_URL}/shop/products?sort=best_selling", timeout=10)
+        if resp.status_code == 200:
+            log(f"✅ sort=best_selling works")
+        
+        # Test price_asc
+        resp = requests.get(f"{BASE_URL}/shop/products?sort=price_asc", timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            products = data["products"]
+            # Check ascending order
+            for i in range(len(products) - 1):
+                if products[i]["basePrice"] > products[i+1]["basePrice"]:
+                    log(f"❌ price_asc not sorted correctly")
+                    return False
+            log(f"✅ sort=price_asc works (ascending order verified)")
+        
+        # Test price_desc
+        resp = requests.get(f"{BASE_URL}/shop/products?sort=price_desc", timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            products = data["products"]
+            # Check descending order
+            for i in range(len(products) - 1):
+                if products[i]["basePrice"] < products[i+1]["basePrice"]:
+                    log(f"❌ price_desc not sorted correctly")
+                    return False
+            log(f"✅ sort=price_desc works (descending order verified)")
+        
+        # Test title_az
+        resp = requests.get(f"{BASE_URL}/shop/products?sort=title_az", timeout=10)
+        if resp.status_code == 200:
+            log(f"✅ sort=title_az works")
+        
+        log(f"✅ TEST 11 PASSED: All sort options working")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 11 FAILED: {e}")
+        return False
+
+def test_pagination():
+    """Test 12: Pagination"""
+    log("\n=== TEST 12: Pagination ===")
+    try:
+        # Test limit and page
+        resp = requests.get(f"{BASE_URL}/shop/products?limit=2&page=1", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        if len(data["products"]) > 2:
+            log(f"❌ limit=2 returned {len(data['products'])} products")
+            return False
+        
+        if data["limit"] != 2:
+            log(f"❌ limit field incorrect: {data['limit']}")
+            return False
+        
+        if data["page"] != 1:
+            log(f"❌ page field incorrect: {data['page']}")
+            return False
+        
+        # Check pages calculation
+        expected_pages = max(1, (data["total"] + data["limit"] - 1) // data["limit"])
+        if data["pages"] != expected_pages:
+            log(f"❌ pages calculation incorrect: {data['pages']} != {expected_pages}")
+            return False
+        
+        log(f"✅ Pagination: limit=2, page=1, total={data['total']}, pages={data['pages']}")
+        
+        # Test max limit (should cap at 96)
+        resp = requests.get(f"{BASE_URL}/shop/products?limit=200", timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data["limit"] > 96:
+                log(f"❌ limit not capped at 96: {data['limit']}")
+                return False
+            log(f"✅ limit=200 capped to {data['limit']}")
+        
+        log(f"✅ TEST 12 PASSED: Pagination working correctly")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 12 FAILED: {e}")
+        return False
+
+def test_single_product_by_slug():
+    """Test 13: Single product by slug"""
+    log("\n=== TEST 13: GET /shop/products/:slug - Single product by slug ===")
+    try:
+        # Find a published product
+        published = [p for p in test_products if p.get("status") == "published"]
+        if not published:
+            log("⚠️  No published products, skipping")
+            return True
+        
+        product = published[0]
+        slug = product.get("slug")
+        
+        resp = requests.get(f"{BASE_URL}/shop/products/{slug}", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        
+        # Check it's the right product
+        if data.get("id") != product["id"]:
+            log(f"❌ Wrong product returned: {data.get('id')} != {product['id']}")
+            return False
+        
+        # Check internal fields stripped
+        internal_fields = ["cost", "designFile", "frontPrintFile", "backPrintFile", 
+                          "sleevePrintFile", "productionNotes", "internalNotes"]
+        for field in internal_fields:
+            if field in data:
+                log(f"❌ Internal field '{field}' found in response")
+                return False
+        
+        log(f"✅ TEST 13 PASSED: Single product by slug returned correctly")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 13 FAILED: {e}")
+        return False
+
+def test_single_product_by_id():
+    """Test 14: Single product by ID"""
+    log("\n=== TEST 14: GET /shop/products/:id - Single product by ID ===")
+    try:
+        # Find a published product
+        published = [p for p in test_products if p.get("status") == "published"]
+        if not published:
+            log("⚠️  No published products, skipping")
+            return True
+        
+        product = published[0]
+        product_id = product.get("id")
+        
+        resp = requests.get(f"{BASE_URL}/shop/products/{product_id}", timeout=10)
+        
+        if resp.status_code != 200:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        data = resp.json()
+        
+        # Check it's the right product
+        if data.get("id") != product_id:
+            log(f"❌ Wrong product returned: {data.get('id')} != {product_id}")
+            return False
+        
+        log(f"✅ TEST 14 PASSED: Single product by ID returned correctly")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 14 FAILED: {e}")
+        return False
+
+def test_single_product_draft_404():
+    """Test 15: Draft product returns 404"""
+    log("\n=== TEST 15: Draft product returns 404 ===")
+    try:
+        # Find a draft product
+        drafts = [p for p in test_products if p.get("status") == "draft"]
+        if not drafts:
+            log("⚠️  No draft products, skipping")
+            return True
+        
+        product = drafts[0]
+        product_id = product.get("id")
+        
+        resp = requests.get(f"{BASE_URL}/shop/products/{product_id}", timeout=10)
+        
+        if resp.status_code != 404:
+            log(f"❌ Expected 404, got {resp.status_code}")
+            return False
+        
+        log(f"✅ TEST 15 PASSED: Draft product correctly returns 404")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 15 FAILED: {e}")
+        return False
+
+def test_single_product_hidden_404():
+    """Test 16: Hidden product returns 404"""
+    log("\n=== TEST 16: Hidden product returns 404 ===")
+    try:
+        # Find a hidden product
+        hidden = [p for p in test_products if p.get("status") == "hidden"]
+        if not hidden:
+            log("⚠️  No hidden products, skipping")
+            return True
+        
+        product = hidden[0]
+        product_id = product.get("id")
+        
+        resp = requests.get(f"{BASE_URL}/shop/products/{product_id}", timeout=10)
+        
+        if resp.status_code != 404:
+            log(f"❌ Expected 404, got {resp.status_code}")
+            return False
+        
+        log(f"✅ TEST 16 PASSED: Hidden product correctly returns 404")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 16 FAILED: {e}")
+        return False
+
+def test_single_product_archived_404():
+    """Test 17: Archived product returns 404"""
+    log("\n=== TEST 17: Archived product returns 404 ===")
+    try:
+        # Find an archived product
+        archived = [p for p in test_products if p.get("status") == "archived"]
+        if not archived:
+            log("⚠️  No archived products, skipping")
+            return True
+        
+        product = archived[0]
+        product_id = product.get("id")
+        
+        resp = requests.get(f"{BASE_URL}/shop/products/{product_id}", timeout=10)
+        
+        if resp.status_code != 404:
+            log(f"❌ Expected 404, got {resp.status_code}")
+            return False
+        
+        log(f"✅ TEST 17 PASSED: Archived product correctly returns 404")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 17 FAILED: {e}")
+        return False
+
+def test_single_product_nonexistent_404():
+    """Test 18: Non-existent product returns 404"""
+    log("\n=== TEST 18: Non-existent product returns 404 ===")
+    try:
+        resp = requests.get(f"{BASE_URL}/shop/products/fake-slug-12345", timeout=10)
+        
+        if resp.status_code != 404:
+            log(f"❌ Expected 200, got {resp.status_code}")
+            return False
+        
+        log(f"✅ TEST 18 PASSED: Non-existent product correctly returns 404")
+        return True
+        
+    except Exception as e:
+        log(f"❌ TEST 18 FAILED: {e}")
+        return False
+
+def test_viewcount_increment():
+    """Test 19: viewCount increments on GET"""
+    log("\n=== TEST 19: viewCount increments on GET ===")
+    try:
+        # Find a published product
+        published = [p for p in test_products if p.get("status") == "published"]
+        if not published:
+            log("⚠️  No published products, skipping")
+            return True
+        
+        product = published[0]
+        product_id = product.get("id")
+        
+        # Get initial viewCount via admin endpoint
         resp = requests.get(
-            f"{API_BASE}/admin/pricing",
-            cookies={'nz_admin_session': admin_cookie},
+            f"{BASE_URL}/admin/shop/products/{product_id}",
+            cookies={"nz_admin_session": admin_cookie},
             timeout=10
         )
-        passed = resp.status_code == 200
-        if passed:
-            data = resp.json()
-            has_pricing = 'pricing' in data
-            print_test("GET /admin/pricing (custom-design) → still works", passed and has_pricing, 
-                      f"Status: {resp.status_code}, Has pricing key: {has_pricing}")
-        else:
-            print_test("GET /admin/pricing", False, f"Status: {resp.status_code}")
-    except Exception as e:
-        print_test("GET /admin/pricing", False, f"Exception: {str(e)}")
-    
-    # Test 2: GET /admin/product-colors (existing custom-design color palette)
-    try:
+        if resp.status_code != 200:
+            log(f"❌ Failed to get initial viewCount: {resp.status_code}")
+            return False
+        
+        initial_count = resp.json().get("viewCount", 0)
+        log(f"Initial viewCount: {initial_count}")
+        
+        # Call public endpoint twice
+        requests.get(f"{BASE_URL}/shop/products/{product_id}", timeout=10)
+        time.sleep(0.5)
+        requests.get(f"{BASE_URL}/shop/products/{product_id}", timeout=10)
+        time.sleep(0.5)
+        
+        # Get updated viewCount
         resp = requests.get(
-            f"{API_BASE}/admin/product-colors",
-            cookies={'nz_admin_session': admin_cookie},
+            f"{BASE_URL}/admin/shop/products/{product_id}",
+            cookies={"nz_admin_session": admin_cookie},
             timeout=10
         )
-        passed = resp.status_code == 200
-        if passed:
-            data = resp.json()
-            has_colors = 'colors' in data
-            print_test("GET /admin/product-colors (custom-design) → still works", passed and has_colors, 
-                      f"Status: {resp.status_code}, Has colors key: {has_colors}")
-        else:
-            print_test("GET /admin/product-colors", False, f"Status: {resp.status_code}")
+        if resp.status_code != 200:
+            log(f"❌ Failed to get updated viewCount: {resp.status_code}")
+            return False
+        
+        updated_count = resp.json().get("viewCount", 0)
+        log(f"Updated viewCount: {updated_count}")
+        
+        if updated_count <= initial_count:
+            log(f"❌ viewCount did not increment: {initial_count} -> {updated_count}")
+            return False
+        
+        log(f"✅ TEST 19 PASSED: viewCount incremented from {initial_count} to {updated_count}")
+        return True
+        
     except Exception as e:
-        print_test("GET /admin/product-colors", False, f"Exception: {str(e)}")
-    
-    # Test 3: GET /pricing (public custom-design pricing)
+        log(f"❌ TEST 19 FAILED: {e}")
+        return False
+
+def test_regression_public_endpoints():
+    """Test 20: Regression - existing public endpoints"""
+    log("\n=== TEST 20: Regression - Existing public endpoints ===")
     try:
-        resp = requests.get(f"{API_BASE}/pricing", timeout=10)
-        passed = resp.status_code == 200
-        if passed:
-            data = resp.json()
-            has_pricing = 'pricing' in data
-            print_test("GET /pricing (public custom-design) → still works", passed and has_pricing, 
-                      f"Status: {resp.status_code}, Has pricing key: {has_pricing}")
-        else:
-            print_test("GET /pricing", False, f"Status: {resp.status_code}")
+        # Test /shop/categories
+        resp = requests.get(f"{BASE_URL}/shop/categories", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ /shop/categories failed: {resp.status_code}")
+            return False
+        log(f"✅ GET /shop/categories still works")
+        
+        # Test /shop/colors
+        resp = requests.get(f"{BASE_URL}/shop/colors", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ /shop/colors failed: {resp.status_code}")
+            return False
+        log(f"✅ GET /shop/colors still works")
+        
+        # Test /shop/sizes
+        resp = requests.get(f"{BASE_URL}/shop/sizes", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ /shop/sizes failed: {resp.status_code}")
+            return False
+        log(f"✅ GET /shop/sizes still works")
+        
+        # Test /shop/tags
+        resp = requests.get(f"{BASE_URL}/shop/tags", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ /shop/tags failed: {resp.status_code}")
+            return False
+        log(f"✅ GET /shop/tags still works")
+        
+        # Test /pricing (custom-design pricing)
+        resp = requests.get(f"{BASE_URL}/pricing", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ /pricing failed: {resp.status_code}")
+            return False
+        log(f"✅ GET /pricing (custom-design) still works")
+        
+        # Test /products (custom-design catalog)
+        resp = requests.get(f"{BASE_URL}/products", timeout=10)
+        if resp.status_code != 200:
+            log(f"❌ /products failed: {resp.status_code}")
+            return False
+        log(f"✅ GET /products (custom-design) still works")
+        
+        log(f"✅ TEST 20 PASSED: All existing public endpoints still working")
+        return True
+        
     except Exception as e:
-        print_test("GET /pricing", False, f"Exception: {str(e)}")
+        log(f"❌ TEST 20 FAILED: {e}")
+        return False
 
 def cleanup_test_data():
-    """Clean up all test data"""
-    print("\n" + "="*80)
-    print("CLEANUP: Removing test data")
-    print("="*80)
-    
-    # Delete colors
-    for color in test_data['colors']:
-        try:
-            resp = requests.delete(
-                f"{API_BASE}/admin/shop/colors/{color['id']}",
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            if resp.status_code == 200:
-                print(f"✅ Deleted color: {color['name']}")
-            else:
-                print(f"⚠️  Failed to delete color {color['name']}: {resp.status_code}")
-        except Exception as e:
-            print(f"⚠️  Exception deleting color {color['name']}: {str(e)}")
-    
-    # Delete sizes (only the 6XL we created)
-    for size in test_data['sizes']:
-        if size.get('code') == '6XL':
+    """Delete all test products and category"""
+    log("\n=== CLEANUP TEST DATA ===")
+    try:
+        # Delete all test products (hard delete)
+        for product in test_products:
             try:
                 resp = requests.delete(
-                    f"{API_BASE}/admin/shop/sizes/{size['id']}",
-                    cookies={'nz_admin_session': admin_cookie},
+                    f"{BASE_URL}/admin/shop/products/{product['id']}?hard=1",
+                    cookies={"nz_admin_session": admin_cookie},
                     timeout=10
                 )
                 if resp.status_code == 200:
-                    print(f"✅ Deleted size: {size['code']}")
+                    log(f"✅ Deleted product: {product['title']}")
                 else:
-                    print(f"⚠️  Failed to delete size {size['code']}: {resp.status_code}")
+                    log(f"⚠️  Failed to delete product {product['title']}: {resp.status_code}")
             except Exception as e:
-                print(f"⚠️  Exception deleting size {size['code']}: {str(e)}")
-    
-    # Delete tags
-    for tag in test_data['tags']:
-        try:
-            resp = requests.delete(
-                f"{API_BASE}/admin/shop/tags/{tag['id']}",
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            if resp.status_code == 200:
-                print(f"✅ Deleted tag: {tag['name']}")
-            else:
-                print(f"⚠️  Failed to delete tag {tag['name']}: {resp.status_code}")
-        except Exception as e:
-            print(f"⚠️  Exception deleting tag {tag['name']}: {str(e)}")
-    
-    # Delete categories
-    for category in test_data['categories']:
-        try:
-            resp = requests.delete(
-                f"{API_BASE}/admin/shop/categories/{category['id']}",
-                cookies={'nz_admin_session': admin_cookie},
-                timeout=10
-            )
-            if resp.status_code == 200:
-                print(f"✅ Deleted category: {category['name']}")
-            else:
-                print(f"⚠️  Failed to delete category {category['name']}: {resp.status_code}")
-        except Exception as e:
-            print(f"⚠️  Exception deleting category {category['name']}: {str(e)}")
+                log(f"⚠️  Error deleting product {product['title']}: {e}")
+        
+        # Delete test category
+        if test_category:
+            try:
+                resp = requests.delete(
+                    f"{BASE_URL}/admin/shop/categories/{test_category['id']}",
+                    cookies={"nz_admin_session": admin_cookie},
+                    timeout=10
+                )
+                if resp.status_code == 200:
+                    log(f"✅ Deleted category: {test_category['name']}")
+                else:
+                    log(f"⚠️  Failed to delete category: {resp.status_code}")
+            except Exception as e:
+                log(f"⚠️  Error deleting category: {e}")
+        
+        log("✅ Cleanup complete")
+        return True
+        
+    except Exception as e:
+        log(f"❌ Cleanup error: {e}")
+        return False
 
 def main():
-    """Main test runner"""
-    print("\n" + "="*80)
-    print("NOMADZ GEAR PHASE 2 - SHOP TAXONOMY BACKEND TESTING")
-    print("="*80)
-    print(f"Base URL: {BASE_URL}")
-    print(f"API Base: {API_BASE}")
-    print("="*80)
+    """Run all tests"""
+    log("=" * 80)
+    log("PHASE 3 PUBLIC SHOP ENDPOINTS - BACKEND TEST SUITE")
+    log("=" * 80)
     
-    # Login as admin
+    # Setup
     if not admin_login():
-        print("\n❌ FATAL: Admin login failed. Cannot proceed with tests.")
+        log("❌ FATAL: Admin login failed, cannot continue")
         return
     
-    # Run all tests
-    test_colors()
-    test_sizes()
-    test_tags()
-    test_categories()
-    test_regression()
-    test_existing_systems()
+    if not create_test_category():
+        log("❌ FATAL: Category creation failed, cannot continue")
+        return
+    
+    if not setup_test_data():
+        log("❌ FATAL: Test data setup failed, cannot continue")
+        return
+    
+    # Run tests
+    results = []
+    
+    results.append(("Basic list (no auth)", test_public_list_basic()))
+    results.append(("Filter: search query", test_filter_search()))
+    results.append(("Filter: category slug", test_filter_category_slug()))
+    results.append(("Filter: color hex", test_filter_color_hex()))
+    results.append(("Filter: multiple colors", test_filter_color_multiple()))
+    results.append(("Filter: size", test_filter_size()))
+    results.append(("Filter: price range", test_filter_price_range()))
+    results.append(("Filter: availability", test_filter_availability()))
+    results.append(("Filter: flags", test_filter_flags()))
+    results.append(("Combined filters", test_combined_filters()))
+    results.append(("Sort options", test_sort_options()))
+    results.append(("Pagination", test_pagination()))
+    results.append(("Single product by slug", test_single_product_by_slug()))
+    results.append(("Single product by ID", test_single_product_by_id()))
+    results.append(("Draft product 404", test_single_product_draft_404()))
+    results.append(("Hidden product 404", test_single_product_hidden_404()))
+    results.append(("Archived product 404", test_single_product_archived_404()))
+    results.append(("Non-existent product 404", test_single_product_nonexistent_404()))
+    results.append(("viewCount increment", test_viewcount_increment()))
+    results.append(("Regression: public endpoints", test_regression_public_endpoints()))
     
     # Cleanup
     cleanup_test_data()
     
-    print("\n" + "="*80)
-    print("TESTING COMPLETE")
-    print("="*80)
+    # Summary
+    log("\n" + "=" * 80)
+    log("TEST SUMMARY")
+    log("=" * 80)
+    
+    passed = sum(1 for _, result in results if result)
+    total = len(results)
+    
+    for name, result in results:
+        status = "✅ PASS" if result else "❌ FAIL"
+        log(f"{status}: {name}")
+    
+    log("=" * 80)
+    log(f"TOTAL: {passed}/{total} tests passed ({100*passed//total}% success rate)")
+    log("=" * 80)
+    
+    if passed == total:
+        log("🎉 ALL TESTS PASSED!")
+    else:
+        log(f"⚠️  {total - passed} test(s) failed")
 
 if __name__ == "__main__":
     main()

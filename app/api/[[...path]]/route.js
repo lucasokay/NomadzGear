@@ -3120,6 +3120,126 @@ Rules:
       return handleCORS(NextResponse.json({ tags: rows.map(({ _id, ...r }) => r) }))
     }
 
+    // ---------- Public Shop Products (customer-facing) ----------
+    // Only returns products the customer is allowed to see (published or sold_out).
+    // Strips all internal fields (cost, print files, production notes, etc.).
+    if (route === '/shop/products' && method === 'GET') {
+      const url = new URL(request.url)
+      const q = String(url.searchParams.get('q') || '').trim()
+      const categoryId   = url.searchParams.get('categoryId') || ''
+      const categorySlug = url.searchParams.get('category') || ''
+      const colorHex     = url.searchParams.get('color') || ''      // hex OR name
+      const size         = url.searchParams.get('size') || ''       // e.g. XL
+      const priceMin     = url.searchParams.get('priceMin')
+      const priceMax     = url.searchParams.get('priceMax')
+      const availability = url.searchParams.get('availability') || '' // in_stock | sold_out
+      const featured     = url.searchParams.get('featured') === '1'
+      const bestSeller   = url.searchParams.get('bestSeller') === '1'
+      const newArrival   = url.searchParams.get('newArrival') === '1'
+      const onSale       = url.searchParams.get('onSale') === '1'
+      const sort         = url.searchParams.get('sort') || 'featured'
+      const page         = Math.max(1, parseInt(url.searchParams.get('page') || '1'))
+      const limit        = Math.min(96, Math.max(1, parseInt(url.searchParams.get('limit') || '24')))
+      const skip         = (page - 1) * limit
+
+      // Only visible statuses
+      const filter = { status: { $in: ['published', 'sold_out'] } }
+      if (availability === 'in_stock') filter.status = 'published'
+      if (availability === 'sold_out') filter.status = 'sold_out'
+
+      if (categoryId)   filter.categoryId = categoryId
+      if (categorySlug) {
+        const c = await db.collection('shop_categories').findOne({ slug: categorySlug, active: true })
+        filter.categoryId = c?.id || '___none___'
+      }
+      if (colorHex) {
+        // Match by hex OR name (case-insensitive)
+        const parts = colorHex.split(',').map(s => s.trim()).filter(Boolean)
+        const hexOnly = parts.filter(p => /^#?[0-9a-f]{6}$/i.test(p)).map(p => (p.startsWith('#') ? p : '#' + p).toLowerCase())
+        const nameOnly = parts.filter(p => !/^#?[0-9a-f]{6}$/i.test(p))
+        const or = []
+        if (hexOnly.length) or.push({ 'colors.hex': { $in: hexOnly } })
+        if (nameOnly.length) or.push({ 'colors.name': { $in: nameOnly.map(n => new RegExp('^' + n + '$', 'i')) } })
+        if (or.length) filter.$or = or
+      }
+      if (size) {
+        const sizes = size.split(',').map(s => s.trim()).filter(Boolean)
+        if (sizes.length) filter.sizes = { $in: sizes }
+      }
+      const priceCond = {}
+      if (priceMin && !isNaN(Number(priceMin))) priceCond.$gte = Number(priceMin)
+      if (priceMax && !isNaN(Number(priceMax))) priceCond.$lte = Number(priceMax)
+      if (Object.keys(priceCond).length) filter.basePrice = priceCond
+      if (featured)   filter.featured = true
+      if (bestSeller) filter.bestSeller = true
+      if (newArrival) filter.newArrival = true
+      if (onSale)     filter.$or = [...(filter.$or || []), { onSale: true }, { salePrice: { $gt: 0 } }]
+      if (q) {
+        const rx = { $regex: q, $options: 'i' }
+        // Merge with existing $or if present
+        const searchOr = [{ title: rx }, { shortDescription: rx }, { fullDescription: rx }, { tags: rx }, { sku: rx }]
+        if (filter.$or) {
+          filter.$and = [{ $or: filter.$or }, { $or: searchOr }]
+          delete filter.$or
+        } else {
+          filter.$or = searchOr
+        }
+      }
+
+      const sortMap = {
+        featured:     { featured: -1, bestSeller: -1, publishedAt: -1 },
+        newest:       { publishedAt: -1, createdAt: -1 },
+        best_selling: { salesCount: -1, publishedAt: -1 },
+        price_asc:    { basePrice: 1 },
+        price_desc:   { basePrice: -1 },
+        title_az:     { title: 1 },
+      }
+      const sortBy = sortMap[sort] || sortMap.featured
+
+      const [rows, total, priceRange] = await Promise.all([
+        db.collection('shop_products').find(filter).sort(sortBy).skip(skip).limit(limit).toArray(),
+        db.collection('shop_products').countDocuments(filter),
+        db.collection('shop_products').aggregate([
+          { $match: { status: { $in: ['published', 'sold_out'] } } },
+          { $group: { _id: null, min: { $min: '$basePrice' }, max: { $max: '$basePrice' } } },
+        ]).toArray(),
+      ])
+
+      const products = rows.map(p => {
+        // Strip internal fields
+        const {
+          _id, cost, designFile, frontPrintFile, backPrintFile, sleevePrintFile,
+          productionNotes, internalNotes, printWidth, printHeight, printLocation, ...rest
+        } = p
+        return rest
+      })
+
+      const range = priceRange[0] || {}
+      return handleCORS(NextResponse.json({
+        products, total, page, limit,
+        pages: Math.max(1, Math.ceil(total / limit)),
+        priceRange: { min: range.min || 0, max: range.max || 0 },
+      }))
+    }
+
+    // Public single product (by slug or id)
+    const publicProductMatch = route.match(/^\/shop\/products\/([\w-]+)$/)
+    if (publicProductMatch && method === 'GET') {
+      const key = publicProductMatch[1]
+      const p = await db.collection('shop_products').findOne({
+        $or: [{ slug: key }, { id: key }],
+        status: { $in: ['published', 'sold_out'] },
+      })
+      if (!p) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      // increment view count best-effort (fire-and-forget)
+      db.collection('shop_products').updateOne({ id: p.id }, { $inc: { viewCount: 1 } }).catch(() => {})
+      const {
+        _id, cost, designFile, frontPrintFile, backPrintFile, sleevePrintFile,
+        productionNotes, internalNotes, ...rest
+      } = p
+      return handleCORS(NextResponse.json(rest))
+    }
+
     // ---------- Private print file upload ----------
     // Uses Cloudinary type: 'authenticated' so the resource is NOT accessible via
     // its public secure_url. Admins retrieve a short-lived signed URL via
