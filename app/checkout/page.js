@@ -55,13 +55,54 @@ export default function CheckoutPage() {
   const needsPickup   = useMemo(() => items.some(it =>  it.pickup), [items])
   const shipItemCount = useMemo(() => items.filter(it => !it.pickup).reduce((s, it) => s + (Number(it.quantity) || 1), 0), [items])
 
-  // Real-time shipping cost from ZIP-zone table (based on chosen state).
-  // Overrides the cart's rough shipping estimate when the customer picks a state.
+  // ----- Phase 5A: EasyPost live rates (opt-in when configured OR mock allowed) -----
+  const [epStatus, setEpStatus] = useState(null) // { configured, mode, mockAllowed, senderConfigured }
+  const [epRates, setEpRates] = useState([])
+  const [epRateSel, setEpRateSel] = useState(null)  // { quoteId, carrier, service, amount, deliveryDays, isMock }
+  const [epMock, setEpMock] = useState(false)
+  const [epLoading, setEpLoading] = useState(false)
+  const [epError, setEpError] = useState(null)
+  useEffect(() => { fetch('/api/shipping/status', { cache: 'no-store' }).then(r => r.json()).then(setEpStatus).catch(() => {}) }, [])
+  const canUseEP = !!(epStatus && (epStatus.configured || epStatus.mockAllowed) && epStatus.senderConfigured)
+  const epAddressComplete = shippingAddress.line1 && shippingAddress.city && shippingAddress.state && shippingAddress.zip && contact.name
+  // Debounced rate fetch when address is complete
+  useEffect(() => {
+    if (!needsShipping || !canUseEP || !epAddressComplete) { setEpRates([]); setEpRateSel(null); return }
+    const t = setTimeout(async () => {
+      setEpLoading(true); setEpError(null)
+      try {
+        const r = await fetch('/api/shipping/rates', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items,
+            address: {
+              name: contact.name, street1: shippingAddress.line1, street2: shippingAddress.line2,
+              city: shippingAddress.city, state: shippingAddress.state, zip: shippingAddress.zip,
+              country: 'US', phone: contact.phone, email: contact.email,
+            },
+          })
+        })
+        const j = await r.json()
+        if (!r.ok) throw new Error(j.error || 'Rate fetch failed')
+        setEpRates(j.rates || []); setEpMock(!!j.mock)
+        // Auto-select cheapest
+        if ((j.rates || []).length && !epRateSel) {
+          const cheapest = [...j.rates].sort((a, b) => a.amount - b.amount)[0]
+          setEpRateSel(cheapest)
+        }
+      } catch (e) { setEpError(e.message); setEpRates([]); setEpRateSel(null) }
+      setEpLoading(false)
+    }, 500)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, shippingAddress, contact.name, contact.phone, contact.email, needsShipping, canUseEP, epAddressComplete])
+
+  // Shipping cost: prefer selected EP rate; fall back to zone estimate
   const dynamicShipping = useMemo(() => {
     if (!needsShipping) return 0
+    if (canUseEP && epRateSel) return Number(epRateSel.amount) || 0
     const c = calcShippingCost(shippingAddress.state, shipItemCount)
     return c == null ? cartShipping : c
-  }, [shippingAddress.state, shipItemCount, needsShipping, cartShipping])
+  }, [shippingAddress.state, shipItemCount, needsShipping, cartShipping, canUseEP, epRateSel])
   const shipping = needsShipping ? dynamicShipping : 0
 
   // Prefill contact from signed-in customer
@@ -127,6 +168,9 @@ export default function CheckoutPage() {
       needsPickup,
       shippingAddress: needsShipping ? shippingAddress : null,
       shippingCost: needsShipping ? shipping : 0,
+      // Phase 5A: server-side EasyPost quote binding
+      shippingQuoteId: (canUseEP && epRateSel) ? epRateSel.quoteId : null,
+      pickup: !needsShipping && needsPickup,     // used by /checkout/stripe as delivery.pickup
       pickupMethod: needsPickup ? pickupMethod : null,
       pickupNote: needsPickup ? pickupNote : null,
     },
@@ -300,10 +344,48 @@ export default function CheckoutPage() {
                       <input required placeholder="ZIP *" value={shippingAddress.zip} onChange={e=>setShippingAddress(s=>({...s, zip:e.target.value.replace(/[^0-9-]/g,'')}))} maxLength={10} className="bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
                     </div>
                   </div>
-                  {shippingAddress.state && (
-                    <div className="mt-3 text-[11px] text-white/70 flex items-center gap-2">
-                      <MapPin className="w-3.5 h-3.5 text-[#A52443]"/>
-                      Zone: <span className="text-white font-medium">{zoneLabel(shippingAddress.state)}</span> · calculated shipping <span className="text-[#A52443] font-semibold">${shipping.toFixed(2)}</span>
+                  {shippingAddress.state && (!canUseEP || !epRateSel) && (
+                    <div className="mt-2 text-[11px] text-white/50 leading-relaxed">
+                      Zone: <span className="text-white font-medium">{zoneLabel(shippingAddress.state)}</span> · calculated shipping <span className="text-[#A52443] font-semibold">${shipping.toFixed(2)}</span></div>
+                  )}
+                  {/* Phase 5A · EasyPost live rates */}
+                  {needsShipping && epStatus && (
+                    <div className="mt-3">
+                      {!epStatus.configured && !epStatus.mockAllowed && (
+                        <div className="rounded-lg border border-white/10 bg-white/5 p-3 text-[11px] text-white/60">Live shipping rates are not configured yet — using zone-based estimate.</div>
+                      )}
+                      {epStatus.configured && !epStatus.senderConfigured && (
+                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-[11px] text-amber-300">Sender address is required. Please complete Shipping Settings before requesting rates.</div>
+                      )}
+                      {canUseEP && !epAddressComplete && (
+                        <div className="rounded-lg border border-white/10 bg-white/5 p-3 text-[11px] text-white/60">Enter your full shipping address to see live rates.</div>
+                      )}
+                      {canUseEP && epAddressComplete && epLoading && (
+                        <div className="rounded-lg border border-white/10 bg-white/5 p-3 text-[11px] text-white/60">Fetching live rates…</div>
+                      )}
+                      {canUseEP && epAddressComplete && epError && (
+                        <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-[11px] text-red-300">{epError}</div>
+                      )}
+                      {canUseEP && epAddressComplete && !epLoading && !epError && epRates.length > 0 && (
+                        <div className="mt-2">
+                          <div className="text-[11px] uppercase tracking-widest text-white/60 mb-2 flex items-center gap-2">
+                            Shipping method
+                            {epMock && <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">MOCK · DEV/TEST ONLY</span>}
+                          </div>
+                          <div className="space-y-1.5">
+                            {epRates.map(r => (
+                              <label key={r.quoteId} className={`flex items-center gap-3 rounded-lg border p-3 cursor-pointer transition ${epRateSel?.quoteId === r.quoteId ? 'border-[#A52443] bg-[#7A1028]/15' : 'border-white/10 bg-white/5 hover:bg-white/10'}`}>
+                                <input type="radio" name="ep-rate" checked={epRateSel?.quoteId === r.quoteId} onChange={() => setEpRateSel(r)} className="accent-[#A52443]"/>
+                                <div className="flex-1">
+                                  <div className="text-sm font-medium">{r.carrier} {r.service}</div>
+                                  {r.deliveryDays && <div className="text-[11px] text-white/50">{r.deliveryDays} business days</div>}
+                                </div>
+                                <div className="text-sm font-semibold text-[#A52443]">${Number(r.amount).toFixed(2)}</div>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

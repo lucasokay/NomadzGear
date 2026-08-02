@@ -6,6 +6,8 @@ import { calcQuote, PRODUCTS, PRINT_SIZES, computeProductPrice, mergePricing } f
 import { getPricingConfig, invalidatePricingCache } from '@/lib/pricing-config'
 import { priceTransfer, priceGangSheet } from '@/lib/transfers'
 import { SHOP_SIZES, SHOP_STATUS, slugify as shopSlugify, generateShopSku, validateShopProduct, defaultShopProduct, toPublicShopProduct } from '@/lib/shop-utils'
+import { getEasyPost, easypostConfigured, easypostMode, mockAllowed, easypostStatus } from '@/lib/easypost'
+import { ensureProfilesSeed, normalizeCart, buildParcels, orderFingerprint, applyShippingRules, getShippingSettings, DEFAULT_PROFILE_SEED } from '@/lib/shipping-easypost'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
@@ -309,8 +311,20 @@ async function handleRoute(request, { params }) {
         }
       }
 
-      // If the checkout page provided a state-based shipping cost, prefer it over the rough per-item calc.
-      if (delivery?.needsShipping && typeof delivery.shippingCost === 'number' && delivery.shippingCost >= 0) {
+      // Phase 5A: If the checkout page provided a shippingQuoteId, VALIDATE server-side
+      // against the persisted quote, its fingerprint, and its expiry — then use the
+      // server-recorded customerAmount as the shipping charge (never trust the client value).
+      let shippingSource = 'client'
+      if (delivery?.shippingQuoteId && !delivery?.pickup) {
+        const q = await db.collection('shipping_quotes').findOne({ id: String(delivery.shippingQuoteId) })
+        if (!q)                                            return handleCORS(NextResponse.json({ error: 'Shipping quote not found. Please recalculate shipping.' }, { status: 409 }))
+        if (new Date(q.expiresAt).getTime() < Date.now())  return handleCORS(NextResponse.json({ error: 'Shipping rate expired. Please recalculate shipping.' }, { status: 410 }))
+        const fp = orderFingerprint(items || [], delivery.shippingAddress || null)
+        if (fp !== q.fingerprint)                          return handleCORS(NextResponse.json({ error: 'Cart or address changed. Please recalculate shipping.' }, { status: 409 }))
+        shipping = Number(q.customerAmount) || 0
+        shippingSource = 'easypost-quote'
+      } else if (delivery?.needsShipping && typeof delivery.shippingCost === 'number' && delivery.shippingCost >= 0) {
+        // Legacy path: state-based estimate from the existing /lib/shipping.js zone calc.
         shipping = delivery.shippingCost
       }
       if (shipping > 0) {
@@ -338,6 +352,18 @@ async function handleRoute(request, { params }) {
 
       const discount = resolvedCoupon?.discount || 0
       const total = +(subtotal - discount + shipping).toFixed(2)
+      // Phase 5A: snapshot the shipping quote onto the order for later label creation.
+      let shippingSnapshot = null
+      if (delivery?.shippingQuoteId && !delivery?.pickup && shippingSource === 'easypost-quote') {
+        const q = await db.collection('shipping_quotes').findOne({ id: String(delivery.shippingQuoteId) })
+        if (q) shippingSnapshot = {
+          quoteId: q.id, rateId: q.rateId, shipmentId: q.shipmentId,
+          carrier: q.carrier, service: q.service,
+          customerAmount: q.customerAmount, actualCost: q.rawAmount, subsidy: q.subsidy,
+          deliveryDays: q.deliveryDays, deliveryDate: q.deliveryDate,
+          parcelSnapshot: q.parcelSnapshot, isMock: !!q.mock,
+        }
+      }
       const order = {
         id: orderId, code: orderCode, method: 'stripe',
         items, contact, delivery: delivery || null,
@@ -347,9 +373,26 @@ async function handleRoute(request, { params }) {
         totals: { subtotal:+subtotal.toFixed(2), discount, shipping:+shipping.toFixed(2), total },
         stripeSessionId: session.id,
         status: 'pending_payment',
+        // Phase 5A shipping fields (Phase 5B will add tracking + label URL)
+        deliveryMethod: delivery?.pickup ? 'local_pickup' : (shipping > 0 ? 'shipping' : 'none'),
+        shippingAddressSnapshot: delivery?.shippingAddress || null,
+        shippingCarrier: shippingSnapshot?.carrier || null,
+        shippingService: shippingSnapshot?.service || null,
+        shippingAmount:  shippingSnapshot?.customerAmount ?? +shipping.toFixed(2),
+        shippingCurrency: 'USD',
+        shippingEstimateDays: shippingSnapshot?.deliveryDays || null,
+        shippingEstimateDate: shippingSnapshot?.deliveryDate || null,
+        easypostShipmentId: shippingSnapshot?.shipmentId || null,
+        easypostRateId: shippingSnapshot?.rateId || null,
+        parcelSnapshot: shippingSnapshot?.parcelSnapshot || null,
+        shippingQuoteSnapshot: shippingSnapshot,
         createdAt: new Date().toISOString(),
       }
       await db.collection('orders').insertOne(order)
+      // Mark the quote as used so it can't be re-consumed (Phase 5B label uses this snapshot).
+      if (shippingSnapshot?.quoteId) {
+        await db.collection('shipping_quotes').updateOne({ id: shippingSnapshot.quoteId }, { $set: { used: true, usedByOrderId: orderId, usedAt: new Date().toISOString() } })
+      }
       if (resolvedCoupon) await consumeCoupon(resolvedCoupon, orderId)
       return handleCORS(NextResponse.json({ url: session.url, orderCode }))
     }
@@ -3231,13 +3274,265 @@ Rules:
         status: { $in: ['published', 'sold_out'] },
       })
       if (!p) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
-      // increment view count best-effort (fire-and-forget)
       db.collection('shop_products').updateOne({ id: p.id }, { $inc: { viewCount: 1 } }).catch(() => {})
       const {
         _id, cost, designFile, frontPrintFile, backPrintFile, sleevePrintFile,
         productionNotes, internalNotes, ...rest
       } = p
       return handleCORS(NextResponse.json(rest))
+    }
+
+    // ============================================================================
+    // ===== PHASE 5A · EasyPost Shipping =========================================
+    // ============================================================================
+    // Public status endpoint — checkout uses this to know whether to show
+    // "Enter shipping address" vs "EasyPost is not configured" state.
+    if (route === '/shipping/status' && method === 'GET') {
+      const s = await getShippingSettings(db)
+      const senderReady = !!(s.sender && s.sender.street1 && s.sender.city && s.sender.state && s.sender.zip)
+      return handleCORS(NextResponse.json({
+        ...easypostStatus(),
+        senderConfigured: senderReady,
+        localPickupEnabled: s.localPickupEnabled !== false,
+        freeShippingThreshold: s.freeShippingThreshold || 0,
+      }))
+    }
+
+    // ---- Admin Shipping Settings ----
+    if (route === '/admin/shipping/settings' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const s = await getShippingSettings(db)
+      const { _id, ...clean } = s
+      return handleCORS(NextResponse.json({ ...clean, ...easypostStatus() }))
+    }
+    if (route === '/admin/shipping/settings' && method === 'PUT') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      // Never let API keys arrive via HTTP — they only live in env vars.
+      delete body.easypostTestApiKey
+      delete body.easypostProductionApiKey
+      delete body.webhookSecret
+      const patch = { ...body, id: 'main', updatedAt: new Date().toISOString() }
+      await db.collection('shipping_settings').updateOne({ id: 'main' }, { $set: patch }, { upsert: true })
+      const fresh = await db.collection('shipping_settings').findOne({ id: 'main' })
+      const { _id, ...clean } = fresh
+      return handleCORS(NextResponse.json({ ok: true, settings: { ...clean, ...easypostStatus() } }))
+    }
+
+    // ---- Shipping Profiles ----
+    if (route === '/admin/shipping/profiles' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await ensureProfilesSeed(db)
+      const rows = await db.collection('shipping_profiles').find({}).sort({ sortOrder: 1, name: 1 }).toArray()
+      return handleCORS(NextResponse.json({ profiles: rows.map(({ _id, ...r }) => r) }))
+    }
+    if (route === '/admin/shipping/profiles' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const b = await request.json().catch(() => ({}))
+      const key = shopSlugify(b.key || b.name || '')
+      const name = String(b.name || '').trim()
+      if (!name || !key) return handleCORS(NextResponse.json({ error: 'Name and key are required.' }, { status: 400 }))
+      const dup = await db.collection('shipping_profiles').findOne({ key })
+      if (dup) return handleCORS(NextResponse.json({ error: 'A profile with that key already exists.' }, { status: 409 }))
+      const now = new Date().toISOString()
+      const doc = {
+        id: uuidv4(), key, name,
+        weightOz: Number(b.weightOz) || 0,
+        lengthIn: Number(b.lengthIn) || 0,
+        widthIn:  Number(b.widthIn)  || 0,
+        heightIn: Number(b.heightIn) || 0,
+        packageType: String(b.packageType || 'Parcel'),
+        shipsSeparately: !!b.shipsSeparately,
+        shippingEnabled: b.shippingEnabled !== false,
+        active: b.active !== false,
+        defaultForType: String(b.defaultForType || ''),
+        sortOrder: Number(b.sortOrder) || 100,
+        createdAt: now, updatedAt: now,
+      }
+      await db.collection('shipping_profiles').insertOne(doc)
+      const { _id, ...clean } = doc
+      return handleCORS(NextResponse.json(clean))
+    }
+    const profileIdMatch = route.match(/^\/admin\/shipping\/profiles\/([\w-]+)$/)
+    if (profileIdMatch && method === 'PATCH') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const b = await request.json().catch(() => ({}))
+      const patch = { updatedAt: new Date().toISOString() }
+      const fields = ['name', 'weightOz', 'lengthIn', 'widthIn', 'heightIn', 'packageType', 'shipsSeparately', 'shippingEnabled', 'active', 'defaultForType', 'sortOrder']
+      for (const f of fields) if (b[f] !== undefined) patch[f] = ['weightOz','lengthIn','widthIn','heightIn','sortOrder'].includes(f) ? (Number(b[f]) || 0) : (typeof b[f] === 'boolean' ? b[f] : (typeof b[f] === 'string' ? b[f] : b[f]))
+      await db.collection('shipping_profiles').updateOne({ $or: [{ id: profileIdMatch[1] }, { key: profileIdMatch[1] }] }, { $set: patch })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (profileIdMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('shipping_profiles').deleteOne({ $or: [{ id: profileIdMatch[1] }, { key: profileIdMatch[1] }] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // ---- Public: Address Verification ----
+    if (route === '/shipping/verify-address' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      const addr = {
+        name: String(b.name || '').trim(),
+        street1: String(b.street1 || '').trim(),
+        street2: String(b.street2 || '').trim(),
+        city: String(b.city || '').trim(),
+        state: String(b.state || '').trim(),
+        zip: String(b.zip || '').trim(),
+        country: String(b.country || 'US').trim(),
+        phone: String(b.phone || '').trim(),
+        email: String(b.email || '').trim(),
+      }
+      if (!addr.name || !addr.street1 || !addr.city || !addr.state || !addr.zip) {
+        return handleCORS(NextResponse.json({ error: 'Please fill in name, street, city, state and ZIP.' }, { status: 400 }))
+      }
+      const client = getEasyPost()
+      // If EasyPost isn't configured, return the address as-is with a "not verified" note.
+      if (!client) {
+        if (!mockAllowed()) {
+          return handleCORS(NextResponse.json({ error: 'EasyPost is not configured. Please add the API key in project environment variables.' }, { status: 503 }))
+        }
+        return handleCORS(NextResponse.json({ ok: true, mock: true, verified: false, address: addr, suggested: null, note: 'Mock mode — address not actually verified.' }))
+      }
+      try {
+        const res = await client.Address.createAndVerify({
+          name: addr.name, street1: addr.street1, street2: addr.street2,
+          city: addr.city, state: addr.state, zip: addr.zip, country: addr.country,
+          phone: addr.phone, email: addr.email, verify: true,
+        })
+        const suggested = {
+          name: res.name || addr.name,
+          street1: res.street1 || addr.street1,
+          street2: res.street2 || addr.street2,
+          city: res.city || addr.city,
+          state: res.state || addr.state,
+          zip: res.zip || addr.zip,
+          country: res.country || addr.country,
+          phone: res.phone || addr.phone,
+          email: res.email || addr.email,
+        }
+        const verified = !!res?.verifications?.delivery?.success
+        return handleCORS(NextResponse.json({ ok: true, verified, address: addr, suggested, verifications: res.verifications || null, easypostAddressId: res.id }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: 'We could not verify this shipping address. Please review the street, city, state and ZIP code.', detail: String(e?.message || '').slice(0, 200) }, { status: 422 }))
+      }
+    }
+
+    // ---- Public: Shipping Rates (creates Shipment + saves quote records) ----
+    if (route === '/shipping/rates' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      const cartItems = Array.isArray(b.items) ? b.items : []
+      const dest = b.address || null
+      if (!dest || !dest.street1 || !dest.city || !dest.state || !dest.zip) {
+        return handleCORS(NextResponse.json({ error: 'Shipping address is incomplete.' }, { status: 400 }))
+      }
+      const settings = await getShippingSettings(db)
+      const senderReady = !!(settings.sender && settings.sender.street1 && settings.sender.city && settings.sender.state && settings.sender.zip)
+      if (!senderReady) {
+        return handleCORS(NextResponse.json({ error: 'Sender address is required. Please complete Shipping Settings before requesting rates or purchasing labels.' }, { status: 503 }))
+      }
+      const { shippable, requiresShipping } = await normalizeCart(db, cartItems)
+      if (!requiresShipping) return handleCORS(NextResponse.json({ ok: true, requiresShipping: false, rates: [] }))
+      const parcels = buildParcels(shippable, settings.defaults || {})
+      if (parcels.length === 0) return handleCORS(NextResponse.json({ error: 'No shippable items found in cart.' }, { status: 400 }))
+      const primaryParcel = parcels[0]
+      const fp = orderFingerprint(cartItems, dest)
+
+      // Compute subtotal for free-shipping-threshold logic
+      const subtotal = (cartItems || []).reduce((n, it) => n + (Number(it.quote?.subtotal) || Number(it.quote?.unitPrice || 0) * (it.quantity || it.qty || 1)), 0)
+
+      const client = getEasyPost()
+      const enabledCarriers = (settings.enabledCarriers && settings.enabledCarriers.length) ? settings.enabledCarriers : ['USPS', 'UPS']
+
+      let rates = []
+      let shipmentId = null
+      let mockUsed = false
+
+      if (!client) {
+        if (!mockAllowed()) {
+          return handleCORS(NextResponse.json({ error: 'EasyPost is not configured. Please add the API key in project environment variables.' }, { status: 503 }))
+        }
+        // Mock rates — clearly labeled. Only fires in dev/test with EASYPOST_ALLOW_MOCK=1.
+        mockUsed = true
+        shipmentId = 'mock_shp_' + uuidv4()
+        const kg = (primaryParcel.weight / 16) * 0.4536
+        rates = [
+          { id: 'mock_rate_' + uuidv4(), carrier: 'USPS', service: 'GroundAdvantage', rate: (5.5 + kg * 1.4).toFixed(2), delivery_days: 4, mode: 'test-mock' },
+          { id: 'mock_rate_' + uuidv4(), carrier: 'USPS', service: 'Priority',        rate: (8.9 + kg * 1.4).toFixed(2), delivery_days: 2, mode: 'test-mock' },
+          { id: 'mock_rate_' + uuidv4(), carrier: 'UPS',  service: 'Ground',          rate: (8.5 + kg * 1.6).toFixed(2), delivery_days: 4, mode: 'test-mock' },
+        ].filter(r => enabledCarriers.includes(r.carrier))
+      } else {
+        try {
+          const s = await client.Shipment.create({
+            from_address: {
+              name: settings.sender.name, company: settings.sender.company || '',
+              street1: settings.sender.street1, street2: settings.sender.street2 || '',
+              city: settings.sender.city, state: settings.sender.state, zip: settings.sender.zip,
+              country: settings.sender.country || 'US', phone: settings.sender.phone || '',
+              email: settings.sender.email || '',
+            },
+            to_address: {
+              name: dest.name, street1: dest.street1, street2: dest.street2 || '',
+              city: dest.city, state: dest.state, zip: dest.zip,
+              country: dest.country || 'US', phone: dest.phone || '', email: dest.email || '',
+            },
+            parcel: primaryParcel,
+          })
+          shipmentId = s.id
+          rates = (s.rates || []).filter(r => enabledCarriers.includes(String(r.carrier).toUpperCase()))
+        } catch (e) {
+          return handleCORS(NextResponse.json({ error: 'Could not fetch shipping rates.', detail: String(e?.message || '').slice(0, 200) }, { status: 502 }))
+        }
+      }
+
+      // Save quote records (server-side; browser only gets a public DTO).
+      const expiresAt = new Date(Date.now() + 12 * 60 * 1000).toISOString()
+      const now = new Date().toISOString()
+      const publicRates = []
+      for (const r of rates) {
+        const raw = Number(r.rate) || 0
+        const applied = applyShippingRules(raw, settings, subtotal)
+        const quoteId = uuidv4()
+        const record = {
+          id: quoteId,
+          rateId: r.id, shipmentId, mock: !!mockUsed,
+          carrier: r.carrier, service: r.service,
+          rawAmount: raw, customerAmount: applied.customerAmount, subsidy: applied.subsidy,
+          deliveryDays: r.delivery_days ?? null,
+          deliveryDate: r.delivery_date || null,
+          fingerprint: fp, parcelSnapshot: primaryParcel,
+          destSnapshot: { c: dest.city, st: dest.state, z: dest.zip },
+          used: false, createdAt: now, expiresAt,
+        }
+        await db.collection('shipping_quotes').insertOne(record)
+        publicRates.push({
+          quoteId, carrier: r.carrier, service: r.service,
+          amount: applied.customerAmount,
+          deliveryDays: r.delivery_days ?? null,
+          deliveryDate: r.delivery_date || null,
+          isMock: !!mockUsed,
+        })
+      }
+
+      return handleCORS(NextResponse.json({
+        ok: true, rates: publicRates, mock: mockUsed, mode: easypostMode(),
+        fingerprint: fp, requiresShipping: true, expiresAt,
+      }))
+    }
+
+    // ---- Public: Validate a quote (used by checkout to confirm before Stripe) ----
+    if (route === '/shipping/validate-quote' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      const q = await db.collection('shipping_quotes').findOne({ id: String(b.quoteId || '') })
+      if (!q) return handleCORS(NextResponse.json({ ok: false, reason: 'Quote not found. Please recalculate shipping.' }, { status: 404 }))
+      if (new Date(q.expiresAt).getTime() < Date.now()) return handleCORS(NextResponse.json({ ok: false, reason: 'Shipping rate expired. Please recalculate shipping.' }, { status: 410 }))
+      // Fingerprint match
+      const fp = orderFingerprint(b.items || [], b.address || null)
+      if (fp !== q.fingerprint) return handleCORS(NextResponse.json({ ok: false, reason: 'Cart or address changed. Please recalculate shipping.' }, { status: 409 }))
+      return handleCORS(NextResponse.json({
+        ok: true,
+        rate: { carrier: q.carrier, service: q.service, amount: q.customerAmount, deliveryDays: q.deliveryDays, isMock: !!q.mock },
+      }))
     }
 
     // ---------- Private print file upload ----------
