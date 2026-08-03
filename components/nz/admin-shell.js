@@ -4,28 +4,45 @@ import { usePathname, useRouter } from 'next/navigation'
 import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell, Shirt, FileText, DollarSign, ShoppingBag, Percent, Mail, ClipboardList } from 'lucide-react'
 import { useState } from 'react'
 
-const LINKS = [
-  { href: '/admin/dashboard',       label: 'Dashboard',           icon: LayoutDashboard },
-  { href: '/admin/orders',          label: 'Orders',              icon: ShoppingCart },
-  { href: '/admin/shop',            label: 'Shop Products',       icon: ShoppingBag },
-  { href: '/admin/manage-products', label: 'Manage Products',     icon: Shirt },
-  { href: '/admin/pricing',         label: 'Product Pricing',     icon: DollarSign },
-  { href: '/admin/custom-mockups',  label: 'Custom Mockups',      icon: Palette },
-  { href: '/admin/customers',       label: 'Customers',           icon: Users },
-  { href: '/admin/marketing',       label: 'Marketing',           icon: Tag },
-  { href: '/admin/messages',        label: 'Inbox & Compose',    icon: Mail },
-  { href: '/admin/delivery-logs',   label: 'Delivery Logs',      icon: ClipboardList },
-  { href: '/admin/email-templates', label: 'Email Templates',    icon: FileText },
-  { href: '/admin/email-settings',  label: 'Email Settings',     icon: Settings },
-  { href: '/admin/quotes',          label: 'Customer Quotes',     icon: FileText },
-  { href: '/admin/reviews',         label: 'Reviews',             icon: Star },
-  { href: '/admin/designs',         label: 'Quote Requests',      icon: FileImage },
-  { href: '/admin/chat',            label: 'Live Chat',           icon: MessageCircle },
-  { href: '/admin/gallery',         label: 'Gallery',             icon: ImageIcon },
-  { href: '/admin/hoodie-waitlist', label: 'Hoodie Waitlist',     icon: Bell },
-  { href: '/admin/shipping',        label: 'Shipping · Shippo', icon: Send },
-  { href: '/admin/tax',             label: 'Sales Tax',           icon: Percent },
-  { href: '/admin/settings',        label: 'Settings',            icon: Settings },
+const GROUPS = [
+  { title: 'Main', items: [
+    { href: '/admin/dashboard',       label: 'Dashboard',           icon: LayoutDashboard },
+  ]},
+  { title: 'Sales & Orders', items: [
+    { href: '/admin/orders',          label: 'Orders',              icon: ShoppingCart },
+    { href: '/admin/quotes',          label: 'Customer Quotes',     icon: FileText },
+    { href: '/admin/designs',         label: 'Quote Requests',      icon: FileImage },
+    { href: '/admin/reviews',         label: 'Reviews',             icon: Star },
+  ]},
+  { title: 'Products', items: [
+    { href: '/admin/shop',            label: 'Shop Products',       icon: ShoppingBag },
+    { href: '/admin/manage-products', label: 'Manage Products',     icon: Shirt },
+    { href: '/admin/pricing',         label: 'Product Pricing',     icon: DollarSign },
+    { href: '/admin/custom-mockups',  label: 'Custom Mockups',      icon: Palette },
+  ]},
+  { title: 'Customers & Support', items: [
+    { href: '/admin/customers',       label: 'Customers',           icon: Users },
+    { href: '/admin/chat',            label: 'Live Chat',           icon: MessageCircle },
+  ]},
+  { title: 'Communications', items: [
+    { href: '/admin/messages',        label: 'Inbox & Compose',     icon: Mail },
+    { href: '/admin/message-blast',   label: 'Message Blast',       icon: Send },
+    { href: '/admin/delivery-logs',   label: 'Delivery Logs',       icon: ClipboardList },
+    { href: '/admin/email-templates', label: 'Email Templates',     icon: FileText },
+    { href: '/admin/email-settings',  label: 'Email Settings',      icon: Settings },
+  ]},
+  { title: 'Marketing', items: [
+    { href: '/admin/marketing',       label: 'Coupons & Promotions',icon: Tag },
+    { href: '/admin/gallery',         label: 'Gallery',             icon: ImageIcon },
+    { href: '/admin/hoodie-waitlist', label: 'Hoodie Waitlist',     icon: Bell },
+  ]},
+  { title: 'Shipping & Tax', items: [
+    { href: '/admin/shipping',        label: 'Shipping · Shippo',   icon: Send },
+    { href: '/admin/tax',             label: 'Sales Tax',           icon: Percent },
+  ]},
+  { title: 'System', items: [
+    { href: '/admin/settings',        label: 'Settings',            icon: Settings },
+  ]},
 ]
 
 export default function AdminShell({ children, user }) {
@@ -62,15 +79,22 @@ export default function AdminShell({ children, user }) {
               </div>
             </div>
           </div>
-          <nav className="flex-1 p-3 space-y-1">
-            {LINKS.map(l => {
-              const active = pathname?.startsWith(l.href)
-              return (
-                <Link key={l.href} href={l.href} onClick={()=>setOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition ${active ? 'bg-[#7A1028]/15 text-white border border-[#A52443]/30' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}`}>
-                  <l.icon className="w-4 h-4"/> {l.label}
-                </Link>
-              )
-            })}
+          <nav className="flex-1 p-3 space-y-4 overflow-y-auto">
+            {GROUPS.map(g => (
+              <div key={g.title}>
+                <div className="px-3 pb-1 text-[9px] font-semibold uppercase tracking-widest text-white/40">{g.title}</div>
+                <div className="space-y-0.5">
+                  {g.items.map(l => {
+                    const active = pathname === l.href || (l.href !== '/admin/dashboard' && pathname?.startsWith(l.href))
+                    return (
+                      <Link key={l.href} href={l.href} onClick={()=>setOpen(false)} className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition ${active ? 'bg-[#7A1028]/15 text-white border border-[#A52443]/30' : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'}`}>
+                        <l.icon className="w-4 h-4"/> {l.label}
+                      </Link>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
           </nav>
           <div className="p-3 border-t border-white/5 space-y-1">
             <Link href="/" target="_blank" className="flex items-center gap-3 px-3 py-2 rounded-lg text-xs text-white/50 hover:text-white hover:bg-white/5">

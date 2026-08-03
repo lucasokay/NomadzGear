@@ -12,7 +12,7 @@ const TABS = [
   { key: 'inbox',     label: 'Inbox',        icon: Inbox,       href: '/admin/messages' },
   { key: 'sent',      label: 'Sent',         icon: Send,        href: '/admin/messages?tab=sent' },
   { key: 'compose',   label: 'Compose',      icon: Edit3,       href: '/admin/messages?tab=compose' },
-  { key: 'blast',     label: 'Message Blast',icon: Megaphone,   href: '/admin/marketing' },
+  { key: 'blast',     label: 'Message Blast',icon: Megaphone,   href: '/admin/message-blast' },
   { key: 'templates', label: 'Templates',    icon: FileText,    href: '/admin/email-templates' },
   { key: 'drafts',    label: 'Drafts',       icon: FileText,    href: '/admin/messages?tab=drafts' },
   { key: 'logs',      label: 'Delivery Logs',icon: ClipboardList,href: '/admin/delivery-logs' },
@@ -82,6 +82,49 @@ export default function InboxClient() {
     } catch(_) { /* noop */ }
   }
 
+  const [forwardMode, setForwardMode] = useState(false)
+  const [forwardTo, setForwardTo] = useState('')
+  const [deleting, setDeleting] = useState(false)
+
+  const startForward = () => {
+    const first = openMessages[0]
+    const originalSubject = first?.subject || ''
+    setReplySubject(originalSubject.startsWith('Fwd:') ? originalSubject : `Fwd: ${originalSubject}`)
+    const quoted = openMessages.map(m => `\n\n--- ${m.direction === 'outbound' ? 'Sent' : 'Received'} on ${new Date(m.sentAt).toLocaleString()} from ${m.threadEmail} ---\n${m.body || ''}`).join('\n')
+    setReplyBody(quoted)
+    setForwardTo('')
+    setForwardMode(true)
+    setTimeout(() => document.getElementById('forward-to-input')?.focus(), 50)
+  }
+  const sendForward = async () => {
+    if (!forwardTo || !replyBody.trim()) return
+    setReplying(true)
+    try {
+      const r = await fetch('/api/admin/email/send', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ to: forwardTo, subject: replySubject, body: replyBody }),
+      })
+      const j = await r.json()
+      if (j.ok) { setForwardMode(false); setReplyBody(''); setForwardTo(''); await loadThreads(); alert('Forwarded successfully.') }
+      else if (j.skipped) alert('Forward blocked: ' + j.reason)
+      else alert('Forward failed: ' + (j.error || 'unknown'))
+    } finally { setReplying(false) }
+  }
+  const deleteThread = async () => {
+    if (!openEmail) return
+    if (!confirm(`Move this conversation with ${openEmail} to Archive?`)) return
+    setDeleting(true)
+    try {
+      // Archive locally (thread level).  Uses existing PATCH endpoint that supports {archived}.
+      const r = await fetch(`/api/admin/threads/${encodeURIComponent(openEmail)}`, {
+        method: 'PATCH', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ archived: true }),
+      })
+      if (r.ok) { setOpenEmail(null); await loadThreads() }
+      else alert('Delete failed. It may still be shown until the next IMAP sync.')
+    } finally { setDeleting(false) }
+  }
+
   const sendReply = async () => {
     if (!openEmail || !replyBody.trim()) return
     setReplying(true)
@@ -113,6 +156,15 @@ export default function InboxClient() {
 
   const inboxCount = threads.reduce((n, t) => n + (t.unread || 0), 0)
   const sentCount = openMessages.filter(m => m.direction === 'outbound').length
+
+  const [sentMessages, setSentMessages] = useState([])
+  const loadSent = async () => {
+    try {
+      const r = await fetch('/api/admin/email/log?status=sent&limit=200')
+      if (r.ok) { const j = await r.json(); setSentMessages(j.rows || []) }
+    } catch(_){ /* noop */ }
+  }
+  useEffect(() => { if (tab === 'sent') loadSent() }, [tab])
 
   const filtered = useMemo(() => threads.filter(t => {
     if (!q) return true
@@ -182,6 +234,26 @@ export default function InboxClient() {
               {loading && <Loader2 className="w-3 h-3 animate-spin"/>}
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-white/5">
+              {tab === 'sent' ? (
+                // Sent view — only outbound emails logged via sendEmail
+                sentMessages.length === 0 ? (<div className="p-8 text-center text-white/40 text-sm">No sent emails yet.</div>) :
+                sentMessages.map((m, i) => (
+                  <button key={i} onClick={() => { setOpenEmail(m.recipient); openThread(m.recipient) }} className="w-full text-left px-3 py-3 hover:bg-white/[0.04] transition">
+                    <div className="flex items-start gap-3">
+                      <div className="w-9 h-9 rounded-full bg-[#7A1028]/30 border border-[#A52443]/40 flex items-center justify-center text-[10px] font-semibold shrink-0">AS</div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-medium text-sm truncate">To: {m.recipient}</div>
+                          <div className="text-[10px] text-white/50 whitespace-nowrap">{new Date(m.createdAt).toLocaleDateString(undefined, { month:'short', day:'numeric' })}</div>
+                        </div>
+                        <div className="text-xs text-white/80 truncate mt-0.5 font-medium">{m.subject || '(no subject)'}</div>
+                        <div className="text-xs text-white/50 truncate mt-0.5 font-mono">{m.emailType || 'transactional'} · {m.status}</div>
+                      </div>
+                    </div>
+                  </button>
+                ))
+              ) : (
+                <>
               {filtered.length === 0 && !loading && (<div className="p-8 text-center text-white/40 text-sm">No conversations yet.</div>)}
               {filtered.map(t => (
                 <button key={t.email} onClick={() => openThread(t.email)} className={`w-full text-left px-3 py-3 hover:bg-white/[0.04] transition ${openEmail === t.email ? 'bg-white/[0.05]' : ''}`}>
@@ -202,6 +274,8 @@ export default function InboxClient() {
                   </div>
                 </button>
               ))}
+                </>
+              )}
             </div>
             <div className="px-3 py-1.5 border-t border-white/5 text-[10px] text-white/40 flex items-center justify-between">
               <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"/>Updated just now</span>
@@ -219,10 +293,10 @@ export default function InboxClient() {
                 <div className="px-4 py-2 border-b border-white/10 flex items-center gap-1 flex-wrap">
                   <button onClick={() => setOpenEmail(null)} className="px-2 py-1 rounded hover:bg-white/5 text-xs inline-flex items-center gap-1"><ArrowLeft className="w-3.5 h-3.5"/>Back</button>
                   <div className="h-4 w-px bg-white/10 mx-1"/>
-                  <ActionBtn icon={Reply} label="Reply" onClick={() => document.getElementById('reply-textarea')?.focus()}/>
-                  <ActionBtn icon={Forward} label="Forward"/>
-                  <ActionBtn icon={Archive} label="Archive"/>
-                  <ActionBtn icon={Trash2} label="Delete"/>
+                  <ActionBtn icon={Reply} label="Reply" onClick={() => { setForwardMode(false); document.getElementById('reply-textarea')?.focus() }}/>
+                  <ActionBtn icon={Forward} label="Forward" onClick={startForward}/>
+                  <ActionBtn icon={Archive} label="Archive" onClick={deleteThread}/>
+                  <ActionBtn icon={Trash2} label="Delete" onClick={deleteThread}/>
                 </div>
                 {/* Thread content */}
                 <div className="flex-1 flex">
@@ -283,17 +357,26 @@ export default function InboxClient() {
                     )}
                   </aside>
                 </div>
-                {/* Reply composer */}
+                {/* Reply / Forward composer */}
                 <div className="border-t border-white/10 p-3 space-y-2">
+                  {forwardMode && (
+                    <div>
+                      <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Forward to</div>
+                      <input id="forward-to-input" value={forwardTo} onChange={e=>setForwardTo(e.target.value)} placeholder="recipient@example.com" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm"/>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2">
                     <input value={replySubject} onChange={e=>setReplySubject(e.target.value)} placeholder="Subject" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm"/>
                   </div>
-                  <textarea id="reply-textarea" value={replyBody} onChange={e=>setReplyBody(e.target.value)} rows={4} placeholder="Type your reply…" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"/>
+                  <textarea id="reply-textarea" value={replyBody} onChange={e=>setReplyBody(e.target.value)} rows={forwardMode ? 8 : 4} placeholder={forwardMode ? 'Add a note above the forwarded message…' : 'Type your reply…'} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"/>
                   <div className="flex items-center justify-between">
                     <div className="text-[10px] text-white/50">Sending from <b>ashley@nomadzgear.com</b> via Hostinger SMTP</div>
-                    <button onClick={sendReply} disabled={replying || !replyBody.trim()} className="nz-orange-btn px-5 py-1.5 rounded-lg text-xs inline-flex items-center gap-2 disabled:opacity-50">
-                      {replying ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Sending…</> : <><Send className="w-3.5 h-3.5"/>Send Reply</>}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {forwardMode && <button onClick={()=>setForwardMode(false)} className="nz-ghost-btn px-3 py-1.5 rounded-lg text-xs">Cancel</button>}
+                      <button onClick={forwardMode ? sendForward : sendReply} disabled={replying || !replyBody.trim() || (forwardMode && !forwardTo)} className="nz-orange-btn px-5 py-1.5 rounded-lg text-xs inline-flex items-center gap-2 disabled:opacity-50">
+                        {replying ? <><Loader2 className="w-3.5 h-3.5 animate-spin"/>Sending…</> : <><Send className="w-3.5 h-3.5"/>{forwardMode ? 'Send Forward' : 'Send Reply'}</>}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </>
