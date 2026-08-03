@@ -1,9 +1,16 @@
-import { requireAdmin } from '@/lib/require-admin'
 import AdminShell from '@/components/nz/admin-shell'
-import MessagesClient from './messages-client'
+import InboxClient from './inbox-client'
+import { redirect } from 'next/navigation'
+import { cookies } from 'next/headers'
 
 export default async function AdminMessagesPage() {
-  const user = await requireAdmin()
-  return (<AdminShell user={user}><MessagesClient/></AdminShell>)
+  const c = await cookies()
+  const session = c.get('nz_admin_session')?.value
+  if (!session) redirect('/admin/login')
+  return (
+    <AdminShell>
+      <InboxClient/>
+    </AdminShell>
+  )
 }
 export const dynamic = 'force-dynamic'

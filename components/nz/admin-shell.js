@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell, Shirt, FileText, DollarSign, ShoppingBag, Percent } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell, Shirt, FileText, DollarSign, ShoppingBag, Percent, Mail, ClipboardList } from 'lucide-react'
 import { useState } from 'react'
 
 const LINKS = [
@@ -13,7 +13,10 @@ const LINKS = [
   { href: '/admin/custom-mockups',  label: 'Custom Mockups',      icon: Palette },
   { href: '/admin/customers',       label: 'Customers',           icon: Users },
   { href: '/admin/marketing',       label: 'Marketing',           icon: Tag },
-  { href: '/admin/messages',        label: 'Messages Blast',      icon: Send },
+  { href: '/admin/messages',        label: 'Inbox & Compose',    icon: Mail },
+  { href: '/admin/delivery-logs',   label: 'Delivery Logs',      icon: ClipboardList },
+  { href: '/admin/email-templates', label: 'Email Templates',    icon: FileText },
+  { href: '/admin/email-settings',  label: 'Email Settings',     icon: Settings },
   { href: '/admin/quotes',          label: 'Customer Quotes',     icon: FileText },
   { href: '/admin/reviews',         label: 'Reviews',             icon: Star },
   { href: '/admin/designs',         label: 'Quote Requests',      icon: FileImage },

@@ -1212,7 +1212,7 @@ async function handleRoute(request, { params }) {
       const url = new URL(request.url)
       const token = url.searchParams.get('token')
       const v = verifyReviewToken(token)
-      if (!v.ok) return handleCORS(NextResponse.json({ error: v.error || 'Invalid token' }, { status: 400 }))
+      if (!v || !v.orderId) return handleCORS(NextResponse.json({ error: 'Invalid or expired token' }, { status: 400 }))
       const order = await db.collection('orders').findOne({ id: v.orderId })
       if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
       const existing = await db.collection('reviews').findOne({ orderId: order.id })
@@ -1235,7 +1235,7 @@ async function handleRoute(request, { params }) {
     if (route === '/reviews/from-token' && method === 'POST') {
       const body = await request.json().catch(() => ({}))
       const v = verifyReviewToken(body.token)
-      if (!v.ok) return handleCORS(NextResponse.json({ error: v.error || 'Invalid token' }, { status: 400 }))
+      if (!v || !v.orderId) return handleCORS(NextResponse.json({ error: 'Invalid or expired token' }, { status: 400 }))
       const order = await db.collection('orders').findOne({ id: v.orderId })
       if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
       const rating = Math.max(1, Math.min(5, Math.round(Number(body.rating || 0))))
@@ -3229,6 +3229,214 @@ Rules:
       const { to } = await request.json()
       const { classifyRecipient } = await import('@/lib/email-guard')
       return handleCORS(NextResponse.json(classifyRecipient(to)))
+    }
+
+    // ============================================================================
+    // Phase 9 · Email Templates (admin CRUD)
+    // ============================================================================
+    // Templates are stored in email_templates and can be picked in the Compose UI.
+    // System templates (order confirmation, tracking, review request) have builtin
+    // fallbacks — admin editing of any template stores an override document.
+    if (route === '/admin/email/templates' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const rows = await db.collection('email_templates').find({}).sort({ key: 1 }).toArray()
+      // Seed defaults on first read so admin sees them immediately.
+      const seeds = [
+        { key: 'order_confirmation',   name: 'Order Confirmation',      subject: 'Order {{orderCode}} received — thanks!',   body: '<p>Hi {{customerFirstName}},</p><p>Thanks for your order <b>{{orderCode}}</b> ({{orderTotal}}). We\'ll email you again as soon as it ships.</p>' , system: true },
+        { key: 'manual_payment',       name: 'Manual Payment Instructions', subject: 'Payment instructions for {{orderCode}}', body: '<p>Hi {{customerFirstName}},</p><p>Please send {{orderTotal}} to complete order <b>{{orderCode}}</b>.</p>' , system: true },
+        { key: 'payment_received',     name: 'Payment Received',        subject: 'Payment received for {{orderCode}}',        body: '<p>Hi {{customerFirstName}},</p><p>Payment received for <b>{{orderCode}}</b>. We\'re getting started right away.</p>', system: true },
+        { key: 'in_production',        name: 'In Production',           subject: 'Your order {{orderCode}} is in production',  body: '<p>Hi {{customerFirstName}},</p><p>Your order <b>{{orderCode}}</b> is being made right now.</p>', system: true },
+        { key: 'ready_for_pickup',     name: 'Ready for Pickup',        subject: '{{orderCode}} is ready for pickup',          body: '<p>Hi {{customerFirstName}},</p><p>Your order <b>{{orderCode}}</b> is ready. {{pickupInstructions}}</p>', system: true },
+        { key: 'shipped',              name: 'Shipped',                 subject: 'Your Nomadz Gear order has shipped',         body: '<p>Hi {{customerFirstName}},</p><p>Your order <b>{{orderCode}}</b> shipped. Tracking: {{trackingNumber}} — {{trackingUrl}}</p>', system: true },
+        { key: 'delivered',            name: 'Delivered',               subject: 'Your Nomadz Gear order has arrived',         body: '<p>Hi {{customerFirstName}},</p><p>Order <b>{{orderCode}}</b> is delivered — enjoy!</p>', system: true },
+        { key: 'picked_up',            name: 'Picked Up',               subject: 'Thanks for picking up {{orderCode}}',        body: '<p>Hi {{customerFirstName}},</p><p>Thanks for picking up <b>{{orderCode}}</b>!</p>', system: true },
+        { key: 'review_request',       name: 'Review Request',          subject: 'How was your Nomadz Gear order?',            body: '<p>Hi {{customerFirstName}},</p><p>Would you take 20 seconds to leave a review for <b>{{orderCode}}</b>? {{reviewUrl}}</p>', system: true },
+        { key: 'refund',               name: 'Refund Issued',           subject: 'Refund for {{orderCode}}',                   body: '<p>Hi {{customerFirstName}},</p><p>A refund for <b>{{orderCode}}</b> has been issued.</p>', system: true },
+        { key: 'thank_you',            name: 'Thank You',               subject: 'Thanks from Nomadz Gear',                    body: '<p>Hi {{customerFirstName}},</p><p>Thank you — we appreciate you.</p>', system: true },
+        { key: 'general_reply',        name: 'General Reply',           subject: 'Re: {{orderCode}}',                          body: '<p>Hi {{customerFirstName}},</p><p></p>', system: true },
+        { key: 'message_blast',        name: 'Message Blast',           subject: 'A note from Nomadz Gear',                    body: '<p>Hi there,</p><p></p>', system: true },
+      ]
+      const existingKeys = new Set(rows.map(r => r.key))
+      const seedsToAdd = seeds.filter(s => !existingKeys.has(s.key)).map(s => ({ id: uuidv4(), ...s, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }))
+      if (seedsToAdd.length) await db.collection('email_templates').insertMany(seedsToAdd)
+      const all = await db.collection('email_templates').find({}).sort({ system: -1, name: 1 }).toArray()
+      return handleCORS(NextResponse.json({ templates: all.map(({ _id, ...t }) => t), allowedVariables: ['{{customerFirstName}}','{{orderCode}}','{{orderTotal}}','{{trackingNumber}}','{{trackingUrl}}','{{reviewUrl}}','{{pickupInstructions}}','{{customerEmail}}','{{customerName}}'] }))
+    }
+    if (route === '/admin/email/templates' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const b = await request.json()
+      if (!b.name || !b.subject) return handleCORS(NextResponse.json({ error: 'Name and subject are required' }, { status: 400 }))
+      const doc = {
+        id: uuidv4(),
+        key: b.key || `custom_${Date.now()}`,
+        name: String(b.name).trim(),
+        subject: String(b.subject).trim(),
+        body: String(b.body || ''),
+        system: false,
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      }
+      await db.collection('email_templates').insertOne(doc)
+      const { _id, ...clean } = doc
+      return handleCORS(NextResponse.json(clean))
+    }
+    const templateIdMatch = route.match(/^\/admin\/email\/templates\/([\w-]+)$/)
+    if (templateIdMatch && method === 'PUT') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const b = await request.json()
+      const patch = { updatedAt: new Date().toISOString() }
+      for (const f of ['name','subject','body']) if (b[f] !== undefined) patch[f] = String(b[f])
+      await db.collection('email_templates').updateOne({ id: templateIdMatch[1] }, { $set: patch })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+    if (templateIdMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const t = await db.collection('email_templates').findOne({ id: templateIdMatch[1] })
+      if (t?.system) return handleCORS(NextResponse.json({ error: 'System templates cannot be deleted (only edited).' }, { status: 400 }))
+      await db.collection('email_templates').deleteOne({ id: templateIdMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // ============================================================================
+    // Phase 9 · Compose Drafts (admin CRUD)
+    // ============================================================================
+    if (route === '/admin/email/drafts' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const rows = await db.collection('email_drafts').find({}).sort({ updatedAt: -1 }).limit(100).toArray()
+      return handleCORS(NextResponse.json({ drafts: rows.map(({ _id, ...r }) => r) }))
+    }
+    if (route === '/admin/email/drafts' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const b = await request.json()
+      const now = new Date().toISOString()
+      if (b.id) {
+        await db.collection('email_drafts').updateOne({ id: b.id }, { $set: { to: b.to || '', subject: b.subject || '', body: b.body || '', orderCode: b.orderCode || null, templateKey: b.templateKey || null, updatedAt: now } })
+        return handleCORS(NextResponse.json({ ok: true, id: b.id }))
+      }
+      const doc = { id: uuidv4(), to: b.to || '', subject: b.subject || '', body: b.body || '', orderCode: b.orderCode || null, templateKey: b.templateKey || null, createdAt: now, updatedAt: now, createdBy: getAdminUser()?.username || null }
+      await db.collection('email_drafts').insertOne(doc)
+      return handleCORS(NextResponse.json({ ok: true, id: doc.id }))
+    }
+    const draftIdMatch = route.match(/^\/admin\/email\/drafts\/([\w-]+)$/)
+    if (draftIdMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('email_drafts').deleteOne({ id: draftIdMatch[1] })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // ============================================================================
+    // Phase 9 · Message Blast — audits existing /admin/notifications broadcast and
+    // adds unsubscribe filter, marketing consent filter, batching (10 at a time),
+    // stop-on-rejection safety, and skipped-recipient count.
+    // ============================================================================
+    if (route === '/admin/messages/blast' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const b = await request.json()
+      const subject = String(b.subject || '').trim()
+      const bodyHtml = String(b.body || '').trim()
+      if (!subject || !bodyHtml) return handleCORS(NextResponse.json({ error: 'Subject and body are required' }, { status: 400 }))
+      const segment = String(b.segment || 'subscribed') // subscribed | orders | selected
+      const explicitIds = Array.isArray(b.customerIds) ? b.customerIds : []
+
+      // Build recipient list.  Never automatically opt in past customers.
+      let rawRecipients = []
+      if (segment === 'selected' && explicitIds.length) {
+        rawRecipients = await db.collection('customers').find({ id: { $in: explicitIds } }).toArray()
+      } else if (segment === 'orders') {
+        // Customers who have completed at least one paid order.
+        const paid = await db.collection('orders').aggregate([
+          { $match: { status: 'paid' } },
+          { $group: { _id: '$customerId' } },
+        ]).toArray()
+        const ids = paid.map(x => x._id).filter(Boolean)
+        rawRecipients = await db.collection('customers').find({ id: { $in: ids } }).toArray()
+      } else {
+        // Default: customers marked marketingConsent=true (explicit opt-in).
+        rawRecipients = await db.collection('customers').find({ marketingConsent: true }).toArray()
+      }
+
+      // Load the unsubscribe list once.
+      const unsubs = await db.collection('email_unsubscribes').find({}).toArray()
+      const unsubSet = new Set(unsubs.map(u => String(u.email || '').toLowerCase()))
+
+      const { classifyRecipient } = await import('@/lib/email-guard')
+      const seen = new Set()
+      const queue = []
+      const skipped = []
+      for (const r of rawRecipients) {
+        const email = String(r.email || '').toLowerCase()
+        if (!email)                     { skipped.push({ id: r.id, email: r.email, reason: 'no_email' }); continue }
+        if (seen.has(email))            { continue } // dedupe silently
+        seen.add(email)
+        if (unsubSet.has(email))        { skipped.push({ id: r.id, email, reason: 'unsubscribed' }); continue }
+        const cls = classifyRecipient(email)
+        if (!cls.allowed)               { skipped.push({ id: r.id, email, reason: cls.reason }); continue }
+        queue.push({ id: r.id, email, name: r.name || '' })
+      }
+
+      const base = (process.env.NEXT_PUBLIC_BASE_URL || '').replace(/\/$/, '')
+      let sent = 0, failed = 0, stopped = false
+      const errors = []
+      // Batch to 10 concurrent then wait to avoid Hostinger throttle.
+      const batchSize = 10
+      const delayMs = 800
+      for (let i = 0; i < queue.length && !stopped; i += batchSize) {
+        const batch = queue.slice(i, i + batchSize)
+        const results = await Promise.allSettled(batch.map(r => {
+          // Signed unsubscribe token — one-click, no login.
+          const token = signReviewToken({ email: r.email, kind: 'unsubscribe' })
+          const unsubUrl = `${base}/unsubscribe?token=${encodeURIComponent(token)}`
+          const html = wrapHtmlEmail({
+            subject,
+            bodyHtml: bodyHtml.replace(/\{\{customerFirstName\}\}/g, escapeHtml(r.name.split(' ')[0] || 'there')).replace(/\{\{customerEmail\}\}/g, r.email) +
+                     `<hr style="margin:24px 0;border:none;border-top:1px solid #eee;"/><p style="font-size:11px;color:#888;">You're receiving this because you opted into Nomadz Gear updates. <a href="${unsubUrl}" style="color:#7A1028;">Unsubscribe</a></p>`,
+          })
+          return sendEmail({ to: r.email, subject, html, headers: { 'List-Unsubscribe': `<${unsubUrl}>` }, meta: { emailType: 'marketing_blast' } })
+        }))
+        let consecutiveFail = 0
+        for (const res of results) {
+          if (res.status === 'fulfilled' && res.value?.ok) { sent++; consecutiveFail = 0 }
+          else { failed++; consecutiveFail++; if (res.status === 'fulfilled' && res.value?.error) errors.push(res.value.error) }
+        }
+        // Safety valve: if the whole batch failed, stop before we scorch SMTP.
+        if (consecutiveFail === batch.length && batch.length >= 5) { stopped = true; break }
+        if (i + batchSize < queue.length) await new Promise(r => setTimeout(r, delayMs))
+      }
+
+      await db.collection('message_log').insertOne({
+        id: uuidv4(), title: subject, message: bodyHtml, sentAt: new Date().toISOString(),
+        target: { segment, count: queue.length },
+        emailStats: { sent, failed, skipped: skipped.length, stopped },
+        sampleErrors: errors.slice(0, 5),
+      })
+
+      return handleCORS(NextResponse.json({ ok: true, sent, failed, skipped: skipped.length, stopped, queued: queue.length, skippedReasons: skipped.slice(0, 20) }))
+    }
+
+    // ============================================================================
+    // Phase 9 · Unsubscribe flow (public, no auth) + admin list
+    // ============================================================================
+    // The unsubscribe token is HMAC-signed with the existing review token secret so
+    // no raw customer IDs are exposed.
+    if (route === '/unsubscribe' && method === 'GET') {
+      const url = new URL(request.url)
+      const token = url.searchParams.get('token')
+      if (!token) return handleCORS(NextResponse.json({ ok: false, error: 'Missing token' }, { status: 400 }))
+      const payload = verifyReviewToken(token)
+      if (!payload || payload.kind !== 'unsubscribe' || !payload.email) return handleCORS(NextResponse.json({ ok: false, error: 'Invalid or expired unsubscribe link' }, { status: 400 }))
+      const email = String(payload.email).toLowerCase()
+      await db.collection('email_unsubscribes').updateOne(
+        { email },
+        { $set: { email, unsubscribedAt: new Date().toISOString() } },
+        { upsert: true }
+      )
+      // Also clear marketingConsent on the customer if present.
+      await db.collection('customers').updateOne({ email }, { $set: { marketingConsent: false, marketingConsentClearedAt: new Date().toISOString() } })
+      return handleCORS(NextResponse.json({ ok: true, email }))
+    }
+    if (route === '/admin/email/unsubscribes' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const rows = await db.collection('email_unsubscribes').find({}).sort({ unsubscribedAt: -1 }).limit(500).toArray()
+      return handleCORS(NextResponse.json({ unsubscribes: rows.map(({ _id, ...r }) => r) }))
     }
 
     // Admin: coupons (list + usages)
