@@ -96,30 +96,49 @@ async function handleRoute(request, { params }) {
     // Ensure default coupons exist (lazy, idempotent)
     await ensureDefaultCoupons(db)
 
-    // Helper: Fire post-payment review-request email once. Idempotent — checks
-    // reviewRequestSentAt on the order. Called from every point where an order
-    // transitions to paid (Stripe verify, admin PUT status=paid, convert-to-order
-    // with paymentStatus=paid, and manual /admin/orders/:id/send-review-request).
-    const triggerReviewRequest = async (order) => {
+    // Phase 9 · Post-purchase review-request helper.  Fires ONLY when an order
+    // reaches `delivered` (shipped path) or `picked_up` (local pickup path).
+    // Idempotent — writes reviewRequestSentAt on the order and refuses to fire
+    // twice for the same order unless reviewRequestForceResend is explicitly set
+    // by the admin resend endpoint.
+    const REVIEW_ELIGIBLE_STATUSES = new Set(['delivered', 'picked_up'])
+    const triggerReviewRequest = async (order, triggerSource = 'unknown') => {
       try {
         if (!order || !order.id) return { ok: false, error: 'No order' }
+        // Refuse to send unless the order is delivered/picked_up.
+        const st = String(order.status || '').toLowerCase()
+        if (!REVIEW_ELIGIBLE_STATUSES.has(st)) {
+          return { ok: false, skipped: true, reason: `status_not_eligible:${st || 'none'}` }
+        }
+        // Refuse cancelled / refunded orders even if the caller passes delivered.
+        if (order.paymentStatus === 'refunded' || order.status === 'cancelled') {
+          return { ok: false, skipped: true, reason: 'order_cancelled_or_refunded' }
+        }
         const to = order?.contact?.email || order?.customerEmail
-        if (!to) return { ok: false, error: 'No email' }
+        if (!to) return { ok: false, skipped: true, reason: 'no_customer_email' }
         // Idempotent: skip if we already sent one
         const fresh = await db.collection('orders').findOne({ id: order.id })
-        if (fresh?.reviewRequestSentAt && !fresh?.reviewRequestForceResend) return { ok: true, skipped: true }
+        if (fresh?.reviewRequestSentAt && !fresh?.reviewRequestForceResend) return { ok: true, skipped: true, reason: 'already_sent' }
         const token = signReviewToken({ orderId: order.id, email: to })
         const base = (process.env.NEXT_PUBLIC_BASE_URL || '').replace(/\/$/, '')
         const siteReviewUrl = `${base}/reviews/submit?token=${encodeURIComponent(token)}`
         const emailRes = await sendReviewRequestEmail({ order: fresh || order, siteReviewUrl })
-        await db.collection('orders').updateOne({ id: order.id }, {
-          $set: {
-            reviewRequestSentAt: new Date().toISOString(),
-            reviewRequestStatus: emailRes?.ok ? 'sent' : 'failed',
-            reviewRequestError: emailRes?.ok ? null : (emailRes?.error || 'unknown'),
-            reviewRequestForceResend: false,
-          }
-        })
+        // Preserve original send timestamp on resend attempts.
+        const setPatch = {
+          reviewRequestSentAt: new Date().toISOString(),
+          reviewRequestStatus: emailRes?.ok ? 'sent' : (emailRes?.skipped ? 'skipped' : 'failed'),
+          reviewRequestError: emailRes?.ok ? null : (emailRes?.error || emailRes?.reason || 'unknown'),
+          reviewRequestTriggerStatus: st,
+          reviewRequestTriggerSource: triggerSource,
+          reviewRequestEmailMessageId: emailRes?.messageId || null,
+          reviewRequestForceResend: false,
+        }
+        if (fresh?.reviewRequestSentAt) {
+          setPatch.reviewRequestFirstSentAt = fresh.reviewRequestFirstSentAt || fresh.reviewRequestSentAt
+        } else {
+          setPatch.reviewRequestFirstSentAt = new Date().toISOString()
+        }
+        await db.collection('orders').updateOne({ id: order.id }, { $set: setPatch, $inc: { reviewRequestSendAttempts: 1 } })
         return emailRes
       } catch (e) {
         return { ok: false, error: e?.message || String(e) }
@@ -574,8 +593,10 @@ async function handleRoute(request, { params }) {
           decrementInventoryForOrder({ ...order, status: 'paid' }).catch(() => {})
           // Send branded confirmation email now that Stripe has confirmed payment.
           sendOrderConfirmationEmail({ order: { ...order, status: 'paid', tax: taxSnapshot, totals: { ...(order.totals||{}), tax: +(taxSnapshot.amountTaxCents/100).toFixed(2), total: +(taxSnapshot.amountTotalCents/100).toFixed(2), shipping: +(taxSnapshot.amountShippingCents/100).toFixed(2), subtotal: +(taxSnapshot.amountSubtotalCents/100).toFixed(2), discount: +(taxSnapshot.amountDiscountCents/100).toFixed(2) } }, paidNow: true }).catch(() => {})
-          // Fire the post-payment review request (idempotent per order).
-          triggerReviewRequest({ ...order, status: 'paid' }).catch(() => {})
+          // Phase 9: Review request is NEVER fired here.  It is only sent once
+          // the order status becomes `delivered` (shipping) or `picked_up`
+          // (local pickup) — triggered from the admin status update or from the
+          // Shippo tracking webhook.
         }
         const refreshed = await db.collection('orders').findOne({ stripeSessionId: sid })
         return handleCORS(NextResponse.json({ orderCode: refreshed?.code, total: refreshed?.totals?.total, tax: refreshed?.totals?.tax || 0, shipping: refreshed?.totals?.shipping || 0, subtotal: refreshed?.totals?.subtotal || 0, paid: session.payment_status === 'paid' }))
@@ -656,7 +677,7 @@ async function handleRoute(request, { params }) {
               }})
               decrementInventoryForOrder({ ...order, status: 'paid' }).catch(() => {})
               sendOrderConfirmationEmail({ order: { ...order, status: 'paid', tax: taxSnapshot, totals: { subtotal: +(taxSnapshot.amountSubtotalCents/100).toFixed(2), discount: +(taxSnapshot.amountDiscountCents/100).toFixed(2), shipping: +(taxSnapshot.amountShippingCents/100).toFixed(2), tax: +(taxSnapshot.amountTaxCents/100).toFixed(2), total: +(taxSnapshot.amountTotalCents/100).toFixed(2) } }, paidNow: true }).catch(() => {})
-              triggerReviewRequest({ ...order, status: 'paid' }).catch(() => {})
+              // Phase 9: Do NOT fire review request from payment webhooks.
             }
           } catch (e) { console.error('stripe webhook session retrieve error:', e?.message) }
         }
@@ -1243,36 +1264,47 @@ async function handleRoute(request, { params }) {
     }
 
     // Admin: manually (re)send a review request email for a specific order.
+    // Phase 9: Only permitted when the order is `delivered` or `picked_up`.
     const adminReviewSendMatch = route.match(/^\/admin\/orders\/([\w-]+)\/send-review-request$/)
     if (adminReviewSendMatch && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const order = await db.collection('orders').findOne({ id: adminReviewSendMatch[1] })
       if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
+      const st = String(order.status || '').toLowerCase()
+      if (!['delivered', 'picked_up'].includes(st)) {
+        return handleCORS(NextResponse.json({ ok: false, error: `Review request can only be sent for delivered or picked-up orders (current status: ${st || 'none'}).` }, { status: 409 }))
+      }
       // Force resend even if already sent
       await db.collection('orders').updateOne({ id: order.id }, { $set: { reviewRequestForceResend: true } })
-      const res = await triggerReviewRequest(order)
+      const res = await triggerReviewRequest(order, 'admin_manual_resend')
       return handleCORS(NextResponse.json({ ok: !!res?.ok, ...res }))
     }
 
-    // Admin: list paid orders + their review request status (for the review-requests panel).
+    // Admin: list orders in a review-eligible or already-sent state.
     if (route === '/admin/review-requests' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const orders = await db.collection('orders')
-        .find({ status: 'paid' })
-        .sort({ paidAt: -1, createdAt: -1 })
+        .find({ $or: [ { status: { $in: ['delivered', 'picked_up'] } }, { reviewRequestSentAt: { $ne: null } } ] })
+        .sort({ deliveredAt: -1, paidAt: -1, createdAt: -1 })
         .limit(200)
         .toArray()
       const rows = orders.map(o => ({
         id: o.id,
         code: o.code,
+        status: o.status,
         paidAt: o.paidAt || o.createdAt,
+        deliveredAt: o.deliveredAt || null,
         createdAt: o.createdAt,
         customerName: o.contact?.name || o.customerName || '',
         customerEmail: o.contact?.email || o.customerEmail || '',
         totals: o.totals || null,
         reviewRequestSentAt: o.reviewRequestSentAt || null,
-        reviewRequestStatus: o.reviewRequestStatus || null,   // 'sent' | 'failed' | null
+        reviewRequestFirstSentAt: o.reviewRequestFirstSentAt || null,
+        reviewRequestStatus: o.reviewRequestStatus || null,
+        reviewRequestTriggerStatus: o.reviewRequestTriggerStatus || null,
+        reviewRequestTriggerSource: o.reviewRequestTriggerSource || null,
         reviewRequestError: o.reviewRequestError || null,
+        reviewRequestSendAttempts: o.reviewRequestSendAttempts || 0,
         reviewSubmittedAt: o.reviewSubmittedAt || null,
         reviewId: o.reviewId || null,
       }))
@@ -1675,12 +1707,9 @@ async function handleRoute(request, { params }) {
         { id: m.id },
         { $set: { status: 'converted', convertedOrderId: orderId, convertedOrderCode: orderCode, convertedAt: now } }
       )
-      // If admin marked the mockup-converted order as already paid (e.g. Instagram deal
-      // where the customer paid via Venmo before the mockup convert), fire the review
-      // request right away.
-      if (paymentStatus === 'paid') {
-        triggerReviewRequest(order).catch(() => {})
-      }
+      // Phase 9: Review request is NEVER auto-fired here — only when the order
+      // status becomes `delivered` (shipping) or `picked_up` (local pickup).
+      // The admin can still resend manually via /admin/orders/:id/send-review-request.
       return handleCORS(NextResponse.json({ ok: true, orderId, orderCode }))
     }
 
@@ -2874,16 +2903,19 @@ Rules:
       const r = await db.collection('orders').updateOne({ id }, { $set: upd })
       if (r.matchedCount === 0) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
       // Auto-send a branded status email when the admin sets a customer-facing status (item 12).
-      if (body.status && body.notifyCustomer !== false) {
+      if (body.status) {
         const order = await db.collection('orders').findOne({ id })
-        const labelMap = { paid:'Payment received', in_production:'Your order is in production', ready_for_pickup:'Ready for pickup', shipped:'Your order has shipped', delivered:'Delivered', cancelled:'Order cancelled' }
-        const label = labelMap[body.status] || `Order update: ${body.status}`
-        if (order && labelMap[body.status]) {
-          sendOrderStatusEmail({ order, statusLabel: label, note: body.customerNote || body.internalNotes || '' }).catch(() => {})
+        if (body.notifyCustomer !== false) {
+          const labelMap = { paid:'Payment received', in_production:'Your order is in production', ready_for_pickup:'Ready for pickup', shipped:'Your order has shipped', delivered:'Delivered', picked_up:'Thanks for picking up your order', cancelled:'Order cancelled' }
+          const label = labelMap[body.status] || `Order update: ${body.status}`
+          if (order && labelMap[body.status]) {
+            sendOrderStatusEmail({ order, statusLabel: label, note: body.customerNote || body.internalNotes || '' }).catch(() => {})
+          }
         }
-        // Fire the post-payment review request the first time the order becomes paid.
-        if (order && body.status === 'paid') {
-          triggerReviewRequest(order).catch(() => {})
+        // Phase 9: Review request fires only when the order actually reaches delivered
+        // or picked_up (regardless of whether the status-change email was sent).
+        if (order && (body.status === 'delivered' || body.status === 'picked_up')) {
+          triggerReviewRequest({ ...order, status: body.status }, 'admin_status_update').catch(() => {})
         }
         // Phase 5B — restore variant inventory on cancel/refund (idempotent)
         if (order && (body.status === 'cancelled' || body.paymentStatus === 'refunded' || body.status === 'refunded')) {
@@ -3133,15 +3165,70 @@ Rules:
       const { to, subject, body, orderCode } = await request.json()
       if (!to || !subject || !body) return handleCORS(NextResponse.json({ error: 'to, subject and body are required' }, { status: 400 }))
       const html = wrapHtmlEmail({ subject, bodyHtml: textToHtml(body) + (orderCode ? `<p style="margin-top:14px;font-size:12px;color:#888;">Reference: ${orderCode}</p>` : '') })
-      const r = await sendEmail({ to, subject, html })
-      return handleCORS(NextResponse.json(r, { status: r.ok ? 200 : 500 }))
+      const r = await sendEmail({ to, subject, html, meta: { emailType: 'admin_manual', orderCode: orderCode || null } })
+      return handleCORS(NextResponse.json(r, { status: r.ok ? 200 : (r.skipped ? 200 : 500) }))
     }
 
-    // SMTP health check (admin only)
+    // Phase 9 · SMTP health check + full email diagnostics (admin only)
     if (route === '/admin/email/health' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
-      const r = await smtpHealth()
-      return handleCORS(NextResponse.json(r))
+      const health = await smtpHealth()
+      const mode = String(process.env.EMAIL_DELIVERY_MODE || 'live').toLowerCase()
+      const from = process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER || null
+      const smtpHost = process.env.SMTP_HOST || null
+      const smtpPort = Number(process.env.SMTP_PORT || 0) || null
+      const smtpSecure = String(process.env.SMTP_SECURE || 'true') === 'true'
+      const imapConfigured = !!(process.env.IMAP_HOST && process.env.IMAP_USER && process.env.IMAP_PASS)
+      const lastSent = await db.collection('email_delivery_log').find({ status: 'sent' }).sort({ createdAt: -1 }).limit(1).toArray()
+      const lastFailed = await db.collection('email_delivery_log').find({ status: 'failed' }).sort({ createdAt: -1 }).limit(1).toArray()
+      const lastSkipped = await db.collection('email_delivery_log').find({ status: 'skipped' }).sort({ createdAt: -1 }).limit(1).toArray()
+      return handleCORS(NextResponse.json({
+        smtpConfigured: !!(smtpHost && from),
+        smtpAuthenticated: !!health?.ok,
+        smtpError: health?.ok ? null : (health?.error || null),
+        smtpHost, smtpPort, smtpSecure,
+        fromAddress: from,
+        replyTo: process.env.SMTP_FROM_EMAIL || from,
+        deliveryMode: mode,
+        imapConfigured,
+        lastSent: lastSent[0] ? { at: lastSent[0].createdAt, recipient: lastSent[0].recipient, subject: lastSent[0].subject } : null,
+        lastFailed: lastFailed[0] ? { at: lastFailed[0].createdAt, recipient: lastFailed[0].recipient, subject: lastFailed[0].subject, errorCode: lastFailed[0].errorCode, errorMessage: lastFailed[0].errorMessage } : null,
+        lastSkipped: lastSkipped[0] ? { at: lastSkipped[0].createdAt, recipient: lastSkipped[0].recipient, reason: lastSkipped[0].reason } : null,
+      }))
+    }
+
+    // Phase 9 · Email delivery log (admin only)
+    if (route === '/admin/email/log' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const url = new URL(request.url)
+      const status = url.searchParams.get('status') || null
+      const emailType = url.searchParams.get('emailType') || null
+      const recipient = url.searchParams.get('recipient') || null
+      const orderCode = url.searchParams.get('orderCode') || null
+      const limit = Math.min(500, parseInt(url.searchParams.get('limit') || '100'))
+      const q = {}
+      if (status) q.status = status
+      if (emailType) q.emailType = emailType
+      if (recipient) q.recipient = { $regex: recipient.toLowerCase(), $options: 'i' }
+      if (orderCode) q.orderCode = orderCode
+      const rows = await db.collection('email_delivery_log').find(q).sort({ createdAt: -1 }).limit(limit).toArray()
+      const counts = await db.collection('email_delivery_log').aggregate([
+        { $group: { _id: '$status', n: { $sum: 1 } } }
+      ]).toArray()
+      const summary = Object.fromEntries(counts.map(c => [c._id, c.n]))
+      return handleCORS(NextResponse.json({
+        rows: rows.map(({ _id, ...r }) => r),
+        summary,
+      }))
+    }
+
+    // Phase 9 · Recipient classifier (admin only) — lets admin quickly test whether an
+    // address would be delivered or blocked before hitting Send.
+    if (route === '/admin/email/classify' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const { to } = await request.json()
+      const { classifyRecipient } = await import('@/lib/email-guard')
+      return handleCORS(NextResponse.json(classifyRecipient(to)))
     }
 
     // Admin: coupons (list + usages)
@@ -4232,19 +4319,30 @@ Rules:
             trackingUrl: tracker.tracking_url_provider || order.trackingUrl,
             updatedAt: new Date().toISOString(),
           }
+          // Phase 9: When Shippo reports the shipment as delivered, promote the
+          // order status to `delivered` so the review-request trigger below
+          // can fire (and the admin sees the correct lifecycle stage).
+          if (rawStatus === 'delivered' && order.status !== 'delivered') {
+            patch.status = 'delivered'
+            patch.deliveredAt = new Date().toISOString()
+          }
           const evs = tracker.tracking_history || []
           if (evs.length) patch.shipmentEvents = evs
           await db.collection('orders').updateOne({ id: order.id }, { $set: patch, $push: { shipmentEventLog: { status: rawStatus, receivedAt: new Date().toISOString() } } })
-          const milestone = rawStatus === 'delivered' || rawStatus === 'transit' && String(tracker.tracking_status?.substatus?.code || '').includes('out_for_delivery')
           if ((rawStatus === 'delivered' || rawStatus === 'out_for_delivery') && order.contact?.email) {
             const emailKey = rawStatus === 'delivered' ? 'delivered' : 'out_for_delivery'
             const already = await db.collection('shipment_email_log').findOne({ orderId: order.id, status: emailKey })
             if (!already) {
               const subject = emailKey === 'delivered' ? 'Delivered! Your Nomadz Gear order has arrived' : 'Out for Delivery — Your Nomadz Gear order arrives today'
               const body = `<p>Hi ${(order.contact?.name || 'there').split(' ')[0]},</p><p>Order <b>${order.code}</b> · Tracking <code>${order.trackingCode}</code></p>${order.trackingUrl ? `<p><a href="${order.trackingUrl}">View tracking</a></p>` : ''}`
-              sendEmail({ to: order.contact.email, subject, html: wrapHtmlEmail({ subject, bodyHtml: body }) }).catch(() => {})
+              sendEmail({ to: order.contact.email, subject, html: wrapHtmlEmail({ subject, bodyHtml: body }), meta: { emailType: emailKey === 'delivered' ? 'delivered_notification' : 'out_for_delivery', orderCode: order.code, orderId: order.id } }).catch(() => {})
               await db.collection('shipment_email_log').insertOne({ orderId: order.id, status: emailKey, sentAt: new Date().toISOString() })
             }
+          }
+          // Phase 9: Trigger the review request exactly once when Shippo confirms delivered.
+          // Idempotency is enforced inside triggerReviewRequest via reviewRequestSentAt.
+          if (rawStatus === 'delivered') {
+            triggerReviewRequest({ ...order, status: 'delivered' }, 'shippo_webhook').catch(() => {})
           }
         }
       }
