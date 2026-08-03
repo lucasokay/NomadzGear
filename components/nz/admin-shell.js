@@ -20,7 +20,7 @@ const LINKS = [
   { href: '/admin/chat',            label: 'Live Chat',           icon: MessageCircle },
   { href: '/admin/gallery',         label: 'Gallery',             icon: ImageIcon },
   { href: '/admin/hoodie-waitlist', label: 'Hoodie Waitlist',     icon: Bell },
-  { href: '/admin/shipping',        label: 'Shipping · EasyPost', icon: Send },
+  { href: '/admin/shipping',        label: 'Shipping · Shippo', icon: Send },
   { href: '/admin/settings',        label: 'Settings',            icon: Settings },
 ]
 

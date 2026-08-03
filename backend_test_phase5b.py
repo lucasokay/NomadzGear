@@ -11,7 +11,7 @@ import hashlib
 from datetime import datetime, timedelta
 
 # Configuration
-BASE_URL = "https://pricing-hub-76.preview.emergentagent.com/api"
+BASE_URL = "https://checkout-server-side.preview.emergentagent.com/api"
 ADMIN_USERNAME = "nomadzgear"
 ADMIN_PASSWORD = "Miray2026!"
 

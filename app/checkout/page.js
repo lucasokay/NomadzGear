@@ -18,6 +18,22 @@ const METHODS = [
 ]
 
 function MiniPreview({ item }) {
+  // For pre-designed Shop products, display the ACTUAL selected variant image
+  // (or gallery / featured / mainImageUrl) — not a blank tshirt mockup. This is
+  // what the customer already saw on the product page and expects to see here.
+  if (item.type === 'shop') {
+    const src = item.image || item.mainImageUrl || null
+    return (
+      <div className="w-24 h-24 rounded-xl bg-white/[0.04] border border-white/10 overflow-hidden flex-shrink-0 flex items-center justify-center">
+        {src ? (
+          <img src={src} alt={item.productName || 'Product'} className="w-full h-full object-cover"/>
+        ) : (
+          <div className="text-[10px] text-white/40 px-2 text-center">No image</div>
+        )}
+      </div>
+    )
+  }
+  // Custom Design Studio items: SVG mockup with the customer's layers.
   const pa = { x: 165, y: 180, w: 170, h: 240 } // tshirt default (mini)
   return (
     <div className="w-24 h-24 rounded-xl bg-black/30 border border-white/10 overflow-hidden flex-shrink-0">
@@ -166,9 +182,23 @@ export default function CheckoutPage() {
     delivery: {
       needsShipping,
       needsPickup,
-      shippingAddress: needsShipping ? shippingAddress : null,
+      // Send both the canonical shape (street1/street2) AND the legacy shape (line1/line2)
+      // so the server-side fingerprint check matches the one recorded when rates were quoted.
+      shippingAddress: needsShipping ? {
+        name: contact.name,
+        street1: shippingAddress.line1,
+        street2: shippingAddress.line2,
+        line1: shippingAddress.line1,
+        line2: shippingAddress.line2,
+        city: shippingAddress.city,
+        state: shippingAddress.state,
+        zip: shippingAddress.zip,
+        country: 'US',
+        phone: contact.phone,
+        email: contact.email,
+      } : null,
       shippingCost: needsShipping ? shipping : 0,
-      // Phase 5A: server-side EasyPost quote binding
+      // Phase 7: server-side Shippo quote binding
       shippingQuoteId: (canUseEP && epRateSel) ? epRateSel.quoteId : null,
       pickup: !needsShipping && needsPickup,     // used by /checkout/stripe as delivery.pickup
       pickupMethod: needsPickup ? pickupMethod : null,
@@ -283,6 +313,17 @@ export default function CheckoutPage() {
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="font-medium truncate">{it.productName}</div>
+                            {it.type === 'shop' ? (
+                              <>
+                                <div className="text-xs text-white/60 mt-0.5">
+                                  {[it.colorName, it.size, `Qty ${it.quantity}`].filter(Boolean).join(' · ')}
+                                </div>
+                                <div className="text-xs text-white/50 mt-0.5">
+                                  {it.pickup ? 'Local pickup' : 'Ship'} · {it.sku ? `SKU ${it.sku}` : 'Pre-designed'}
+                                </div>
+                              </>
+                            ) : (
+                            <>
                             <div className="text-xs text-white/60 mt-0.5">{it.colorName} · {it.size} · {it.location} · Qty {it.quantity}</div>
                             <div className="text-xs text-white/50 mt-0.5">
                               {it.rush ? 'Rush' : 'Standard'} · {it.pickup ? 'Local pickup' : 'Ship'}
@@ -297,6 +338,8 @@ export default function CheckoutPage() {
                                 return parts.length ? <span className="ml-1">· {parts.join(' · ')}</span> : null
                               })()}
                             </div>
+                            </>
+                            )}
                             {it.uploadedMockup && (
                               <div className="mt-2 text-[11px] text-white/70">
                                 <a href={it.uploadedMockup.url} target="_blank" rel="noopener noreferrer" className="underline text-[#A52443]">{it.uploadedMockup.filename}</a>
@@ -348,11 +391,11 @@ export default function CheckoutPage() {
                     <div className="mt-2 text-[11px] text-white/50 leading-relaxed">
                       Zone: <span className="text-white font-medium">{zoneLabel(shippingAddress.state)}</span> · calculated shipping <span className="text-[#A52443] font-semibold">${shipping.toFixed(2)}</span></div>
                   )}
-                  {/* Phase 5A · EasyPost live rates */}
+                  {/* Phase 7 · Shippo live rates */}
                   {needsShipping && epStatus && (
                     <div className="mt-3">
-                      {!epStatus.configured && !epStatus.mockAllowed && (
-                        <div className="rounded-lg border border-white/10 bg-white/5 p-3 text-[11px] text-white/60">Live shipping rates are not configured yet — using zone-based estimate.</div>
+                      {!epStatus.configured && (
+                        <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-[11px] text-red-300">Live shipping is not configured. Please contact support.</div>
                       )}
                       {epStatus.configured && !epStatus.senderConfigured && (
                         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-[11px] text-amber-300">Sender address is required. Please complete Shipping Settings before requesting rates.</div>
@@ -370,7 +413,7 @@ export default function CheckoutPage() {
                         <div className="mt-2">
                           <div className="text-[11px] uppercase tracking-widest text-white/60 mb-2 flex items-center gap-2">
                             Shipping method
-                            {epMock && <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">MOCK · DEV/TEST ONLY</span>}
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">LIVE · {(epStatus?.mode || '').toUpperCase()}</span>
                           </div>
                           <div className="space-y-1.5">
                             {epRates.map(r => (
@@ -378,7 +421,8 @@ export default function CheckoutPage() {
                                 <input type="radio" name="ep-rate" checked={epRateSel?.quoteId === r.quoteId} onChange={() => setEpRateSel(r)} className="accent-[#A52443]"/>
                                 <div className="flex-1">
                                   <div className="text-sm font-medium">{r.carrier} {r.service}</div>
-                                  {r.deliveryDays && <div className="text-[11px] text-white/50">{r.deliveryDays} business days</div>}
+                                  {r.deliveryDays != null && <div className="text-[11px] text-white/50">{r.deliveryDays} business day{r.deliveryDays === 1 ? '' : 's'}</div>}
+                                  {r.durationTerms && r.deliveryDays == null && <div className="text-[11px] text-white/50">{r.durationTerms}</div>}
                                 </div>
                                 <div className="text-sm font-semibold text-[#A52443]">${Number(r.amount).toFixed(2)}</div>
                               </label>

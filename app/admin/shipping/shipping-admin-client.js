@@ -50,7 +50,7 @@ export default function ShippingAdminClient() {
     <div className="space-y-5">
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <div className="text-[11px] tracking-[0.28em] font-semibold uppercase text-[#A52443]">Shipping · EasyPost</div>
+          <div className="text-[11px] tracking-[0.28em] font-semibold uppercase text-[#A52443]">Shipping · Shippo</div>
           <h1 className="mt-1 text-3xl font-semibold">Shipping Settings</h1>
           <p className="text-sm text-white/60 mt-1">Manage the sender address, carriers, package defaults, and shipping profiles used across all physical products.</p>
         </div>
@@ -58,19 +58,18 @@ export default function ShippingAdminClient() {
 
       {/* Health strip */}
       <div className="nz-card p-4 flex items-center gap-4 flex-wrap">
-        <StatusPill label="EasyPost API key" ok={settings.configured} bad="Missing"/>
-        <StatusPill label={`Mode: ${settings.mode}`} ok={settings.mode === 'production' ? 'live' : 'test'} tone="neutral"/>
-        <StatusPill label="Webhook secret" ok={settings.webhookSecretConfigured} bad="Missing"/>
+        <StatusPill label="Shippo API token" ok={settings.configured} bad="Missing"/>
+        <StatusPill label={`Mode: ${settings.mode}`} ok={settings.mode === 'live' ? 'live' : 'test'} tone="neutral"/>
+        <StatusPill label="Webhook secret" ok={settings.webhookSecretConfigured} bad="Missing" trueLabel="Configured"/>
         <StatusPill label="Sender address" ok={senderReady} bad="Incomplete"/>
-        <StatusPill label="Mock rates in dev" ok={settings.mockAllowed} tone="neutral" trueLabel="Allowed" falseLabel="Off"/>
-        <div className="ml-auto text-[10px] text-white/40">API keys are stored server-side only, in env vars.</div>
+        <div className="ml-auto text-[10px] text-white/40">API tokens are stored server-side only, in env vars.</div>
       </div>
 
       {!settings.configured && (
         <div className="nz-card p-4 border-amber-500/30 bg-amber-500/5">
-          <div className="text-amber-300 text-sm inline-flex items-center gap-2"><AlertTriangle className="w-4 h-4"/> EasyPost is not configured.</div>
+          <div className="text-amber-300 text-sm inline-flex items-center gap-2"><AlertTriangle className="w-4 h-4"/> Shippo is not configured.</div>
           <p className="text-xs text-white/70 mt-2 leading-relaxed">
-            Add <code className="font-mono text-white/85">EASYPOST_TEST_API_KEY</code> (and later <code className="font-mono text-white/85">EASYPOST_PRODUCTION_API_KEY</code>) to your project environment variables. The webhook secret <code className="font-mono text-white/85">EASYPOST_WEBHOOK_SECRET</code> is already generated. While unconfigured, live rates are disabled — in dev, mock rates are shown clearly labelled.
+            Add <code className="font-mono text-white/85">SHIPPO_TEST_TOKEN</code> (development / preview) and <code className="font-mono text-white/85">SHIPPO_LIVE_TOKEN</code> (production) to project environment variables. Optionally set <code className="font-mono text-white/85">SHIPPO_WEBHOOK_SECRET</code> for verified webhook events. Live rates are always fetched from Shippo — no mock rates are served.
           </p>
         </div>
       )}
@@ -86,7 +85,7 @@ export default function ShippingAdminClient() {
       {tab === 'settings' && (
         <div className="space-y-5">
           {/* Sender */}
-          <Section title="Sender Address" hint="Used as the origin address for every EasyPost shipment. Required before live rates or labels can be requested.">
+          <Section title="Sender Address" hint="Used as the origin address for every Shippo shipment. Required before live rates or labels can be requested.">
             <div className="grid md:grid-cols-2 gap-3">
               <Field label="Sender Name"><input value={settings.sender?.name || ''} onChange={e => setSettings({ ...settings, sender: { ...(settings.sender || {}), name: e.target.value } })} className={inputCls}/></Field>
               <Field label="Company Name"><input value={settings.sender?.company || ''} onChange={e => setSettings({ ...settings, sender: { ...(settings.sender || {}), company: e.target.value } })} className={inputCls}/></Field>
@@ -124,7 +123,7 @@ export default function ShippingAdminClient() {
             </div>
           </Section>
 
-          <Section title="Carriers & Services" hint="Only enabled carriers appear in customer rate selection. Phase 5A supports USPS + UPS.">
+          <Section title="Carriers & Services" hint="Only enabled carriers appear in customer rate selection. Shippo supports USPS, UPS, FedEx, and DHL.">
             <div className="flex items-center flex-wrap gap-2">
               {['USPS', 'UPS', 'FedEx', 'DHL'].map(c => {
                 const on = (settings.enabledCarriers || []).includes(c)

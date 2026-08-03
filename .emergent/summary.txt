@@ -1,0 +1,123 @@
+<analysis>**original_problem_statement**: The user requested two main things in this session:
+1. Completion of the **Phase 6 Production Readiness Audit**: Generate a final report based on static bash/curl checks strictly without using the Testing Agent to save credits.
+2. **Production shop checkout bug**: After deploying the app, Pre-Designed Shop products failed during Stripe Checkout with an Invalid product error, while existing Custom Design/Studio products worked fine. The user requested identifying the root cause and fixing the server-side validation and pricing logic for the new shop products.
+
+**User's preferred language**: **TURKISH** (You MUST automatically detect the user's primary language from their messages inside the <trajectory> tag and INSTRUCT next agent to respond in the user's preferred language only).
+
+**what currently exists?**: A fully deployed full-stack Next.js e-commerce app (MongoDB, Stripe, Cloudinary, SMTP CRM, EasyPost integration). The platform supports both a Custom Design Studio and a newly implemented Pre-Designed Shop. The app has two environments now: a PREVIEW environment and a PRODUCTION environment. The Phase 6 Production Readiness check is complete, and the recent checkout bug for Shop Products has been fixed in the PREVIEW environment.
+
+**Last working item**: 
+    - Last item agent was working: Fixing the Invalid product bug for Stripe and Manual checkouts. The backend  handler was previously hardcoded to only recognize Studio products (, , ). The agent added a new server-side validation helper ( in ) to fetch the shop product from the DB, validate inventory/color/size, calculate the price server-side, and process  payloads securely.
+    - Status: USER VERIFICATION PENDING
+    - Agent Testing Done: Y
+    - Which testing method agent to use? manual testing by curl/bash ONLY. (Testing Agent is strictly disabled by user).
+    - User Testing Done: N
+
+**All Pending/In progress Issue list**: 
+None. The checkout bug was successfully patched and tested via curl. 
+
+**In progress Task List**: 
+None.
+
+**Upcoming and Future Tasks**
+    Upcoming Tasks:
+    - Route.js Refactoring (P1):  is over 4100 lines. Split into modular routes (e.g., , , ).
+    - Add real EasyPost Production API Keys (P0): Requires manual action from the user on Production.
+    
+    Future Tasks:
+    - Email Analytics (P2): Inbox analytics for the CRM.
+    - Review Photo Cloudinary Migration (P2): Migrate review photos to Cloudinary.
+    - Admin AI Designer Transfer to Studio button (P2).
+
+**Completed work in this session**
+- Executed lightweight static Phase 6 Production Readiness Audit (DONE)
+- Generated Final Phase 6 Report in Turkish format (DONE)
+- Debugged and found root cause of Invalid product Stripe error for Shop items (DONE)
+- Created  in  (DONE)
+- Injected  handler branch into  and  in  (DONE)
+
+**Earlier issues found/mentioned but not fixed**
+   - Issue 1: CORS  restriction
+     - Debug checklist:  allows  for CORS.
+     - Why to solve this issue and what will be achieved with this? Production security best practice. Should be restricted to the deployed domain.
+     - Should Test frontend/backend/both after fix: Backend
+     - Is recurring issue? N
+   - Issue 2:  missing from 
+     - Debug checklist:  does not explicitly block .
+     - Why to solve this issue and what will be achieved with this? Prevents accidental secret leakage if code is pushed to a public repo.
+     - Should Test frontend/backend/both after fix: NA
+     - Is recurring issue? N
+
+**Known issue recurrence from previous fork**
+  - Issue recurrence in previous fork: None
+  - Recurrence count: 0
+  - Status: RESOLVED
+
+**Code Architecture**
+
+
+**Key Technical Concepts**
+Next.js App Router, Stripe Checkout integration, Server-side price validation, MongoDB UUID lookups.
+
+**key DB schema**
+  - , , 
+
+**changes in tech stack**
+  - None in this session.
+
+**All files of reference** 
+  -  (Updated checkout branches for shop items)
+  -  (Added  helper)
+
+**Areas that need refactoring**: 
+  -  is critically large (>4100 lines). Highly recommended to modularize when time permits.
+
+**key api endpoints**
+  - 
+  - 
+
+**Critical Info for New Agent** 
+  - **LANGUAGE**: The user speaks **TURKISH**. Respond ONLY in Turkish.
+  - **ENVIRONMENT AWARENESS**: The user has deployed the app! There are now **TWO** environments: PREVIEW (where you code) and PRODUCTION (the live URL). If the user reports a bug, always check if it's on preview or production. You fix code in PREVIEW and tell the user to click the **Deploy** button to push fixes to PRODUCTION.
+  - **TESTING RESTRICTION**: The user explicitly forbade the use of the  (frontend or backend) to save credits. Use , , or  scripts for all verification.
+  - **Checkout Security**: The new  dynamically fetches price and validates inventory directly from MongoDB. Do not modify it to trust browser payload prices.
+
+**documents and test reports created in this job** 
+  - None (Testing agent disabled by user).
+
+**Last 10 User Messages and any pending HUMAN messages** 
+ 1. (User): A seçeneğiyle devam et. Ek hızlı statik kontrolleri yap, ardından Phase 6 final raporunu Türkçe ve istediğim formatta tamamla. Kurallar: Testing Agent kullanma... -> Agent performed manual static checks.
+ 2. (User): Siteye canliye gecmeden once dedigim proje tamamlandimi simdi nolucak -> Agent confirmed all 6 phases are complete and provided instructions for deploying and configuring production keys.
+ 3. (User): Production shop checkout bug — fix only this issue. I created a real test product... when I click Stripe payment button, checkout stops with Invalid product... -> Agent debugged, found the missing shop product logic in the Stripe handler, updated  and , validated via , and informed the user to redeploy. **(USER VERIFICATION PENDING)**
+
+**Project Health Check:**
+Healthy (Preview fixed, needs deployment to production).
+
+**3rd Party Integrations** 
+ - Stripe (Payments) — requires User API Key
+ - Cloudinary (Image Storage) — requires User API Key 
+ - Hostinger SMTP & IMAP (Emails) — requires User Credentials
+ - EasyPost (Shipping) — requires User API Key (Currently MOCKED in dev/preview)
+ - Gemini (AI Designer) — uses Emergent LLM Key
+
+**Testing status**
+  - Testing agent used after significant changes: NO (Strictly forbidden by user request).
+  - Troubleshoot agent used after agent stuck in loop: NO
+  - Test files created: None.
+  - Known regressions: None.
+
+**Credentials to test flow:**
+  - Check 
+
+**What agent forgot to execute**
+  - Fixes are fully complete. Awaiting the user to redeploy and test on production.
+
+**Debugging checklist for current issue**
+    Issue: Verification of Shop item Stripe Checkout flow.
+    Frontend files to check: 
+    Backend files to check:  (Lines ~244 for ) and  ().
+    Action: Wait for the user's feedback after their deployment. If further issues arise, debug using .
+
+<TESTING METHOD>
+ ONLY. Do NOT use  or frontend testing agents under any circumstances as per the user's strict instructions to save credits.
+</TESTING METHOD></analysis>

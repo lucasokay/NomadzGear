@@ -84,7 +84,7 @@ export default function ProductDetailClient({ product, related = [] }) {
   const buildCartItem = () => {
     const unit = priceInfo.finalUnit
     const subtotal = +(unit * qty).toFixed(2)
-    // Rough shipping placeholder — Phase 5 will replace with EasyPost live rates
+    // Shipping is calculated live at checkout via Shippo based on the customer's address.
     const shipping = 0
     const total = +(subtotal + shipping).toFixed(2)
     return {

@@ -1160,7 +1160,8 @@ function ShippingPanel({ order, onChange }) {
         <div className="flex justify-between"><dt className="text-white/50">Shipping Cost</dt><dd className="text-[#A52443] font-semibold">${(Number(order.shippingAmount) || 0).toFixed(2)}</dd></div>
         {order.shippingEstimateDays && <div className="flex justify-between"><dt className="text-white/50">Estimated Delivery</dt><dd>{order.shippingEstimateDays} business days</dd></div>}
         {order.parcelSnapshot && <div className="flex justify-between"><dt className="text-white/50">Parcel</dt><dd>{order.parcelSnapshot.length}×{order.parcelSnapshot.width}×{order.parcelSnapshot.height} in, {order.parcelSnapshot.weight} oz</dd></div>}
-        {order.easypostShipmentId && <div className="flex justify-between"><dt className="text-white/50">Shipment ID</dt><dd className="font-mono text-[10px]">{order.easypostShipmentId}</dd></div>}
+        {order.shippoShipmentId && <div className="flex justify-between"><dt className="text-white/50">Shipment ID</dt><dd className="font-mono text-[10px]">{order.shippoShipmentId}</dd></div>}
+        {!order.shippoShipmentId && order.easypostShipmentId && <div className="flex justify-between"><dt className="text-white/50">Shipment ID</dt><dd className="font-mono text-[10px]">{order.easypostShipmentId}</dd></div>}
         {order.trackingCode && <div className="flex justify-between"><dt className="text-white/50">Tracking</dt><dd className="font-mono text-[10px]">{order.trackingCode}</dd></div>}
         {order.labelPostageCost != null && <div className="flex justify-between"><dt className="text-white/50">Actual Postage</dt><dd>${Number(order.labelPostageCost).toFixed(2)}</dd></div>}
         {order.labelPurchasedAt && <div className="flex justify-between"><dt className="text-white/50">Label Purchased</dt><dd>{new Date(order.labelPurchasedAt).toLocaleString()}</dd></div>}

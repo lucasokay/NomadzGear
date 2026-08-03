@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime, timedelta
 
 # Base URL from environment
-BASE_URL = "https://pricing-hub-76.preview.emergentagent.com/api"
+BASE_URL = "https://checkout-server-side.preview.emergentagent.com/api"
 
 # Admin credentials
 ADMIN_USERNAME = "nomadzgear"
