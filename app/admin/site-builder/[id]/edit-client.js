@@ -297,15 +297,61 @@ export default function EditClient({ pageId }) {
     scheduleAutoSave()
   }, [tree, setTree, scheduleAutoSave])
 
-  // ── Tree mutations ───────────────────────────────────────────────────────
+  // Phase 5 · Update a prop at the CURRENT breakpoint.
+  // Desktop → writes to node.props (base)
+  // Tablet/Mobile → writes to node.responsive[bp][key]
   const updateSelectedProps = (patch) => {
     if (!selectedId || !tree) return
     const next = clone(tree)
     const found = findNode(next, selectedId)
     if (!found) return
-    found.node.props = { ...found.node.props, ...patch }
+    if (device === 'desktop') {
+      found.node.props = { ...found.node.props, ...patch }
+    } else {
+      found.node.responsive = found.node.responsive || {}
+      found.node.responsive[device] = { ...(found.node.responsive[device] || {}), ...patch }
+    }
     setTree(next)
     scheduleAutoSave()
+  }
+  // Reset a property at the current breakpoint (removes it from responsive.bp)
+  const resetSelectedProp = (key) => {
+    if (!selectedId || !tree || device === 'desktop') return
+    const next = clone(tree)
+    const found = findNode(next, selectedId)
+    if (!found || !found.node.responsive?.[device]) return
+    const bp = { ...found.node.responsive[device] }
+    delete bp[key]
+    if (Object.keys(bp).length) found.node.responsive[device] = bp
+    else delete found.node.responsive[device]
+    setTree(next)
+    scheduleAutoSave()
+  }
+  // Reset ALL overrides at the current breakpoint
+  const resetSelectedBreakpoint = () => {
+    if (!selectedId || !tree || device === 'desktop') return
+    if (!confirm(`Reset all ${device} overrides for this block?`)) return
+    const next = clone(tree)
+    const found = findNode(next, selectedId)
+    if (!found || !found.node.responsive) return
+    delete found.node.responsive[device]
+    setTree(next)
+    scheduleAutoSave()
+  }
+  // Copy from source breakpoint to target breakpoint on the selected block
+  const copyBreakpointProps = (from, to) => {
+    if (!selectedId || !tree) return
+    const next = clone(tree)
+    const found = findNode(next, selectedId)
+    if (!found) return
+    const src = from === 'desktop' ? found.node.props : (found.node.responsive?.[from] || {})
+    if (!Object.keys(src).length) { show(false, `No ${from} overrides to copy`); return }
+    if (to === 'desktop') { show(false, 'Copy TO desktop is not supported — edit desktop directly'); return }
+    found.node.responsive = found.node.responsive || {}
+    found.node.responsive[to] = { ...(found.node.responsive[to] || {}), ...src }
+    setTree(next)
+    scheduleAutoSave()
+    show(true, `Copied ${from} → ${to}`)
   }
   const updateSelectedVisibility = (bp, val) => {
     if (!selectedId || !tree) return
@@ -545,7 +591,7 @@ export default function EditClient({ pageId }) {
                   Editing inline on canvas · text field disabled here until you exit
                 </div>
               )}
-              <Inspector node={selected} onChange={updateSelectedProps} onVisibility={updateSelectedVisibility} onRemove={removeSelected} onDuplicate={duplicateSelected} onMove={moveSelected} isRoot={selected.id === tree?.id} editingId={editingId}/>
+              <Inspector node={selected} onChange={updateSelectedProps} onVisibility={updateSelectedVisibility} onRemove={removeSelected} onDuplicate={duplicateSelected} onMove={moveSelected} isRoot={selected.id === tree?.id} editingId={editingId} device={device} onResetProp={resetSelectedProp} onResetBreakpoint={resetSelectedBreakpoint} onCopyBp={copyBreakpointProps}/>
             </>
           )}
         </aside>
@@ -632,8 +678,25 @@ function Layer({ node, depth, selectedId, onSelect, onDropLayer }) {
 // ────────────────────────────────────────────────────────────────────────────
 // Inspector — typed inputs per block type
 // ────────────────────────────────────────────────────────────────────────────
-function Inspector({ node, onChange, onVisibility, onRemove, onDuplicate, onMove, isRoot, editingId }) {
-  const p = node.props || {}
+function Inspector({ node, onChange, onVisibility, onRemove, onDuplicate, onMove, isRoot, editingId, device, onResetProp, onResetBreakpoint, onCopyBp }) {
+  // Phase 5 · Resolve the EFFECTIVE value for each field at the current
+  // breakpoint (base merged with tablet override merged with mobile override).
+  // Also compute per-key overridden state so the UI can show an indicator.
+  const base = node.props || {}
+  const tabletOv = node.responsive?.tablet || {}
+  const mobileOv = node.responsive?.mobile || {}
+  const p = device === 'desktop' ? base
+        : device === 'tablet'  ? { ...base, ...tabletOv }
+        :                        { ...base, ...tabletOv, ...mobileOv }
+  const overridesAtCurrentBp = device === 'desktop' ? {} : (device === 'tablet' ? tabletOv : mobileOv)
+  const isOverridden = (key) => device !== 'desktop' && key in overridesAtCurrentBp
+  const inheritedFrom = (key) => {
+    if (device === 'desktop') return null
+    if (device === 'tablet') return key in tabletOv ? null : 'desktop'
+    if (key in mobileOv) return null
+    if (key in tabletOv) return 'tablet'
+    return 'desktop'
+  }
   const isEditingInline = editingId === node.id
   const disableTextInput = isEditingInline && (node.type === 'heading' || node.type === 'text')
   return (
@@ -653,60 +716,82 @@ function Inspector({ node, onChange, onVisibility, onRemove, onDuplicate, onMove
         </div>
       </div>
 
+      {/* Phase 5 · Breakpoint band */}
+      <div className={`rounded-lg border ${device==='desktop'?'border-white/10 bg-white/[0.02]':'border-emerald-500/30 bg-emerald-500/5'} p-2 text-[10px]`}>
+        <div className="flex items-center justify-between">
+          <div className="inline-flex items-center gap-1.5">
+            {device==='desktop' ? <Monitor className="w-3 h-3"/> : device==='tablet' ? <Tablet className="w-3 h-3"/> : <Smartphone className="w-3 h-3"/>}
+            <span className="uppercase tracking-widest font-semibold">{device}</span>
+            {device !== 'desktop' && <span className="text-emerald-300">· overrides only</span>}
+          </div>
+          {device !== 'desktop' && (
+            <div className="flex items-center gap-1">
+              {device === 'tablet' && <button onClick={()=>onCopyBp('desktop','tablet')} className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10" title="Copy Desktop → Tablet">D→T</button>}
+              {device === 'mobile' && <>
+                <button onClick={()=>onCopyBp('desktop','mobile')} className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10" title="Copy Desktop → Mobile">D→M</button>
+                <button onClick={()=>onCopyBp('tablet','mobile')} className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10" title="Copy Tablet → Mobile">T→M</button>
+              </>}
+              <button onClick={onResetBreakpoint} className="px-1.5 py-0.5 rounded text-red-300 hover:bg-red-500/10" title="Reset all overrides at this breakpoint">Reset all</button>
+            </div>
+          )}
+        </div>
+        {device !== 'desktop' && <div className="mt-1 text-white/50">{Object.keys(overridesAtCurrentBp).length} override{Object.keys(overridesAtCurrentBp).length===1?'':'s'}</div>}
+      </div>
+
       {/* Per-type fields */}
       {node.type === 'section' && <>
-        <TextField label="Padding Y" value={p.paddingY} onChange={v=>onChange({paddingY:v})} placeholder="80px"/>
-        <TextField label="Padding X" value={p.paddingX} onChange={v=>onChange({paddingX:v})} placeholder="24px"/>
-        <TextField label="Max width" value={p.maxWidth} onChange={v=>onChange({maxWidth:v})} placeholder="1200px"/>
-        <TextField label="Background" value={p.background} onChange={v=>onChange({background:v})} placeholder="transparent · #fff · rgb(…)"/>
-        <SelectField label="Text align" value={p.textAlign} onChange={v=>onChange({textAlign:v})} options={['left','center','right']}/>
-        <TextField label="Min height" value={p.minHeight} onChange={v=>onChange({minHeight:v})} placeholder="e.g. 400px"/>
+        <TextField label="Padding Y" value={p.paddingY} onChange={v=>onChange({paddingY:v})} overridden={isOverridden('paddingY')} inheritedFrom={inheritedFrom('paddingY')} onReset={()=>onResetProp('paddingY')} placeholder="80px"/>
+        <TextField label="Padding X" value={p.paddingX} onChange={v=>onChange({paddingX:v})} overridden={isOverridden('paddingX')} inheritedFrom={inheritedFrom('paddingX')} onReset={()=>onResetProp('paddingX')} placeholder="24px"/>
+        <TextField label="Max width" value={p.maxWidth} onChange={v=>onChange({maxWidth:v})} overridden={isOverridden('maxWidth')} inheritedFrom={inheritedFrom('maxWidth')} onReset={()=>onResetProp('maxWidth')} placeholder="1200px"/>
+        <TextField label="Background" value={p.background} onChange={v=>onChange({background:v})} overridden={isOverridden('background')} inheritedFrom={inheritedFrom('background')} onReset={()=>onResetProp('background')} placeholder="transparent · #fff · rgb(…)"/>
+        <SelectField label="Text align" value={p.textAlign} onChange={v=>onChange({textAlign:v})} overridden={isOverridden('textAlign')} inheritedFrom={inheritedFrom('textAlign')} onReset={()=>onResetProp('textAlign')} options={['left','center','right']}/>
+        <TextField label="Min height" value={p.minHeight} onChange={v=>onChange({minHeight:v})} overridden={isOverridden('minHeight')} inheritedFrom={inheritedFrom('minHeight')} onReset={()=>onResetProp('minHeight')} placeholder="e.g. 400px"/>
       </>}
       {node.type === 'container' && <>
-        <SelectField label="Direction" value={p.direction} onChange={v=>onChange({direction:v})} options={['column','row']}/>
-        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} options={['start','center','end','stretch']}/>
-        <TextField label="Gap" value={p.gap} onChange={v=>onChange({gap:v})} placeholder="16px"/>
-        <TextField label="Padding" value={p.padding} onChange={v=>onChange({padding:v})} placeholder="16px"/>
-        <TextField label="Background" value={p.background} onChange={v=>onChange({background:v})} placeholder="transparent"/>
-        <TextField label="Radius" value={p.radius} onChange={v=>onChange({radius:v})} placeholder="0px"/>
+        <SelectField label="Direction" value={p.direction} onChange={v=>onChange({direction:v})} overridden={isOverridden('direction')} inheritedFrom={inheritedFrom('direction')} onReset={()=>onResetProp('direction')} options={['column','row']}/>
+        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} overridden={isOverridden('align')} inheritedFrom={inheritedFrom('align')} onReset={()=>onResetProp('align')} options={['start','center','end','stretch']}/>
+        <TextField label="Gap" value={p.gap} onChange={v=>onChange({gap:v})} overridden={isOverridden('gap')} inheritedFrom={inheritedFrom('gap')} onReset={()=>onResetProp('gap')} placeholder="16px"/>
+        <TextField label="Padding" value={p.padding} onChange={v=>onChange({padding:v})} overridden={isOverridden('padding')} inheritedFrom={inheritedFrom('padding')} onReset={()=>onResetProp('padding')} placeholder="16px"/>
+        <TextField label="Background" value={p.background} onChange={v=>onChange({background:v})} overridden={isOverridden('background')} inheritedFrom={inheritedFrom('background')} onReset={()=>onResetProp('background')} placeholder="transparent"/>
+        <TextField label="Radius" value={p.radius} onChange={v=>onChange({radius:v})} overridden={isOverridden('radius')} inheritedFrom={inheritedFrom('radius')} onReset={()=>onResetProp('radius')} placeholder="0px"/>
       </>}
       {node.type === 'heading' && <>
-        <TextField label="Text" value={p.text} onChange={v=>onChange({text:v})} multiline disabled={disableTextInput}/>
-        <SelectField label="Level" value={String(p.level)} onChange={v=>onChange({level: Number(v)})} options={['1','2','3','4','5','6']}/>
-        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} options={['left','center','right']}/>
-        <TextField label="Color" value={p.color} onChange={v=>onChange({color:v})} placeholder="e.g. #A52443"/>
-        <TextField label="Font size" value={p.size} onChange={v=>onChange({size:v})} placeholder="e.g. 48px"/>
+        <TextField label="Text" value={p.text} onChange={v=>onChange({text:v})} overridden={isOverridden('text')} inheritedFrom={inheritedFrom('text')} onReset={()=>onResetProp('text')} multiline disabled={disableTextInput}/>
+        <SelectField label="Level" value={String(p.level)} onChange={v=>onChange({level:Number(v)})} overridden={isOverridden('level')} inheritedFrom={inheritedFrom('level')} onReset={()=>onResetProp('level')} options={['1','2','3','4','5','6']}/>
+        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} overridden={isOverridden('align')} inheritedFrom={inheritedFrom('align')} onReset={()=>onResetProp('align')} options={['left','center','right']}/>
+        <TextField label="Color" value={p.color} onChange={v=>onChange({color:v})} overridden={isOverridden('color')} inheritedFrom={inheritedFrom('color')} onReset={()=>onResetProp('color')} placeholder="e.g. #A52443"/>
+        <TextField label="Font size" value={p.size} onChange={v=>onChange({size:v})} overridden={isOverridden('size')} inheritedFrom={inheritedFrom('size')} onReset={()=>onResetProp('size')} placeholder="e.g. 48px"/>
       </>}
       {node.type === 'text' && <>
-        <TextField label="Text" value={p.text} onChange={v=>onChange({text:v})} multiline rows={5} disabled={disableTextInput}/>
-        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} options={['left','center','right','justify']}/>
-        <TextField label="Color" value={p.color} onChange={v=>onChange({color:v})}/>
-        <TextField label="Font size" value={p.size} onChange={v=>onChange({size:v})}/>
+        <TextField label="Text" value={p.text} onChange={v=>onChange({text:v})} overridden={isOverridden('text')} inheritedFrom={inheritedFrom('text')} onReset={()=>onResetProp('text')} multiline rows={5} disabled={disableTextInput}/>
+        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} overridden={isOverridden('align')} inheritedFrom={inheritedFrom('align')} onReset={()=>onResetProp('align')} options={['left','center','right','justify']}/>
+        <TextField label="Color" value={p.color} onChange={v=>onChange({color:v})} overridden={isOverridden('color')} inheritedFrom={inheritedFrom('color')} onReset={()=>onResetProp('color')}/>
+        <TextField label="Font size" value={p.size} onChange={v=>onChange({size:v})} overridden={isOverridden('size')} inheritedFrom={inheritedFrom('size')} onReset={()=>onResetProp('size')}/>
       </>}
       {node.type === 'button' && <>
-        <TextField label="Label" value={p.text} onChange={v=>onChange({text:v})}/>
-        <TextField label="URL" value={p.href} onChange={v=>onChange({href:v})} placeholder="/shop or https://…"/>
-        <SelectField label="Variant" value={p.variant} onChange={v=>onChange({variant:v})} options={['primary','secondary','ghost','link']}/>
-        <SelectField label="Size" value={p.size} onChange={v=>onChange({size:v})} options={['sm','md','lg']}/>
-        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} options={['left','center','right']}/>
-        <CheckField label="Open in new tab" value={p.newTab} onChange={v=>onChange({newTab:v})}/>
+        <TextField label="Label" value={p.text} onChange={v=>onChange({text:v})} overridden={isOverridden('text')} inheritedFrom={inheritedFrom('text')} onReset={()=>onResetProp('text')}/>
+        <TextField label="URL" value={p.href} onChange={v=>onChange({href:v})} overridden={isOverridden('href')} inheritedFrom={inheritedFrom('href')} onReset={()=>onResetProp('href')} placeholder="/shop or https://…"/>
+        <SelectField label="Variant" value={p.variant} onChange={v=>onChange({variant:v})} overridden={isOverridden('variant')} inheritedFrom={inheritedFrom('variant')} onReset={()=>onResetProp('variant')} options={['primary','secondary','ghost','link']}/>
+        <SelectField label="Size" value={p.size} onChange={v=>onChange({size:v})} overridden={isOverridden('size')} inheritedFrom={inheritedFrom('size')} onReset={()=>onResetProp('size')} options={['sm','md','lg']}/>
+        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} overridden={isOverridden('align')} inheritedFrom={inheritedFrom('align')} onReset={()=>onResetProp('align')} options={['left','center','right']}/>
+        <CheckField label="Open in new tab" value={p.newTab} onChange={v=>onChange({newTab:v})} overridden={isOverridden('newTab')} inheritedFrom={inheritedFrom('newTab')} onReset={()=>onResetProp('newTab')}/>
       </>}
       {node.type === 'image' && <>
-        <TextField label="Image URL" value={p.url} onChange={v=>onChange({url:v})} placeholder="/uploads/…  or  https://…"/>
-        <TextField label="Alt text" value={p.alt} onChange={v=>onChange({alt:v})}/>
-        <TextField label="Width" value={p.width} onChange={v=>onChange({width:v})} placeholder="100% or 400px"/>
-        <TextField label="Height" value={p.height} onChange={v=>onChange({height:v})} placeholder="auto"/>
-        <TextField label="Radius" value={p.radius} onChange={v=>onChange({radius:v})}/>
-        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} options={['left','center','right']}/>
-        <TextField label="Link URL (optional)" value={p.href} onChange={v=>onChange({href:v})}/>
+        <TextField label="Image URL" value={p.url} onChange={v=>onChange({url:v})} overridden={isOverridden('url')} inheritedFrom={inheritedFrom('url')} onReset={()=>onResetProp('url')} placeholder="/uploads/…  or  https://…"/>
+        <TextField label="Alt text" value={p.alt} onChange={v=>onChange({alt:v})} overridden={isOverridden('alt')} inheritedFrom={inheritedFrom('alt')} onReset={()=>onResetProp('alt')}/>
+        <TextField label="Width" value={p.width} onChange={v=>onChange({width:v})} overridden={isOverridden('width')} inheritedFrom={inheritedFrom('width')} onReset={()=>onResetProp('width')} placeholder="100% or 400px"/>
+        <TextField label="Height" value={p.height} onChange={v=>onChange({height:v})} overridden={isOverridden('height')} inheritedFrom={inheritedFrom('height')} onReset={()=>onResetProp('height')} placeholder="auto"/>
+        <TextField label="Radius" value={p.radius} onChange={v=>onChange({radius:v})} overridden={isOverridden('radius')} inheritedFrom={inheritedFrom('radius')} onReset={()=>onResetProp('radius')}/>
+        <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} overridden={isOverridden('align')} inheritedFrom={inheritedFrom('align')} onReset={()=>onResetProp('align')} options={['left','center','right']}/>
+        <TextField label="Link URL (optional)" value={p.href} onChange={v=>onChange({href:v})} overridden={isOverridden('href')} inheritedFrom={inheritedFrom('href')} onReset={()=>onResetProp('href')}/>
       </>}
       {node.type === 'spacer' && <>
-        <TextField label="Height" value={p.height} onChange={v=>onChange({height:v})} placeholder="32px"/>
+        <TextField label="Height" value={p.height} onChange={v=>onChange({height:v})} overridden={isOverridden('height')} inheritedFrom={inheritedFrom('height')} onReset={()=>onResetProp('height')} placeholder="32px"/>
       </>}
       {node.type === 'divider' && <>
-        <TextField label="Color" value={p.color} onChange={v=>onChange({color:v})}/>
-        <TextField label="Thickness" value={p.thickness} onChange={v=>onChange({thickness:v})} placeholder="1px"/>
-        <TextField label="Margin Y" value={p.marginY} onChange={v=>onChange({marginY:v})} placeholder="16px"/>
+        <TextField label="Color" value={p.color} onChange={v=>onChange({color:v})} overridden={isOverridden('color')} inheritedFrom={inheritedFrom('color')} onReset={()=>onResetProp('color')}/>
+        <TextField label="Thickness" value={p.thickness} onChange={v=>onChange({thickness:v})} overridden={isOverridden('thickness')} inheritedFrom={inheritedFrom('thickness')} onReset={()=>onResetProp('thickness')} placeholder="1px"/>
+        <TextField label="Margin Y" value={p.marginY} onChange={v=>onChange({marginY:v})} overridden={isOverridden('marginY')} inheritedFrom={inheritedFrom('marginY')} onReset={()=>onResetProp('marginY')} placeholder="16px"/>
       </>}
 
       <div className="pt-3 border-t border-white/10">
@@ -726,32 +811,44 @@ function Inspector({ node, onChange, onVisibility, onRemove, onDuplicate, onMove
   )
 }
 
-// Tiny form primitives
-function TextField({ label, value, onChange, multiline, rows = 2, placeholder, disabled }) {
+// Tiny form primitives — Phase 5-aware (per-key override indicator + reset).
+function FieldRow({ label, overridden, inheritedFrom, onReset, children }) {
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">{label}{disabled && <span className="ml-1 text-emerald-300 normal-case tracking-normal">(inline on canvas)</span>}</div>
-      {multiline
-        ? <textarea value={value || ''} onChange={e=>onChange(e.target.value)} rows={rows} placeholder={placeholder} disabled={disabled} className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] disabled:opacity-50 disabled:cursor-not-allowed"/>
-        : <input value={value || ''} onChange={e=>onChange(e.target.value)} placeholder={placeholder} disabled={disabled} className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] disabled:opacity-50 disabled:cursor-not-allowed"/>}
+      <div className="text-[10px] uppercase tracking-widest mb-1 flex items-center gap-1">
+        <span className={overridden ? 'text-emerald-300' : 'text-white/50'}>{label}</span>
+        {overridden && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Overridden at this breakpoint"/>}
+        {inheritedFrom && <span className="text-white/30 normal-case tracking-normal">· inherits from {inheritedFrom}</span>}
+        {overridden && onReset && <button onClick={onReset} className="ml-auto text-[9px] px-1 py-0.5 rounded text-red-300 hover:bg-red-500/10 uppercase tracking-widest" title="Reset to inherited value">Reset</button>}
+      </div>
+      {children}
     </div>
   )
 }
-function SelectField({ label, value, onChange, options }) {
+function TextField({ label, value, onChange, multiline, rows = 2, placeholder, disabled, overridden, inheritedFrom, onReset }) {
   return (
-    <div>
-      <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">{label}</div>
-      <select value={value || ''} onChange={e=>onChange(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-md px-2 py-1.5 text-xs outline-none focus:border-[#A52443]">
+    <FieldRow label={label} overridden={overridden} inheritedFrom={inheritedFrom} onReset={onReset}>
+      {multiline
+        ? <textarea value={value || ''} onChange={e=>onChange(e.target.value)} rows={rows} placeholder={placeholder} disabled={disabled} className={`w-full bg-white/5 border rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] disabled:opacity-50 ${overridden?'border-emerald-500/40':'border-white/10'}`}/>
+        : <input value={value || ''} onChange={e=>onChange(e.target.value)} placeholder={placeholder} disabled={disabled} className={`w-full bg-white/5 border rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] disabled:opacity-50 ${overridden?'border-emerald-500/40':'border-white/10'}`}/>}
+    </FieldRow>
+  )
+}
+function SelectField({ label, value, onChange, options, overridden, inheritedFrom, onReset }) {
+  return (
+    <FieldRow label={label} overridden={overridden} inheritedFrom={inheritedFrom} onReset={onReset}>
+      <select value={value || ''} onChange={e=>onChange(e.target.value)} className={`w-full bg-white/5 border rounded-md px-2 py-1.5 text-xs outline-none focus:border-[#A52443] ${overridden?'border-emerald-500/40':'border-white/10'}`}>
         {options.map(o => <option key={o} value={o} className="bg-neutral-900">{o}</option>)}
       </select>
-    </div>
+    </FieldRow>
   )
 }
-function CheckField({ label, value, onChange }) {
+function CheckField({ label, value, onChange, overridden, onReset }) {
   return (
     <label className="inline-flex items-center gap-2 cursor-pointer">
       <input type="checkbox" checked={!!value} onChange={e=>onChange(e.target.checked)} className="accent-[#A52443]"/>
-      <span className="text-xs text-white/80">{label}</span>
+      <span className={`text-xs ${overridden?'text-emerald-300':'text-white/80'}`}>{label}{overridden && ' •'}</span>
+      {overridden && onReset && <button onClick={(e)=>{e.preventDefault();onReset()}} className="text-[9px] text-red-300 hover:underline">reset</button>}
     </label>
   )
 }

@@ -7,6 +7,19 @@
 
 import { BLOCKS, sanitizeTree } from './blocks'
 
+// Phase 5 · Responsive CSS emitter.
+// Walk the tree and generate a scoped stylesheet with @media queries for every
+// block that has responsive overrides.  Each block wrapper gets a unique class
+// `nzb-{id}`.  Base styles are inlined for compatibility; responsive overrides
+// are emitted as media rules keyed on the iframe's own viewport width — which
+// is exactly what the editor's device toolbar simulates.
+// Breakpoints match /lib/site-builder/blocks.js defaults:
+//   mobile ≤ 767px  ·  tablet 768–1023px  ·  desktop ≥ 1024px
+const MEDIA = {
+  tablet: '(max-width: 1023px)',
+  mobile: '(max-width: 767px)',
+}
+
 function inlineStyle(obj) {
   const out = {}
   for (const [k, v] of Object.entries(obj || {})) {
@@ -14,6 +27,79 @@ function inlineStyle(obj) {
     out[k] = v
   }
   return out
+}
+
+// Given a set of props for a block, return the CSS text (JS object).
+// Uses the same rules as the inline renderer for each block type.
+function propsToCss(type, p) {
+  const style = {}
+  if (type === 'section') {
+    if (p.background)  style['background'] = p.background
+    if (p.paddingY || p.paddingX) style['padding'] = `${p.paddingY || '0'} ${p.paddingX || '0'}`
+    if (p.textAlign)   style['text-align'] = p.textAlign
+    if (p.minHeight)   style['min-height'] = p.minHeight
+  } else if (type === 'container') {
+    style['display'] = 'flex'
+    if (p.direction)   style['flex-direction'] = p.direction
+    if (p.align)       style['align-items'] = p.align === 'stretch' ? 'stretch' : p.align
+    if (p.gap)         style['gap'] = p.gap
+    if (p.padding)     style['padding'] = p.padding
+    if (p.background)  style['background'] = p.background
+    if (p.radius)      style['border-radius'] = p.radius
+  } else if (type === 'heading' || type === 'text') {
+    if (p.align)  style['text-align'] = p.align
+    if (p.color)  style['color'] = p.color
+    if (p.size)   style['font-size'] = p.size
+  } else if (type === 'image') {
+    if (p.width)  style['width'] = p.width
+    if (p.height) style['height'] = p.height
+    if (p.radius) style['border-radius'] = p.radius
+  } else if (type === 'spacer') {
+    if (p.height) style['height'] = p.height
+  } else if (type === 'divider') {
+    if (p.color && p.thickness) style['border-top'] = `${p.thickness} solid ${p.color}`
+    if (p.marginY) style['margin'] = `${p.marginY} 0`
+  }
+  return style
+}
+function styleToText(obj) {
+  return Object.entries(obj).map(([k,v]) => `${k}:${v}`).join(';')
+}
+
+function collectResponsiveCss(node, out) {
+  if (!node) return
+  const cls = `nzb-${node.id}`
+  const baseProps = node.props || {}
+  const rules = { desktop: propsToCss(node.type, baseProps), tablet: {}, mobile: {} }
+  for (const bp of ['tablet', 'mobile']) {
+    const over = node.responsive?.[bp]
+    if (!over || !Object.keys(over).length) continue
+    const merged = { ...baseProps, ...over }
+    const full = propsToCss(node.type, merged)
+    // Emit only the keys that differ from the wider breakpoint (mobile inherits
+    // from tablet if that has already overridden them).
+    const previous = bp === 'mobile'
+      ? { ...propsToCss(node.type, baseProps), ...propsToCss(node.type, { ...baseProps, ...(node.responsive?.tablet || {}) }) }
+      : propsToCss(node.type, baseProps)
+    for (const [k, v] of Object.entries(full)) {
+      if (previous[k] !== v) rules[bp][k] = v
+    }
+  }
+  // Visibility rules
+  const vis = node.visibility || {}
+  for (const bp of ['desktop','tablet','mobile']) {
+    if (vis[bp] === false) rules[bp]['display'] = 'none'
+  }
+  // Emit
+  if (Object.keys(rules.tablet).length) out.push(`@media ${MEDIA.tablet}{.${cls}{${styleToText(rules.tablet)}}}`)
+  if (Object.keys(rules.mobile).length) out.push(`@media ${MEDIA.mobile}{.${cls}{${styleToText(rules.mobile)}}}`)
+  for (const c of (node.children || [])) collectResponsiveCss(c, out)
+}
+
+export function generateResponsiveStylesheet(tree) {
+  const out = []
+  collectResponsiveCss(tree, out)
+  return out.join('\n')
 }
 
 function Section({ props, children }) {
@@ -109,15 +195,20 @@ export function RenderBlock({ node, breakpoint = 'desktop', editable = false }) 
   if (!node) return null
   const spec = BLOCKS[node.type]
   if (!spec) return null
-  if (node.visibility && node.visibility[breakpoint] === false) return null
+  if (node.visibility && node.visibility[breakpoint] === false && !editable) return null
   const R = RENDERERS[node.type]
   if (!R) return null
   const kids = (node.children || []).map(c => <RenderBlock key={c.id} node={c} breakpoint={breakpoint} editable={editable}/>)
   const rendered = <R props={node.props}>{kids}</R>
-  if (!editable) return rendered
-  // Edit mode: wrap so the editor script can hit-test clicks & show outlines.
+  // Every block wrapper gets a unique `nzb-{id}` class so the responsive
+  // stylesheet emitted at page level can target it via media queries.
+  const wrapperClass = `nzb-${node.id}`
+  if (!editable) {
+    // Even in the public render we still wrap so the media queries apply.
+    return <div className={wrapperClass}>{rendered}</div>
+  }
   return (
-    <div data-block-id={node.id} data-block-type={node.type} style={{ position: 'relative', outline: '1px dashed transparent', outlineOffset: '-1px' }}>
+    <div data-block-id={node.id} data-block-type={node.type} className={wrapperClass} style={{ position: 'relative', outline: '1px dashed transparent', outlineOffset: '-1px' }}>
       {rendered}
     </div>
   )

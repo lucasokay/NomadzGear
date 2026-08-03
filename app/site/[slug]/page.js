@@ -3,7 +3,8 @@
 // This route lives at /site/<slug> — mounting on / or /shop would be a Phase 10
 // migration decision, gated by explicit admin action.
 import { getPage, getPageBySlug, getRevision, getActiveTheme } from '@/lib/site-builder/store'
-import { RenderTree, themeCssVars } from '@/lib/site-builder/renderer'
+import { RenderTree, themeCssVars, generateResponsiveStylesheet } from '@/lib/site-builder/renderer'
+import { sanitizeTree } from '@/lib/site-builder/blocks'
 import { isBuilderEnabled } from '@/lib/site-builder/feature-flag'
 import { notFound } from 'next/navigation'
 import { cookies } from 'next/headers'
@@ -50,10 +51,14 @@ export default async function BuilderSitePage({ params, searchParams }) {
 
   const theme = await getActiveTheme()
   const cssVars = themeCssVars(theme)
+  // Phase 5 · Responsive stylesheet.  Sanitize first so ids match wrappers.
+  const cleanTree = sanitizeTree(rev.tree)
+  const responsiveCss = generateResponsiveStylesheet(cleanTree)
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--nzb-color-background,#ffffff)', color: 'var(--nzb-color-text,#0a0a0a)', fontFamily: 'var(--nzb-font-body, Inter, sans-serif)' }}>
       {cssVars && <style dangerouslySetInnerHTML={{ __html: `:root{${cssVars}}` }}/>}
+      {responsiveCss && <style dangerouslySetInnerHTML={{ __html: responsiveCss }}/>}
       {previewMode && (
         <>
           <div style={{ position: 'sticky', top: 0, zIndex: 9999, background: '#7A1028', color: '#fff', padding: '6px 12px', fontSize: '11px', letterSpacing: '0.16em', textTransform: 'uppercase', textAlign: 'center' }}>Preview · not published to visitors</div>
