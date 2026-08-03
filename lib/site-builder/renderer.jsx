@@ -15,9 +15,22 @@ import { BLOCKS, sanitizeTree } from './blocks'
 // is exactly what the editor's device toolbar simulates.
 // Breakpoints match /lib/site-builder/blocks.js defaults:
 //   mobile ≤ 767px  ·  tablet 768–1023px  ·  desktop ≥ 1024px
-const MEDIA = {
-  tablet: '(max-width: 1023px)',
-  mobile: '(max-width: 767px)',
+// Phase 5-patch · media queries are now derived from the active theme's
+// breakpoint tokens (see `resolveBreakpoints`).  The old sabit MEDIA constant
+// has been removed.
+
+// Helper: derive breakpoint media queries from theme tokens, with strict
+// server-side validation.  Falls back to defaults when tokens are missing or
+// invalid so an existing published site keeps working.
+export function resolveBreakpoints(theme) {
+  const raw = theme?.tokens?.breakpoints || {}
+  let tablet = parseInt(raw.tablet, 10)
+  let mobile = parseInt(raw.mobile, 10)
+  if (!isFinite(tablet) || tablet < 400 || tablet > 1920) tablet = 1023
+  if (!isFinite(mobile) || mobile < 240 || mobile > 900)  mobile = 767
+  // Prevent overlap or inverted ranges (mobile must be strictly below tablet).
+  if (mobile >= tablet) { tablet = 1023; mobile = 767 }
+  return { tablet, mobile }
 }
 
 function inlineStyle(obj) {
@@ -30,35 +43,41 @@ function inlineStyle(obj) {
 }
 
 // Given a set of props for a block, return the CSS text (JS object).
-// Uses the same rules as the inline renderer for each block type.
 function propsToCss(type, p) {
   const style = {}
+  const add = (k, v) => { if (v !== '' && v != null) style[k] = v }
   if (type === 'section') {
-    if (p.background)  style['background'] = p.background
+    add('background', p.background); add('text-align', p.textAlign)
     if (p.paddingY || p.paddingX) style['padding'] = `${p.paddingY || '0'} ${p.paddingX || '0'}`
-    if (p.textAlign)   style['text-align'] = p.textAlign
-    if (p.minHeight)   style['min-height'] = p.minHeight
+    add('min-height', p.minHeight); add('min-width', p.minWidth); add('max-height', p.maxHeight)
   } else if (type === 'container') {
-    style['display'] = 'flex'
-    if (p.direction)   style['flex-direction'] = p.direction
-    if (p.align)       style['align-items'] = p.align === 'stretch' ? 'stretch' : p.align
-    if (p.gap)         style['gap'] = p.gap
-    if (p.padding)     style['padding'] = p.padding
-    if (p.background)  style['background'] = p.background
-    if (p.radius)      style['border-radius'] = p.radius
+    add('display', 'flex')
+    add('flex-direction', p.direction); add('align-items', p.align === 'stretch' ? 'stretch' : p.align)
+    add('gap', p.gap); add('padding', p.padding); add('background', p.background); add('border-radius', p.radius)
+    add('flex-wrap', p.flexWrap); add('justify-content', p.justify)
+    if (p.gridColumns) { style['display'] = 'grid'; style['grid-template-columns'] = p.gridColumns }
+    if (p.gridRows)    { style['display'] = 'grid'; style['grid-template-rows']    = p.gridRows }
+    if (p.gridGap)     style['gap'] = p.gridGap
+    add('min-width', p.minWidth); add('max-width', p.maxWidth)
+    add('min-height', p.minHeight); add('max-height', p.maxHeight)
+    add('order', p.order)
   } else if (type === 'heading' || type === 'text') {
-    if (p.align)  style['text-align'] = p.align
-    if (p.color)  style['color'] = p.color
-    if (p.size)   style['font-size'] = p.size
+    add('text-align', p.align); add('color', p.color); add('font-size', p.size)
   } else if (type === 'image') {
-    if (p.width)  style['width'] = p.width
-    if (p.height) style['height'] = p.height
-    if (p.radius) style['border-radius'] = p.radius
-  } else if (type === 'spacer') {
-    if (p.height) style['height'] = p.height
-  } else if (type === 'divider') {
-    if (p.color && p.thickness) style['border-top'] = `${p.thickness} solid ${p.color}`
-    if (p.marginY) style['margin'] = `${p.marginY} 0`
+    add('width', p.width); add('height', p.height); add('border-radius', p.radius)
+  } else if (type === 'spacer')  { add('height', p.height) }
+  else if (type === 'divider')   { if (p.color && p.thickness) style['border-top'] = `${p.thickness} solid ${p.color}`; if (p.marginY) style['margin'] = `${p.marginY} 0` }
+  // Cross-type advanced properties (section + container)
+  if (type === 'section' || type === 'container') {
+    add('opacity', p.opacity); add('position', p.position)
+    add('top', p.top); add('right', p.right); add('bottom', p.bottom); add('left', p.left)
+    add('z-index', p.zIndex)
+    if (p.borderWidth || p.borderStyle || p.borderColor) {
+      const bw = p.borderWidth || '1px'; const bs = p.borderStyle || 'solid'; const bc = p.borderColor || '#000'
+      style['border'] = `${bw} ${bs} ${bc}`
+    }
+    add('border-radius', p.borderRadius)
+    add('box-shadow', p.boxShadow)
   }
   return style
 }
@@ -66,7 +85,7 @@ function styleToText(obj) {
   return Object.entries(obj).map(([k,v]) => `${k}:${v}`).join(';')
 }
 
-function collectResponsiveCss(node, out) {
+function collectResponsiveCss(node, out, bps) {
   if (!node) return
   const cls = `nzb-${node.id}`
   const baseProps = node.props || {}
@@ -76,8 +95,6 @@ function collectResponsiveCss(node, out) {
     if (!over || !Object.keys(over).length) continue
     const merged = { ...baseProps, ...over }
     const full = propsToCss(node.type, merged)
-    // Emit only the keys that differ from the wider breakpoint (mobile inherits
-    // from tablet if that has already overridden them).
     const previous = bp === 'mobile'
       ? { ...propsToCss(node.type, baseProps), ...propsToCss(node.type, { ...baseProps, ...(node.responsive?.tablet || {}) }) }
       : propsToCss(node.type, baseProps)
@@ -85,20 +102,32 @@ function collectResponsiveCss(node, out) {
       if (previous[k] !== v) rules[bp][k] = v
     }
   }
-  // Visibility rules
   const vis = node.visibility || {}
   for (const bp of ['desktop','tablet','mobile']) {
     if (vis[bp] === false) rules[bp]['display'] = 'none'
   }
-  // Emit
-  if (Object.keys(rules.tablet).length) out.push(`@media ${MEDIA.tablet}{.${cls}{${styleToText(rules.tablet)}}}`)
-  if (Object.keys(rules.mobile).length) out.push(`@media ${MEDIA.mobile}{.${cls}{${styleToText(rules.mobile)}}}`)
-  for (const c of (node.children || [])) collectResponsiveCss(c, out)
+  const tabletMq = `(max-width: ${bps.tablet}px)`
+  const mobileMq = `(max-width: ${bps.mobile}px)`
+  if (Object.keys(rules.tablet).length) out.push(`@media ${tabletMq}{.${cls}{${styleToText(rules.tablet)}}}`)
+  if (Object.keys(rules.mobile).length) out.push(`@media ${mobileMq}{.${cls}{${styleToText(rules.mobile)}}}`)
+  // Phase 5-patch · child order overrides per breakpoint.
+  // Emit `order: N` for each child in the responsive order array.
+  const co = node.childOrder || {}
+  for (const bp of ['tablet', 'mobile']) {
+    const arr = co[bp]
+    if (!Array.isArray(arr) || !arr.length) continue
+    const mq = bp === 'mobile' ? mobileMq : tabletMq
+    const parentSel = `.${cls}`
+    const orderRules = arr.map((childId, i) => `${parentSel} > .nzb-${childId}{order:${i}}`).join('')
+    if (orderRules) out.push(`@media ${mq}{${parentSel}{display:flex;flex-wrap:wrap}${orderRules}}`)
+  }
+  for (const c of (node.children || [])) collectResponsiveCss(c, out, bps)
 }
 
-export function generateResponsiveStylesheet(tree) {
+export function generateResponsiveStylesheet(tree, theme) {
   const out = []
-  collectResponsiveCss(tree, out)
+  const bps = resolveBreakpoints(theme)
+  collectResponsiveCss(tree, out, bps)
   return out.join('\n')
 }
 

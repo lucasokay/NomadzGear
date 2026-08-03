@@ -53,7 +53,7 @@ export default async function BuilderSitePage({ params, searchParams }) {
   const cssVars = themeCssVars(theme)
   // Phase 5 · Responsive stylesheet.  Sanitize first so ids match wrappers.
   const cleanTree = sanitizeTree(rev.tree)
-  const responsiveCss = generateResponsiveStylesheet(cleanTree)
+  const responsiveCss = generateResponsiveStylesheet(cleanTree, theme)
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--nzb-color-background,#ffffff)', color: 'var(--nzb-color-text,#0a0a0a)', fontFamily: 'var(--nzb-font-body, Inter, sans-serif)' }}>
