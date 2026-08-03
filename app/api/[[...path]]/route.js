@@ -12,7 +12,7 @@ import { resolveProductTaxCode, resolveProductTaxable, shippingTaxCode, toStripe
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
-import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml, sendOrderConfirmationEmail, sendOrderStatusEmail, sendReviewRequestEmail } from '@/lib/mailer'
+import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml, sendOrderConfirmationEmail, sendOrderStatusEmail, sendReviewRequestEmail, escapeHtml } from '@/lib/mailer'
 import { signReviewToken, verifyReviewToken } from '@/lib/review-token'
 import { fetchNewInboxEmails, stripQuotedReply } from '@/lib/imap-poller'
 import bcrypt from 'bcryptjs'
