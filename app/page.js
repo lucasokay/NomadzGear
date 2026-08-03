@@ -12,6 +12,7 @@ import { getSiteChrome, getActiveTheme, ensureDefaultTheme } from '@/lib/site-bu
 import { RenderTree, themeCssVars, themeBaseline, generateResponsiveStylesheet } from '@/lib/site-builder/renderer'
 import { sanitizeTree } from '@/lib/site-builder/blocks'
 import { prefetchShopData } from '@/lib/site-builder/shop-data'
+import { prefetchSectionData } from '@/lib/site-builder/section-data'
 import HomeLegacy from './home-legacy'
 
 export const dynamic = 'force-dynamic'
@@ -77,6 +78,14 @@ export default async function RootPage() {
     categories: { ...shopHome.categories, ...shopHeader.categories, ...shopFooter.categories },
   }
 
+  // Phase 9 · resolve reusable global sections referenced anywhere on the page
+  // (header + body + footer).  Public render never leaks draft trees.
+  const sectionData = await prefetchSectionData([
+    cleanTree,
+    headerTree ? sanitizeTree(headerTree) : null,
+    footerTree ? sanitizeTree(footerTree) : null,
+  ].filter(Boolean), { preview: false })
+
   return (
     <div className="nz-themed" style={{ minHeight: '100vh', background: 'var(--nz-color-background,#0a0a0a)', color: 'var(--nz-color-foreground,#ffffff)', fontFamily: 'var(--nz-font-body, Inter, sans-serif)' }}>
       {cssVars && <style dangerouslySetInnerHTML={{ __html: `:root{${cssVars}}` }}/>}
@@ -84,9 +93,9 @@ export default async function RootPage() {
       {responsiveCss && <style dangerouslySetInnerHTML={{ __html: responsiveCss }}/>}
       {responsiveHeaderCss && <style dangerouslySetInnerHTML={{ __html: responsiveHeaderCss }}/>}
       {responsiveFooterCss && <style dangerouslySetInnerHTML={{ __html: responsiveFooterCss }}/>}
-      {headerTree && <header className="nz-builder-header"><RenderTree tree={headerTree} editable={false} shopData={shopData}/></header>}
-      <main><RenderTree tree={home.revision.tree} editable={false} shopData={shopData}/></main>
-      {footerTree && <footer className="nz-builder-footer"><RenderTree tree={footerTree} editable={false} shopData={shopData}/></footer>}
+      {headerTree && <header className="nz-builder-header"><RenderTree tree={headerTree} editable={false} shopData={shopData} sectionData={sectionData}/></header>}
+      <main><RenderTree tree={home.revision.tree} editable={false} shopData={shopData} sectionData={sectionData}/></main>
+      {footerTree && <footer className="nz-builder-footer"><RenderTree tree={footerTree} editable={false} shopData={shopData} sectionData={sectionData}/></footer>}
     </div>
   )
 }

@@ -2173,3 +2173,95 @@ orders, EasyPost, email, authentication or inventory paths.
 5. Toggle device preview in the Builder editor (Desktop / Tablet / Mobile);
    the shop grid layout stays inside the standard responsive container.
 
+
+
+# ============================================================================
+# SITE BUILDER PHASE 9 · Templates, Reusable Sections & Full Editability Audit
+# ============================================================================
+# Delivered: Feb 2026
+# User directive: DO NOT refactor /app/app/api/[[...path]]/route.js.  DO NOT
+# split existing routes.  All new endpoints are appended inline.
+
+## SITE-BUILDER-PHASE-9 delivery notes
+- Added collections: `builder_templates`, `builder_sections`, `builder_section_revisions`
+- New block type: `global-section` (references a `builder_sections` doc; renderer
+  resolves it during SSR via `/app/lib/site-builder/section-data.js`).
+- New library modules:
+  - `/app/lib/site-builder/templates.js` — CRUD for templates + sections + `regenerateIds()`
+  - `/app/lib/site-builder/section-data.js` — SSR prefetcher for `global-section` refs
+  - `/app/lib/site-builder/audit.js` — classifies every block as fully / partial / legacy
+- New endpoints (all admin + builder-flag guarded, appended INLINE to route.js):
+  - `GET/POST /api/admin/builder/templates`
+  - `GET/PATCH/DELETE /api/admin/builder/templates/:id`
+  - `POST /api/admin/builder/templates/:id/duplicate`
+  - `POST /api/admin/builder/templates/:id/materialize`  (fresh IDs on insert)
+  - `POST /api/admin/builder/pages/from-template`
+  - `GET/POST /api/admin/builder/sections`
+  - `GET/PATCH/DELETE /api/admin/builder/sections/:id`         (DELETE refuses when in use, `?force=1` overrides)
+  - `POST /api/admin/builder/sections/:id/publish`
+  - `POST /api/admin/builder/sections/:id/unpublish`
+  - `POST /api/admin/builder/sections/:id/materialize`         (detach with fresh IDs)
+  - `GET /api/admin/builder/sections/:id/revisions`
+  - `POST /api/admin/builder/sections/:id/restore`
+  - `GET /api/admin/builder/sections/:id/usage`
+  - `GET /api/admin/builder/pages/:id/audit`
+  - `GET /api/admin/builder/audit/homepage`  (home + header + footer merged)
+- Extended `POST /api/admin/builder/homepage/migrate` with body param
+  `variant: "editable" | "legacy"` (default "legacy").  Editable variant
+  rebuilds hero copy + CTA using normal editable blocks; ParticleHaze +
+  hero-tshirt kept as legacy visual layers underneath.
+- Editor UI (`/admin/site-builder/[id]`) now has 4 palette tabs: Blocks,
+  Templates (with search + kind + category filters), Global (reusable
+  sections), Audit (real-time editability score + drill-down by category).
+- Toolbar: Save Section, Save Page, Make Global buttons.
+- Inspector: "Legacy Component · Limited Editing" badge for legacy-slot
+  blocks; "Linked Global Section" panel for global-section blocks with
+  Detach action shown as a full-width banner when selected.
+- List page (`/admin/site-builder`): now shows a Homepage Editability Audit
+  card with score, colored counts, and a legacy-only drill-down list.
+
+## HOMEPAGE EDITABILITY AUDIT (post-editable-migration)
+- Fully editable (23):  hero heading + paragraph + eyebrow + 2 buttons +
+  location pill, CTA heading + subheading + paragraph + 2 buttons, plus
+  section/container wrappers.
+- Partially editable (5): header logo + nav-menu + icon-bar, footer
+  nav-menu + social-icons.
+- Legacy-only (13):  ParticleHaze background, HeroTshirt mockup,
+  FeatureBar, ProductCategoryCards, ProcessSection, ProductsDetailed,
+  HowItWorks, BottomFeatureStrip, RecentWork, ReviewsSection, FaqBlock,
+  AboutUs, ReviewsCarousel.
+
+## Manual verification (bash + python — testing agents NOT invoked per user directive)
+- Templates: create → materialize (fresh IDs verified) → delete → duplicate → rename ✅
+- Reusable sections: create → publish → reference from another page →
+  render on public /site/<slug> ✅
+- Deletion protection: attempt to delete section that is in use → refused,
+  usages returned; `?force=1` overrides ✅
+- Edit-once-update-everywhere: patch section draft → publish → home page
+  re-render shows updated content ✅
+- Detach: materialize returns tree with fresh IDs; test page's global-section
+  reference replaced with the resolved copy; subsequent section deletion
+  now succeeds ✅
+- Editable migrate: `variant: "editable"` overwrites hero + CTA with
+  editable blocks; `/` still renders "WEAR YOUR STORY" + "DESIGN IT NOW" ✅
+- Regression: /, /shop, /studio, /checkout, /contact, /transfers,
+  /api/shop/products, /api/shop/categories, /api/reviews, /api/gallery,
+  /api/pricing all 200 ✅
+
+## Testing agents NOT invoked (per user credit-conservation directive).
+
+## test_credentials.md — unchanged; admin nomadzgear / Miray2026! used for verification.
+
+## Files changed / added
+- CREATED: /app/lib/site-builder/templates.js
+- CREATED: /app/lib/site-builder/section-data.js
+- CREATED: /app/lib/site-builder/audit.js
+- MODIFIED: /app/lib/site-builder/blocks.js  (added `global-section` type)
+- MODIFIED: /app/lib/site-builder/blocks-client.js  (nesting map coverage)
+- MODIFIED: /app/lib/site-builder/renderer.jsx  (GlobalSectionBlock + sectionData threading)
+- MODIFIED: /app/lib/site-builder/homepage-migrate.js  (editable variant)
+- MODIFIED: /app/app/page.js  (prefetchSectionData)
+- MODIFIED: /app/app/site/[slug]/page.js  (prefetchSectionData, preview draft support)
+- MODIFIED: /app/app/api/[[...path]]/route.js  (inline endpoints — NO refactor)
+- MODIFIED: /app/app/admin/site-builder/list-client.js  (audit summary, editable-migrate buttons)
+- MODIFIED: /app/app/admin/site-builder/[id]/edit-client.js  (palette tabs, save/insert flows, inspector for legacy + global + logo/nav-menu/icon-bar/social)

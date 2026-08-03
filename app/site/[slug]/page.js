@@ -6,6 +6,7 @@ import { getPage, getPageBySlug, getRevision, getActiveTheme, ensureDefaultTheme
 import { RenderTree, themeCssVars, themeBaseline, generateResponsiveStylesheet } from '@/lib/site-builder/renderer'
 import { sanitizeTree } from '@/lib/site-builder/blocks'
 import { prefetchShopData } from '@/lib/site-builder/shop-data'
+import { prefetchSectionData } from '@/lib/site-builder/section-data'
 import { isBuilderEnabled } from '@/lib/site-builder/feature-flag'
 import { notFound } from 'next/navigation'
 import { cookies } from 'next/headers'
@@ -62,6 +63,8 @@ export default async function BuilderSitePage({ params, searchParams }) {
   // Phase 8 · pre-fetch shop data for shop blocks (product-grid,
   // featured-products, collection-grid).  Empty map if none present.
   const shopData = await prefetchShopData(cleanTree)
+  // Phase 9 · pre-fetch reusable global section trees.  Preview uses drafts.
+  const sectionData = await prefetchSectionData(cleanTree, { preview: previewMode })
 
   return (
     <div className="nz-themed" style={{ minHeight: '100vh', background: 'var(--nz-color-background,#ffffff)', color: 'var(--nz-color-foreground,#0a0a0a)', fontFamily: 'var(--nz-font-body, Inter, sans-serif)' }}>
@@ -246,7 +249,7 @@ export default async function BuilderSitePage({ params, searchParams }) {
           })();` }}/>
         </>
       )}
-      <RenderTree tree={rev.tree} editable={previewMode} shopData={shopData}/>
+      <RenderTree tree={rev.tree} editable={previewMode} shopData={shopData} sectionData={sectionData}/>
     </div>
   )
 }

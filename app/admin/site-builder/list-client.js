@@ -16,15 +16,18 @@ export default function BuilderListClient() {
   const [busy, setBusy] = useState(null)
   const [msg, setMsg] = useState('')
 
+  const [homepageAudit, setHomepageAudit] = useState(null)
   const load = async () => {
     setLoading(true)
     try {
-      const [pagesR, siteR] = await Promise.all([
+      const [pagesR, siteR, auditR] = await Promise.all([
         fetch('/api/admin/builder/pages'),
         fetch('/api/admin/builder/site'),
+        fetch('/api/admin/builder/audit/homepage'),
       ])
       if (pagesR.ok) { const j = await pagesR.json(); setPages(j.pages || []) }
       if (siteR.ok) { const j = await siteR.json(); setSite(j.site || null); setHomepageFlag(!!j.homepageBuilderEnabled) }
+      if (auditR.ok) { const j = await auditR.json(); setHomepageAudit(j) }
     }
     finally { setLoading(false) }
   }
@@ -48,12 +51,25 @@ export default function BuilderListClient() {
   }
 
   const migrate = async () => {
-    if (!confirm('Migrate the current /home layout, header, and footer into the Visual Builder?\n\nThis is safe and idempotent — running it multiple times will NOT create duplicates.')) return
+    const useEditable = confirm('Migrate the current /home layout, header, and footer into the Visual Builder?\n\n• Click OK for the EDITABLE variant (hero copy + CTA become editable blocks — cinematic effects preserved via legacy slots)\n• Click Cancel to bail out\n\nSafe and idempotent — running it multiple times will NOT create duplicates.')
+    if (!useEditable) return
     setBusy('migrate'); setMsg('')
     try {
-      const r = await fetch('/api/admin/builder/homepage/migrate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({}) })
+      const r = await fetch('/api/admin/builder/homepage/migrate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ variant: 'editable' }) })
       const j = await r.json()
-      if (j.ok) { setMsg(`Migrated · home=${j.created?.home ? 'created' : 'existing'} · header=${j.created?.header ? 'created' : 'existing'} · footer=${j.created?.footer ? 'created' : 'existing'}`); await load() }
+      if (j.ok) { setMsg(`Migrated (editable) · home=${j.created?.home ? 'created' : 'existing'} · header=${j.created?.header ? 'created' : 'existing'} · footer=${j.created?.footer ? 'created' : 'existing'}`); await load() }
+      else setMsg(j.error || 'Migration failed')
+    } catch (e) { setMsg('Migration failed') }
+    finally { setBusy(null) }
+  }
+
+  const migrateForce = async () => {
+    if (!confirm('FORCE re-migrate homepage / header / footer using the EDITABLE variant?\n\nThis REPLACES the current Home, Header, and Footer trees with a fresh editable copy of the legacy design.  Custom edits to those pages will be lost — use "Restore Original Homepage" first if you want to keep them somewhere.')) return
+    setBusy('migrate'); setMsg('')
+    try {
+      const r = await fetch('/api/admin/builder/homepage/migrate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ variant: 'editable', force: true }) })
+      const j = await r.json()
+      if (j.ok) { setMsg('Re-migrated (editable, forced)'); await load() }
       else setMsg(j.error || 'Migration failed')
     } catch (e) { setMsg('Migration failed') }
     finally { setBusy(null) }
@@ -126,7 +142,11 @@ export default function BuilderListClient() {
           <div className="flex items-center gap-2">
             <button onClick={migrate} disabled={busy === 'migrate'} className="nz-orange-btn px-3 py-2 rounded-lg text-xs inline-flex items-center gap-2">
               {busy === 'migrate' ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Zap className="w-3.5 h-3.5"/>}
-              Migrate Homepage
+              Migrate Homepage (Editable)
+            </button>
+            <button onClick={migrateForce} disabled={busy === 'migrate'} className="nz-ghost-btn px-3 py-2 rounded-lg text-xs inline-flex items-center gap-2" title="Overwrite existing home/header/footer with a fresh editable copy">
+              {busy === 'migrate' ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <RotateCcw className="w-3.5 h-3.5"/>}
+              Re-migrate (Force)
             </button>
             <button onClick={restore} disabled={busy === 'restore'} className="nz-ghost-btn px-3 py-2 rounded-lg text-xs inline-flex items-center gap-2">
               {busy === 'restore' ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <RotateCcw className="w-3.5 h-3.5"/>}
@@ -185,6 +205,43 @@ export default function BuilderListClient() {
         </div>
         <Link href="/admin/site-builder/themes" className="nz-orange-btn px-4 py-2 rounded-lg text-sm inline-flex items-center gap-2 flex-shrink-0">Manage themes</Link>
       </div>
+
+      {/* Phase 9 · Homepage Editability Audit summary */}
+      {homepageAudit?.audit && (
+        <div className="nz-card p-4">
+          <div className="flex items-center gap-3 mb-3">
+            <div className="w-10 h-10 rounded-lg bg-[#A52443]/20 text-[#A52443] flex items-center justify-center flex-shrink-0"><LayoutTemplate className="w-5 h-5"/></div>
+            <div className="flex-1">
+              <div className="font-semibold">Editability Audit · Home + Header + Footer</div>
+              <div className="text-xs text-white/60">Which visible elements you can already edit visually, and what still relies on legacy components.</div>
+            </div>
+            {(() => {
+              const a = homepageAudit.audit.counts
+              const total = Math.max(1, a.total)
+              const score = Math.round(100 * (a.fully + a.partial * 0.5) / total)
+              return <div className="text-3xl font-semibold tabular-nums">{score}%</div>
+            })()}
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-[11px]">
+            <AuditSummaryCard color="emerald" label="Fully editable"    count={homepageAudit.audit.counts.fully}/>
+            <AuditSummaryCard color="yellow"  label="Partially editable" count={homepageAudit.audit.counts.partial}/>
+            <AuditSummaryCard color="red"     label="Legacy · limited"   count={homepageAudit.audit.counts.legacy}/>
+          </div>
+          {homepageAudit.audit.legacy_only?.length > 0 && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-[11px] text-white/60 hover:text-white">Show legacy-only items ({homepageAudit.audit.legacy_only.length})</summary>
+              <div className="mt-2 space-y-0.5 max-h-40 overflow-y-auto pl-2 text-[11px]">
+                {homepageAudit.audit.legacy_only.map(e => (
+                  <div key={e.id} className="flex items-center gap-2 text-white/70">
+                    <span className="text-[9px] px-1 py-0.5 rounded bg-red-500/10 text-red-300 border border-red-500/30">{e.scope}</span>
+                    <span className="truncate">{e.label}</span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
 
       {showNew && (
         <div className="nz-card p-5 space-y-3 max-w-xl">
@@ -268,6 +325,19 @@ function SlotCard({ icon, label, page, assignedId, emptyHint }) {
       ) : (
         <div className="text-xs text-white/50">Not created yet. {emptyHint}</div>
       )}
+    </div>
+  )
+}
+
+// Phase 9 · Small pill card used in the homepage audit summary.
+function AuditSummaryCard({ color, label, count }) {
+  const cls = color === 'emerald' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+            : color === 'yellow'  ? 'border-yellow-500/30 bg-yellow-500/10 text-yellow-300'
+            :                       'border-red-500/30 bg-red-500/10 text-red-300'
+  return (
+    <div className={`rounded-lg border p-2 ${cls}`}>
+      <div className="text-2xl font-semibold tabular-nums">{count}</div>
+      <div className="opacity-80">{label}</div>
     </div>
   )
 }

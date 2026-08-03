@@ -17,8 +17,10 @@ import { signReviewToken, verifyReviewToken } from '@/lib/review-token'
 import { fetchNewInboxEmails, fetchNewSentEmails, fetchTrashEmails, stripQuotedReply } from '@/lib/imap-poller'
 import { moveMessage, setFlags, resolveFolders } from '@/lib/imap-actions'
 import * as builderStore from '@/lib/site-builder/store'
+import * as templatesStore from '@/lib/site-builder/templates'
+import { auditPageTree } from '@/lib/site-builder/audit'
 import { isBuilderEnabled, isHomepageBuilderEnabled } from '@/lib/site-builder/feature-flag'
-import { listBlockTypes } from '@/lib/site-builder/blocks'
+import { listBlockTypes, sanitizeTree } from '@/lib/site-builder/blocks'
 import { migrateHomepage, restoreLegacyHomepage } from '@/lib/site-builder/homepage-migrate'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
@@ -3374,7 +3376,7 @@ Rules:
       const g = builderGuard(); if (g) return handleCORS(g)
       try {
         const b = await request.json().catch(() => ({}))
-        const out = await migrateHomepage({ force: !!b.force, admin: getAdminUser().u })
+        const out = await migrateHomepage({ force: !!b.force, admin: getAdminUser().u, variant: b.variant === 'editable' ? 'editable' : 'legacy' })
         return handleCORS(NextResponse.json({ ok: true, ...out }))
       } catch (e) {
         return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 500 }))
@@ -3399,6 +3401,247 @@ Rules:
       }
     }
     // ========================= End SITE BUILDER API ============================
+
+    // ==========================================================================
+    // Phase 9 · TEMPLATES + REUSABLE SECTIONS + AUDIT
+    // Inline endpoints — do NOT refactor route.js (per user directive).
+    // Guarded by the same admin + feature-flag check as the rest of Site Builder.
+    // ==========================================================================
+
+    // ── Templates ─────────────────────────────────────────────────────────
+    if (route === '/admin/builder/templates' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const url = new URL(request.url)
+      const kind = url.searchParams.get('kind') || undefined
+      const category = url.searchParams.get('category') || undefined
+      const q = (url.searchParams.get('q') || '').toLowerCase().trim()
+      let templates = await templatesStore.listTemplates({ kind, category })
+      if (q) templates = templates.filter(t => (t.name || '').toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q) || (t.tags || []).some(x => x.includes(q)))
+      return handleCORS(NextResponse.json({ templates }))
+    }
+    if (route === '/admin/builder/templates' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const b = await request.json()
+        const doc = await templatesStore.createTemplate({
+          kind: b.kind, name: b.name, category: b.category, description: b.description, tags: b.tags,
+          tree: b.tree, thumbnail: b.thumbnail, createdBy: getAdminUser().u,
+        })
+        return handleCORS(NextResponse.json(doc))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const templateMatch = route.match(/^\/admin\/builder\/templates\/([\w-]+)$/)
+    if (templateMatch && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const t = await templatesStore.getTemplate(templateMatch[1])
+      if (!t) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      return handleCORS(NextResponse.json({ template: t }))
+    }
+    if (templateMatch && method === 'PATCH') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const b = await request.json()
+        const t = await templatesStore.updateTemplate(templateMatch[1], b, getAdminUser().u)
+        return handleCORS(NextResponse.json({ template: t }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    if (templateMatch && method === 'DELETE') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json(await templatesStore.deleteTemplate(templateMatch[1])))
+    }
+    const templateDupMatch = route.match(/^\/admin\/builder\/templates\/([\w-]+)\/duplicate$/)
+    if (templateDupMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const t = await templatesStore.duplicateTemplate(templateDupMatch[1], getAdminUser().u)
+        return handleCORS(NextResponse.json({ template: t }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    // Materialize (get a tree with fresh IDs) — the editor client uses this
+    // to graft a template into the currently-edited page.
+    const templateMaterializeMatch = route.match(/^\/admin\/builder\/templates\/([\w-]+)\/materialize$/)
+    if (templateMaterializeMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const tree = await templatesStore.materializeTemplate(templateMaterializeMatch[1])
+        await templatesStore.bumpTemplateUsage(templateMaterializeMatch[1])
+        return handleCORS(NextResponse.json({ tree }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    // Create a new PAGE from a template — copies the tree, gives fresh IDs,
+    // creates a new page + initial revision.
+    if (route === '/admin/builder/pages/from-template' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const b = await request.json()
+        const tpl = await templatesStore.getTemplate(b.templateId)
+        if (!tpl) return handleCORS(NextResponse.json({ error: 'Template not found' }, { status: 404 }))
+        if (tpl.kind !== 'page') return handleCORS(NextResponse.json({ error: 'Only page templates can create pages' }, { status: 400 }))
+        const tree = await templatesStore.materializeTemplate(b.templateId)
+        await templatesStore.bumpTemplateUsage(b.templateId)
+        const doc = await builderStore.createPage({
+          title: b.title || tpl.name, slug: b.slug || tpl.name,
+          createdBy: getAdminUser().u,
+          starterTreeFn: () => tree,
+        })
+        return handleCORS(NextResponse.json(doc))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+
+    // ── Reusable Global Sections ───────────────────────────────────────────
+    if (route === '/admin/builder/sections' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json({ sections: await templatesStore.listSections() }))
+    }
+    if (route === '/admin/builder/sections' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const b = await request.json()
+        const doc = await templatesStore.createSection({ name: b.name, category: b.category, tree: b.tree, createdBy: getAdminUser().u })
+        return handleCORS(NextResponse.json(doc))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const sectionMatch = route.match(/^\/admin\/builder\/sections\/([\w-]+)$/)
+    if (sectionMatch && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const s = await templatesStore.getSection(sectionMatch[1])
+      if (!s) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      return handleCORS(NextResponse.json({ section: s }))
+    }
+    if (sectionMatch && method === 'PATCH') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const b = await request.json()
+        const s = await templatesStore.updateSection(sectionMatch[1], b, getAdminUser().u)
+        return handleCORS(NextResponse.json({ section: s }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    if (sectionMatch && method === 'DELETE') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const url = new URL(request.url)
+      const force = url.searchParams.get('force') === '1'
+      try {
+        const r = await templatesStore.deleteSection(sectionMatch[1], { force })
+        return handleCORS(NextResponse.json(r))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const sectionPublishMatch = route.match(/^\/admin\/builder\/sections\/([\w-]+)\/publish$/)
+    if (sectionPublishMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const s = await templatesStore.publishSection(sectionPublishMatch[1], getAdminUser().u)
+        return handleCORS(NextResponse.json({ section: s }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const sectionUnpubMatch = route.match(/^\/admin\/builder\/sections\/([\w-]+)\/unpublish$/)
+    if (sectionUnpubMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const s = await templatesStore.unpublishSection(sectionUnpubMatch[1])
+      return handleCORS(NextResponse.json({ section: s }))
+    }
+    const sectionRevsMatch = route.match(/^\/admin\/builder\/sections\/([\w-]+)\/revisions$/)
+    if (sectionRevsMatch && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json({ revisions: await templatesStore.listSectionRevisions(sectionRevsMatch[1]) }))
+    }
+    const sectionRestoreMatch = route.match(/^\/admin\/builder\/sections\/([\w-]+)\/restore$/)
+    if (sectionRestoreMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const b = await request.json()
+        const s = await templatesStore.restoreSectionRevision(sectionRestoreMatch[1], b.revisionId, getAdminUser().u)
+        return handleCORS(NextResponse.json({ section: s }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const sectionUsageMatch = route.match(/^\/admin\/builder\/sections\/([\w-]+)\/usage$/)
+    if (sectionUsageMatch && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const usages = await templatesStore.findSectionUsages(sectionUsageMatch[1])
+      return handleCORS(NextResponse.json({ usages }))
+    }
+    // Materialize a section tree with fresh IDs — used by the editor's
+    // "Detach from Global" action so the caller can splice the resolved
+    // tree in place of the reference block.
+    const sectionMaterializeMatch = route.match(/^\/admin\/builder\/sections\/([\w-]+)\/materialize$/)
+    if (sectionMaterializeMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const s = await templatesStore.getSection(sectionMaterializeMatch[1])
+        if (!s) return handleCORS(NextResponse.json({ error: 'Section not found' }, { status: 404 }))
+        const src = s.publishedTree || s.draftTree
+        if (!src) return handleCORS(NextResponse.json({ error: 'Section has no tree to materialize' }, { status: 400 }))
+        const clean = sanitizeTree(JSON.parse(JSON.stringify(src)))
+        const tree = templatesStore.regenerateIds(clean)
+        return handleCORS(NextResponse.json({ tree }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+
+    // ── Editability audit ──────────────────────────────────────────────────
+    const auditMatch = route.match(/^\/admin\/builder\/pages\/([\w-]+)\/audit$/)
+    if (auditMatch && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const page = await builderStore.getPage(auditMatch[1])
+      if (!page) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const rev = await builderStore.getRevision(page.draftRevisionId || page.publishedRevisionId)
+      if (!rev) return handleCORS(NextResponse.json({ audit: { counts:{fully:0,partial:0,legacy:0,total:0}, fully_editable:[], partially_editable:[], legacy_only:[] } }))
+      return handleCORS(NextResponse.json({ audit: auditPageTree(rev.tree), pageTitle: page.title, pageSlug: page.slug }))
+    }
+
+    // Audit the current homepage + header + footer chrome together.  Used
+    // by the /admin/site-builder dashboard to power the "editability score".
+    if (route === '/admin/builder/audit/homepage' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const chrome = await builderStore.getSiteChrome()
+      const home  = chrome?.home?.revision?.tree || null
+      const head  = chrome?.header?.revision?.tree || null
+      const foot  = chrome?.footer?.revision?.tree || null
+      const merge = (parts) => {
+        const out = { counts:{fully:0,partial:0,legacy:0,total:0}, fully_editable:[], partially_editable:[], legacy_only:[] }
+        for (const [scope, tree] of parts) {
+          if (!tree) continue
+          const a = auditPageTree(tree)
+          const tag = (arr) => arr.map(e => ({ ...e, scope }))
+          out.fully_editable      = out.fully_editable.concat(tag(a.fully_editable))
+          out.partially_editable  = out.partially_editable.concat(tag(a.partially_editable))
+          out.legacy_only         = out.legacy_only.concat(tag(a.legacy_only))
+          out.counts.fully   += a.counts.fully
+          out.counts.partial += a.counts.partial
+          out.counts.legacy  += a.counts.legacy
+          out.counts.total   += a.counts.total
+        }
+        return out
+      }
+      const audit = merge([ ['home', home], ['header', head], ['footer', foot] ])
+      return handleCORS(NextResponse.json({
+        audit,
+        home:   chrome?.home?.page   ? { id: chrome.home.page.id,   title: chrome.home.page.title,   slug: chrome.home.page.slug }   : null,
+        header: chrome?.header?.page ? { id: chrome.header.page.id, title: chrome.header.page.title, slug: chrome.header.page.slug } : null,
+        footer: chrome?.footer?.page ? { id: chrome.footer.page.id, title: chrome.footer.page.title, slug: chrome.footer.page.slug } : null,
+      }))
+    }
+    // ========================= End Phase 9 API ============================
 
 
 

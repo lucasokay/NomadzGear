@@ -6,11 +6,17 @@ import {
   Plus, Trash2, ChevronUp, ChevronDown, Copy, EyeOff,
   Rows, Box, Heading, Type, MousePointerClick, Image as ImageIcon, ArrowUpDown, Minus,
   Monitor, Tablet, Smartphone, Undo2, Redo2, Keyboard,
+  Package, Grid3x3, Star, LayoutGrid, Menu, ShoppingCart, Instagram, Puzzle,
+  Bookmark, FolderPlus, Link as LinkIcon, Unlink, ShieldAlert, ClipboardCheck,
 } from 'lucide-react'
 import { canNest } from '@/lib/site-builder/blocks-client'
 
 // Block icon map — keys match the type ids in /lib/site-builder/blocks.js.
-const ICONS = { section: Rows, container: Box, heading: Heading, text: Type, button: MousePointerClick, image: ImageIcon, spacer: ArrowUpDown, divider: Minus }
+const ICONS = {
+  section: Rows, container: Box, heading: Heading, text: Type, button: MousePointerClick, image: ImageIcon, spacer: ArrowUpDown, divider: Minus,
+  logo: ImageIcon, 'nav-menu': Menu, 'icon-bar': ShoppingCart, 'social-icons': Instagram, 'legacy-slot': Package,
+  'product-grid': Grid3x3, 'featured-products': Star, 'collection-grid': LayoutGrid, 'global-section': Puzzle,
+}
 
 // Small helper — deep-clone a tree without pulling in a util lib.
 const clone = (x) => JSON.parse(JSON.stringify(x))
@@ -86,6 +92,7 @@ const DEFAULTS = {
   image:     { url: '', alt: '', width: '100%', height: 'auto', radius: '0px', align: 'center', href: '' },
   spacer:    { height: '32px' },
   divider:   { color: '#e5e5e5', thickness: '1px', marginY: '16px' },
+  'global-section': { sectionId: '', label: '' },
 }
 const HAS_CHILDREN = new Set(['section', 'container'])
 
@@ -114,6 +121,15 @@ export default function EditClient({ pageId }) {
   const [blockCatalog, setBlockCatalog] = useState([])
   const [device, setDevice] = useState('desktop')
   const [showShortcuts, setShowShortcuts] = useState(false)
+  // Phase 9 · Templates + Reusable Sections + Audit UI state.
+  const [paletteTab, setPaletteTab] = useState('blocks')  // blocks | templates | sections | audit
+  const [templates, setTemplates] = useState([])
+  const [templateSearch, setTemplateSearch] = useState('')
+  const [templateKindFilter, setTemplateKindFilter] = useState('all') // all | section | page
+  const [sections, setSections] = useState([])
+  const [audit, setAudit] = useState(null)
+  const [saveTemplateModal, setSaveTemplateModal] = useState(null) // { kind, tree }
+  const [saveSectionModal, setSaveSectionModal] = useState(null)   // { tree }
   const iframeRef = useRef(null)
   const saveTimerRef = useRef(null)
   const dirtyRef = useRef(false)
@@ -395,6 +411,165 @@ export default function EditClient({ pageId }) {
     info.parent.children.splice(info.index + 1, 0, copy)
     setTree(next); setSelectedId(copy.id); scheduleAutoSave()
   }
+
+  // ─── Phase 9 · Templates + Reusable Sections + Audit ─────────────────────
+  const loadTemplates = useCallback(async () => {
+    try {
+      const q = templateSearch.trim() ? `&q=${encodeURIComponent(templateSearch.trim())}` : ''
+      const k = templateKindFilter !== 'all' ? `?kind=${templateKindFilter}` : '?'
+      const r = await fetch(`/api/admin/builder/templates${k}${q}`)
+      if (r.ok) { const j = await r.json(); setTemplates(j.templates || []) }
+    } catch (_) { /* noop */ }
+  }, [templateSearch, templateKindFilter])
+  const loadSections = useCallback(async () => {
+    try { const r = await fetch('/api/admin/builder/sections'); if (r.ok) { const j = await r.json(); setSections(j.sections || []) } } catch (_) { /* noop */ }
+  }, [])
+  const loadAudit = useCallback(async () => {
+    if (!pageId) return
+    try {
+      const r = await fetch(`/api/admin/builder/pages/${pageId}/audit`)
+      if (r.ok) { const j = await r.json(); setAudit(j.audit) }
+    } catch (_) { /* noop */ }
+  }, [pageId])
+  useEffect(() => { if (paletteTab === 'templates') loadTemplates() }, [paletteTab, loadTemplates])
+  useEffect(() => { if (paletteTab === 'sections')  loadSections()  }, [paletteTab, loadSections])
+  useEffect(() => { if (paletteTab === 'audit' && tree) loadAudit() }, [paletteTab, tree, loadAudit])
+
+  // Save currently selected block as a section template.  Root section only
+  // if nothing else selected.
+  const saveAsSectionTemplate = () => {
+    if (!tree) return
+    const targetId = selectedId || tree.id
+    const info = findNode(tree, targetId)
+    if (!info) return
+    // A section-kind template must start with a section or container.
+    if (!['section', 'container'].includes(info.node.type)) {
+      show(false, 'Select a Section or Container on the canvas first, then use "Save as Template".')
+      return
+    }
+    setSaveTemplateModal({ kind: 'section', tree: info.node })
+  }
+  const saveAsPageTemplate = () => {
+    if (!tree) return
+    setSaveTemplateModal({ kind: 'page', tree })
+  }
+  const saveAsGlobalSection = () => {
+    if (!tree) return
+    const targetId = selectedId || tree.id
+    const info = findNode(tree, targetId)
+    if (!info) return
+    if (!['section', 'container'].includes(info.node.type)) {
+      show(false, 'Select a Section or Container on the canvas first, then use "Save as Global Section".')
+      return
+    }
+    setSaveSectionModal({ tree: info.node })
+  }
+  const submitSaveTemplate = async ({ name, category, description }) => {
+    if (!saveTemplateModal) return
+    try {
+      const r = await fetch('/api/admin/builder/templates', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: saveTemplateModal.kind, name, category, description, tree: saveTemplateModal.tree }),
+      })
+      const j = await r.json()
+      if (j.id) { show(true, `Template “${name}” saved`); setSaveTemplateModal(null); if (paletteTab === 'templates') loadTemplates() }
+      else show(false, j.error || 'Save failed')
+    } catch (e) { show(false, 'Save failed: ' + e.message) }
+  }
+  const submitSaveSection = async ({ name, category, publish }) => {
+    if (!saveSectionModal) return
+    try {
+      const r = await fetch('/api/admin/builder/sections', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, category, tree: saveSectionModal.tree }),
+      })
+      const j = await r.json()
+      if (!j.id) { show(false, j.error || 'Save failed'); return }
+      if (publish) await fetch(`/api/admin/builder/sections/${j.id}/publish`, { method: 'POST' })
+      // Replace the selected subtree with a global-section reference to the newly-created section.
+      const next = clone(tree)
+      const info = findParentOf(next, saveSectionModal.tree.id)
+      if (info) {
+        info.parent.children[info.index] = { id: uid(), type: 'global-section', props: { sectionId: j.id, label: name }, visibility: { desktop:true, tablet:true, mobile:true }, children: [] }
+        setTree(next)
+        setSelectedId(info.parent.children[info.index].id)
+        scheduleAutoSave()
+      }
+      show(true, publish ? `Global section “${name}” saved & published` : `Global section “${name}” saved as draft`)
+      setSaveSectionModal(null)
+      if (paletteTab === 'sections') loadSections()
+    } catch (e) { show(false, 'Save failed: ' + e.message) }
+  }
+  const insertTemplate = async (templateId) => {
+    try {
+      const r = await fetch(`/api/admin/builder/templates/${templateId}/materialize`, { method: 'POST' })
+      const j = await r.json()
+      if (!j.tree) { show(false, j.error || 'Insert failed'); return }
+      const anchor = selectedId || tree?.id
+      if (!anchor || !tree) return
+      const info = findParentOf(tree, anchor)
+      const next = clone(tree)
+      if (!info || anchor === tree.id) {
+        // Insert as last child of root.
+        next.children = next.children || []
+        next.children.push(j.tree)
+      } else {
+        const parentInfo = findParentOf(next, anchor)
+        if (parentInfo) parentInfo.parent.children.splice(parentInfo.index + 1, 0, j.tree)
+        else { next.children = next.children || []; next.children.push(j.tree) }
+      }
+      setTree(next); setSelectedId(j.tree.id); scheduleAutoSave()
+      show(true, 'Template inserted with fresh IDs')
+    } catch (e) { show(false, 'Insert failed: ' + e.message) }
+  }
+  const insertGlobalSectionRef = (sectionId, label) => {
+    if (!tree) return
+    const node = { id: uid(), type: 'global-section', props: { sectionId, label: label || '' }, visibility: { desktop:true, tablet:true, mobile:true }, children: [] }
+    const next = clone(tree)
+    if (!selectedId || selectedId === next.id) {
+      next.children = next.children || []
+      next.children.push(node)
+    } else {
+      const info = findParentOf(next, selectedId)
+      if (info) info.parent.children.splice(info.index + 1, 0, node)
+      else { next.children = next.children || []; next.children.push(node) }
+    }
+    setTree(next); setSelectedId(node.id); scheduleAutoSave()
+    show(true, 'Global section linked')
+  }
+  const detachGlobalSection = async () => {
+    if (!selectedId || !tree) return
+    const info = findNode(tree, selectedId)
+    if (!info || info.node.type !== 'global-section') return
+    if (!confirm('Detach this instance from the linked global section?\n\nA COPY of the section will replace this reference on this page only.  Other pages continue to track the master.  This cannot be undone.')) return
+    try {
+      const sid = info.node.props?.sectionId
+      const r = await fetch(`/api/admin/builder/sections/${sid}/materialize`, { method: 'POST' })
+      const j = await r.json()
+      if (!j.tree) { show(false, j.error || 'Detach failed'); return }
+      const next = clone(tree)
+      const pInfo = findParentOf(next, selectedId)
+      if (pInfo) pInfo.parent.children[pInfo.index] = j.tree
+      setTree(next); setSelectedId(j.tree.id); scheduleAutoSave()
+      show(true, 'Detached — this page is now independent')
+    } catch (e) { show(false, 'Detach failed: ' + e.message) }
+  }
+  const deleteTemplate = async (id) => {
+    if (!confirm('Delete this template? Pages already created from it are unaffected.')) return
+    await fetch(`/api/admin/builder/templates/${id}`, { method: 'DELETE' })
+    loadTemplates()
+  }
+  const duplicateTemplate = async (id) => {
+    await fetch(`/api/admin/builder/templates/${id}/duplicate`, { method: 'POST' })
+    loadTemplates()
+  }
+  const renameTemplate = async (id, name) => {
+    const cur = templates.find(t => t.id === id)
+    const nx = prompt('Rename template', cur?.name || '')
+    if (!nx || nx === cur?.name) return
+    await fetch(`/api/admin/builder/templates/${id}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ name: nx }) })
+    loadTemplates()
+  }
   const moveSelected = (dir) => {
     if (!selectedId || !tree || selectedId === tree.id) return
     const next = clone(tree)
@@ -492,6 +667,9 @@ export default function EditClient({ pageId }) {
               : <span>Auto-save enabled</span>}
           </div>
           <button onClick={saveNow} disabled={saving} className="nz-ghost-btn px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1"><Save className="w-3.5 h-3.5"/>Save</button>
+          <button onClick={saveAsSectionTemplate} className="nz-ghost-btn px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1" title="Save the SELECTED section as a reusable template"><Bookmark className="w-3.5 h-3.5"/>Save Section</button>
+          <button onClick={saveAsPageTemplate}    className="nz-ghost-btn px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1" title="Save the WHOLE page as a reusable template"><FolderPlus className="w-3.5 h-3.5"/>Save Page</button>
+          <button onClick={saveAsGlobalSection}   className="nz-ghost-btn px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1" title="Save the selected section as a REUSABLE global section (linked)"><LinkIcon className="w-3.5 h-3.5"/>Make Global</button>
           <Link href={`/site/${page.slug}?preview=1&pageId=${page.id}&t=${previewTs}`} target="_blank" className="nz-ghost-btn px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1"><Eye className="w-3.5 h-3.5"/>Preview</Link>
           {page.status === 'published'
             ? <button onClick={unpublish} className="nz-ghost-btn px-3 py-1.5 rounded-lg text-xs">Unpublish</button>
@@ -526,40 +704,76 @@ export default function EditClient({ pageId }) {
       <div className="grid grid-cols-12 gap-3 h-[calc(100vh-220px)] min-h-[560px]">
         {/* Palette */}
         <aside className="col-span-2 nz-card p-3 overflow-y-auto">
-          <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Drag or click to add</div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {blockCatalog.map(b => {
-              const Ic = ICONS[b.type] || Box
-              return (
-                <button
-                  key={b.type}
-                  onClick={()=>addBlock(b.type)}
-                  draggable
-                  onDragStart={(e) => {
-                    // Native HTML5 drag payload — the iframe canvas script reads
-                    // both mime types to identify a palette-drop vs a move.
-                    try {
-                      e.dataTransfer.effectAllowed = 'copy'
-                      e.dataTransfer.setData('text/nz-new-block', b.type)
-                      e.dataTransfer.setData('text/plain', 'nz:new:' + b.type)
-                    } catch(_) { /* noop */ }
-                  }}
-                  className="border border-white/10 rounded-lg py-2 px-2 hover:bg-white/[0.06] hover:border-[#A52443]/40 text-left group cursor-grab active:cursor-grabbing"
-                  title={`Drag onto the canvas, or click to add after selected block`}
-                >
-                  <Ic className="w-4 h-4 text-white/70 group-hover:text-[#A52443]"/>
-                  <div className="text-[10px] text-white/70 mt-1 truncate">{b.label}</div>
-                </button>
-              )
-            })}
+          {/* Phase 9 · Palette tabs */}
+          <div className="flex items-center gap-0.5 mb-2 border border-white/10 rounded-lg p-0.5 bg-white/5 text-[10px]">
+            {[
+              { k: 'blocks',    label: 'Blocks' },
+              { k: 'templates', label: 'Templates' },
+              { k: 'sections',  label: 'Global' },
+              { k: 'audit',     label: 'Audit' },
+            ].map(t => (
+              <button key={t.k} onClick={()=>setPaletteTab(t.k)} className={`flex-1 px-1.5 py-1 rounded ${paletteTab===t.k?'bg-[#7A1028]/40 text-white':'text-white/60'}`}>{t.label}</button>
+            ))}
           </div>
-          <div className="mt-4 pt-3 border-t border-white/10">
-            <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Layers</div>
-            {tree && <Layer node={tree} depth={0} selectedId={selectedId} onSelect={setSelectedId} onDropLayer={(kind, args) => {
-              if (kind === 'move')       applyMove(args.sourceId, args.targetId, args.position)
-              else if (kind === 'insert-new') applyInsertNew(args.blockType, args.targetId, args.position)
-            }}/>}
-          </div>
+
+          {paletteTab === 'blocks' && <>
+            <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Drag or click to add</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {blockCatalog.map(b => {
+                const Ic = ICONS[b.type] || Box
+                return (
+                  <button
+                    key={b.type}
+                    onClick={()=>addBlock(b.type)}
+                    draggable
+                    onDragStart={(e) => {
+                      // Native HTML5 drag payload — the iframe canvas script reads
+                      // both mime types to identify a palette-drop vs a move.
+                      try {
+                        e.dataTransfer.effectAllowed = 'copy'
+                        e.dataTransfer.setData('text/nz-new-block', b.type)
+                        e.dataTransfer.setData('text/plain', 'nz:new:' + b.type)
+                      } catch(_) { /* noop */ }
+                    }}
+                    className="border border-white/10 rounded-lg py-2 px-2 hover:bg-white/[0.06] hover:border-[#A52443]/40 text-left group cursor-grab active:cursor-grabbing"
+                    title={`Drag onto the canvas, or click to add after selected block`}
+                  >
+                    <Ic className="w-4 h-4 text-white/70 group-hover:text-[#A52443]"/>
+                    <div className="text-[10px] text-white/70 mt-1 truncate">{b.label}</div>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="mt-4 pt-3 border-t border-white/10">
+              <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Layers</div>
+              {tree && <Layer node={tree} depth={0} selectedId={selectedId} onSelect={setSelectedId} onDropLayer={(kind, args) => {
+                if (kind === 'move')       applyMove(args.sourceId, args.targetId, args.position)
+                else if (kind === 'insert-new') applyInsertNew(args.blockType, args.targetId, args.position)
+              }}/>}
+            </div>
+          </>}
+
+          {paletteTab === 'templates' && (
+            <TemplatePanel
+              templates={templates}
+              search={templateSearch} setSearch={setTemplateSearch}
+              kindFilter={templateKindFilter} setKindFilter={setTemplateKindFilter}
+              onReload={loadTemplates}
+              onInsert={insertTemplate}
+              onDelete={deleteTemplate}
+              onDuplicate={duplicateTemplate}
+              onRename={renameTemplate}
+              pageId={pageId}
+            />
+          )}
+
+          {paletteTab === 'sections' && (
+            <SectionPanel sections={sections} onInsert={insertGlobalSectionRef} onReload={loadSections}/>
+          )}
+
+          {paletteTab === 'audit' && (
+            <AuditPanel audit={audit} onSelect={setSelectedId} onReload={loadAudit}/>
+          )}
         </aside>
 
         {/* Canvas */}
@@ -611,6 +825,32 @@ export default function EditClient({ pageId }) {
             ))}
           </div>
         </details>
+      )}
+
+      {/* Phase 9 · Save-as-template modal */}
+      {saveTemplateModal && (
+        <SaveTemplateModal
+          kind={saveTemplateModal.kind}
+          onClose={() => setSaveTemplateModal(null)}
+          onSubmit={submitSaveTemplate}
+        />
+      )}
+      {/* Phase 9 · Save-as-global-section modal */}
+      {saveSectionModal && (
+        <SaveSectionModal
+          onClose={() => setSaveSectionModal(null)}
+          onSubmit={submitSaveSection}
+        />
+      )}
+      {/* Phase 9 · Detach-from-global control shown when a global-section is selected */}
+      {selected?.type === 'global-section' && (
+        <div className="nz-card p-3 flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2 text-xs">
+            <ShieldAlert className="w-4 h-4 text-yellow-300"/>
+            <span className="text-white/80">Linked global section · edit-once-update-everywhere.  Editing this instance is disabled.  Use <b>Detach</b> to make it independent, or edit the master section from the <b>Global</b> palette tab.</span>
+          </div>
+          <button onClick={detachGlobalSection} className="ml-auto nz-ghost-btn px-3 py-1.5 rounded-lg text-xs inline-flex items-center gap-1"><Unlink className="w-3.5 h-3.5"/>Detach from Global</button>
+        </div>
       )}
     </div>
   )
@@ -794,6 +1034,110 @@ function Inspector({ node, onChange, onVisibility, onRemove, onDuplicate, onMove
         <TextField label="Margin Y" value={p.marginY} onChange={v=>onChange({marginY:v})} overridden={isOverridden('marginY')} inheritedFrom={inheritedFrom('marginY')} onReset={()=>onResetProp('marginY')} placeholder="16px"/>
       </>}
 
+      {/* Phase 9 · Legacy block warning + read-only "name" */}
+      {node.type === 'legacy-slot' && (
+        <div className="space-y-2">
+          <div className="rounded-lg border border-yellow-500/40 bg-yellow-500/10 p-2 text-[11px] text-yellow-200">
+            <div className="font-semibold uppercase tracking-widest text-[10px] mb-1">Legacy Component · Limited Editing</div>
+            <div className="text-yellow-100/90">This block renders a legacy React component whose internal content isn&apos;t yet exposed to the Visual Builder.  You can move it, hide it per breakpoint, or delete it — but text and layout inside must be edited from source code.</div>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Legacy name</div>
+            <div className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs font-mono text-white/70">{p.name}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Phase 9 · Global section reference — read-only summary + navigate to master */}
+      {node.type === 'global-section' && (
+        <div className="space-y-2">
+          <div className="rounded-lg border border-[#A52443]/40 bg-[#A52443]/10 p-2 text-[11px]">
+            <div className="font-semibold uppercase tracking-widest text-[10px] mb-1 text-[#A52443]">Linked Global Section</div>
+            <div className="text-white/80">Edit once, updates every page that references it.  Use <b>Detach from Global</b> above the canvas to make this instance independent.</div>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Label (this instance only)</div>
+            <input value={p.label || ''} onChange={e=>onChange({ label: e.target.value })} placeholder="e.g. Newsletter" className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Section ID</div>
+            <div className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs font-mono text-white/60 truncate">{p.sectionId || '<unset>'}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Phase 9 · Read-only summary panels for structurally-editable blocks */}
+      {node.type === 'logo' && (
+        <>
+          <TextField label="Logo image URL"  value={p.url}  onChange={v=>onChange({url:v})}  placeholder="/brand/nomadz-logo.png"/>
+          <TextField label="Alt text"         value={p.alt}  onChange={v=>onChange({alt:v})}/>
+          <TextField label="Width"            value={p.width}  onChange={v=>onChange({width:v})}  placeholder="40px"/>
+          <TextField label="Height"           value={p.height} onChange={v=>onChange({height:v})} placeholder="40px"/>
+          <TextField label="Link (URL)"       value={p.href}   onChange={v=>onChange({href:v})}   placeholder="/"/>
+          <SelectField label="Align"          value={p.align}  onChange={v=>onChange({align:v})}  options={['left','center','right']}/>
+          <CheckField  label="Show text"      value={p.showText} onChange={v=>onChange({showText:v})}/>
+          <TextField label="Text"             value={p.text}   onChange={v=>onChange({text:v})}/>
+        </>
+      )}
+      {node.type === 'nav-menu' && (
+        <div className="space-y-2">
+          <div className="rounded-lg border border-white/10 bg-white/[0.02] p-2 text-[11px] text-white/70">
+            <div className="font-semibold uppercase tracking-widest text-[10px] mb-1 text-white/50">Navigation items ({p.items?.length || 0})</div>
+            <ol className="space-y-1">
+              {(p.items || []).map((it, i) => (
+                <li key={i} className="flex items-center gap-2">
+                  <input value={it.label || ''} onChange={e=>{const items=[...(p.items||[])];items[i]={...items[i],label:e.target.value};onChange({items})}} className="flex-1 bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-[10px]"/>
+                  <input value={it.href  || ''} onChange={e=>{const items=[...(p.items||[])];items[i]={...items[i],href:e.target.value};onChange({items})}}  className="flex-1 bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-[10px] font-mono"/>
+                  <button onClick={()=>{const items=[...(p.items||[])];items.splice(i,1);onChange({items})}} className="text-red-300 hover:bg-red-500/10 px-1 rounded"><Trash2 className="w-3 h-3"/></button>
+                </li>
+              ))}
+            </ol>
+            <button onClick={()=>{const items=[...(p.items||[]),{label:'New link',href:'/',children:[]}];onChange({items})}} className="mt-2 nz-ghost-btn px-2 py-0.5 rounded text-[10px]">+ Add link</button>
+          </div>
+          <SelectField label="Orientation" value={p.orientation} onChange={v=>onChange({orientation:v})} options={['horizontal','vertical']}/>
+          <TextField label="Gap"       value={p.gap}       onChange={v=>onChange({gap:v})} placeholder="20px"/>
+          <TextField label="Color"     value={p.color}     onChange={v=>onChange({color:v})}/>
+          <TextField label="Font size" value={p.fontSize}  onChange={v=>onChange({fontSize:v})} placeholder="14px"/>
+          <TextField label="Letter spacing" value={p.letterSpacing} onChange={v=>onChange({letterSpacing:v})} placeholder="0.18em"/>
+          <TextField label="Weight"    value={p.weight}    onChange={v=>onChange({weight:v})} placeholder="500"/>
+        </div>
+      )}
+      {node.type === 'icon-bar' && (
+        <>
+          <CheckField label="Show Search"  value={p.showSearch}  onChange={v=>onChange({showSearch:v})}/>
+          <TextField  label="Search URL"   value={p.searchHref}  onChange={v=>onChange({searchHref:v})}/>
+          <CheckField label="Show Account" value={p.showAccount} onChange={v=>onChange({showAccount:v})}/>
+          <TextField  label="Account URL"  value={p.accountHref} onChange={v=>onChange({accountHref:v})}/>
+          <CheckField label="Show Cart"    value={p.showCart}    onChange={v=>onChange({showCart:v})}/>
+          <TextField  label="Cart URL"     value={p.cartHref}    onChange={v=>onChange({cartHref:v})}/>
+          <TextField  label="Icon color"   value={p.color}       onChange={v=>onChange({color:v})}/>
+          <TextField  label="Size"         value={p.size}        onChange={v=>onChange({size:v})} placeholder="20px"/>
+          <TextField  label="Gap"          value={p.gap}         onChange={v=>onChange({gap:v})}  placeholder="12px"/>
+          <SelectField label="Align"       value={p.align}       onChange={v=>onChange({align:v})} options={['left','center','right']}/>
+        </>
+      )}
+      {node.type === 'social-icons' && (
+        <div className="space-y-2">
+          <div className="rounded-lg border border-white/10 bg-white/[0.02] p-2 text-[11px] text-white/70">
+            <div className="font-semibold uppercase tracking-widest text-[10px] mb-1 text-white/50">Social profiles ({p.items?.length || 0})</div>
+            {(p.items || []).map((it, i) => (
+              <div key={i} className="flex items-center gap-2 mt-1">
+                <select value={it.platform} onChange={e=>{const items=[...(p.items||[])];items[i]={...items[i],platform:e.target.value};onChange({items})}} className="bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-[10px]">
+                  {['instagram','facebook','twitter','youtube','tiktok','linkedin','etsy','pinterest'].map(o => <option key={o} value={o} className="bg-neutral-900">{o}</option>)}
+                </select>
+                <input value={it.href} onChange={e=>{const items=[...(p.items||[])];items[i]={...items[i],href:e.target.value};onChange({items})}} className="flex-1 bg-white/5 border border-white/10 rounded px-1.5 py-0.5 text-[10px] font-mono"/>
+                <button onClick={()=>{const items=[...(p.items||[])];items.splice(i,1);onChange({items})}} className="text-red-300 hover:bg-red-500/10 px-1 rounded"><Trash2 className="w-3 h-3"/></button>
+              </div>
+            ))}
+            <button onClick={()=>{const items=[...(p.items||[]),{platform:'instagram',href:'https://instagram.com/'}];onChange({items})}} className="mt-2 nz-ghost-btn px-2 py-0.5 rounded text-[10px]">+ Add profile</button>
+          </div>
+          <TextField  label="Color"      value={p.color} onChange={v=>onChange({color:v})}/>
+          <TextField  label="Size"       value={p.size}  onChange={v=>onChange({size:v})} placeholder="20px"/>
+          <TextField  label="Gap"        value={p.gap}   onChange={v=>onChange({gap:v})}  placeholder="12px"/>
+          <SelectField label="Align"     value={p.align} onChange={v=>onChange({align:v})} options={['left','center','right']}/>
+        </div>
+      )}
+
       <div className="pt-3 border-t border-white/10">
         <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Visibility</div>
         <div className="grid grid-cols-3 gap-1">
@@ -854,4 +1198,254 @@ function CheckField({ label, value, onChange, overridden, onReset }) {
 }
 function IconBtn({ children, onClick, title, danger }) {
   return <button onClick={onClick} title={title} className={`p-1 rounded hover:bg-white/10 ${danger?'text-red-300 hover:bg-red-500/10':'text-white/70'}`}>{children}</button>
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Phase 9 · Panels (Templates / Global Sections / Editability Audit)
+// ═══════════════════════════════════════════════════════════════════════════
+
+function TemplatePanel({ templates, search, setSearch, kindFilter, setKindFilter, onReload, onInsert, onDelete, onDuplicate, onRename, pageId }) {
+  const [busy, setBusy] = useState(null)
+  const categories = Array.from(new Set(templates.map(t => t.category).filter(Boolean))).sort()
+  const [category, setCategory] = useState('')
+  const filtered = templates.filter(t => (!category || t.category === category))
+  return (
+    <div className="space-y-2">
+      <div className="text-[10px] uppercase tracking-widest text-white/50">Templates</div>
+      <input value={search} onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')onReload()}} placeholder="Search templates…" className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+      <div className="grid grid-cols-3 gap-1 text-[10px]">
+        {['all','section','page'].map(k => (
+          <button key={k} onClick={()=>{setKindFilter(k); setTimeout(onReload, 0)}} className={`px-1.5 py-1 rounded ${kindFilter===k?'bg-[#7A1028]/40 text-white':'bg-white/5 text-white/60 hover:bg-white/10'}`}>{k}</button>
+        ))}
+      </div>
+      {categories.length > 0 && (
+        <div className="flex items-center gap-1 flex-wrap">
+          <button onClick={()=>setCategory('')} className={`text-[10px] px-1.5 py-0.5 rounded ${category===''?'bg-[#7A1028]/40 text-white':'bg-white/5 text-white/60'}`}>all</button>
+          {categories.map(c => (
+            <button key={c} onClick={()=>setCategory(c)} className={`text-[10px] px-1.5 py-0.5 rounded ${category===c?'bg-[#7A1028]/40 text-white':'bg-white/5 text-white/60'}`}>{c}</button>
+          ))}
+        </div>
+      )}
+      <div className="text-[10px] text-white/40">{filtered.length} template{filtered.length===1?'':'s'}</div>
+      <div className="space-y-1 max-h-[calc(100vh-360px)] overflow-y-auto">
+        {filtered.length === 0 ? (
+          <div className="text-[11px] text-white/40 text-center py-6">
+            No templates yet.  Use <b>Save Section</b> or <b>Save Page</b> in the toolbar to capture the current design.
+          </div>
+        ) : filtered.map(t => (
+          <div key={t.id} className="border border-white/10 rounded-lg p-2 hover:border-[#A52443]/40 bg-white/[0.02]">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold truncate flex items-center gap-1">
+                  {t.kind === 'page' ? <FolderPlus className="w-3 h-3 text-[#A52443]"/> : <Bookmark className="w-3 h-3 text-[#A52443]"/>}
+                  {t.name}
+                </div>
+                <div className="text-[9px] text-white/40 truncate">{t.category} · {t.kind} · used {t.usageCount || 0}×</div>
+              </div>
+            </div>
+            {t.description && <div className="text-[10px] text-white/50 mt-1 line-clamp-2">{t.description}</div>}
+            <div className="flex items-center gap-0.5 mt-1.5 flex-wrap">
+              {t.kind === 'section' ? (
+                <button disabled={busy===t.id} onClick={async()=>{setBusy(t.id); await onInsert(t.id); setBusy(null)}} className="nz-orange-btn px-2 py-0.5 rounded text-[10px]">Insert</button>
+              ) : (
+                <button disabled={busy===t.id} onClick={async()=>{
+                  const title = prompt('Title for the new page', t.name); if (!title) return
+                  const slug = prompt('URL slug (no spaces)', title.toLowerCase().replace(/[^a-z0-9]+/g,'-')); if (!slug) return
+                  setBusy(t.id)
+                  const r = await fetch('/api/admin/builder/pages/from-template', { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify({ templateId: t.id, title, slug }) })
+                  const j = await r.json()
+                  setBusy(null)
+                  if (j.id) window.location.href = `/admin/site-builder/${j.id}`
+                  else alert(j.error || 'Failed to create page')
+                }} className="nz-orange-btn px-2 py-0.5 rounded text-[10px]">Create page</button>
+              )}
+              <button onClick={()=>onDuplicate(t.id)} className="nz-ghost-btn px-2 py-0.5 rounded text-[10px]" title="Duplicate">Dup</button>
+              <button onClick={()=>onRename(t.id)}    className="nz-ghost-btn px-2 py-0.5 rounded text-[10px]" title="Rename">Ren</button>
+              <button onClick={()=>onDelete(t.id)}    className="px-2 py-0.5 rounded text-[10px] text-red-300 hover:bg-red-500/10 ml-auto" title="Delete"><Trash2 className="w-3 h-3 inline"/></button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SectionPanel({ sections, onInsert, onReload }) {
+  const [busy, setBusy] = useState(null)
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <div className="text-[10px] uppercase tracking-widest text-white/50">Global Sections</div>
+        <button onClick={onReload} title="Reload" className="text-white/50 hover:text-white"><RefreshCw className="w-3 h-3"/></button>
+      </div>
+      <div className="text-[10px] text-white/50">Linked · edit once, updates everywhere they&apos;re used.</div>
+      <div className="space-y-1 max-h-[calc(100vh-320px)] overflow-y-auto">
+        {sections.length === 0 ? (
+          <div className="text-[11px] text-white/40 text-center py-6">
+            No reusable sections yet.  Select a section and click <b>Make Global</b> in the toolbar.
+          </div>
+        ) : sections.map(s => (
+          <div key={s.id} className="border border-white/10 rounded-lg p-2 hover:border-[#A52443]/40 bg-white/[0.02]">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold truncate flex items-center gap-1"><Puzzle className="w-3 h-3 text-[#A52443]"/>{s.name}</div>
+                <div className="text-[9px] text-white/40 truncate">{s.category} · {s.status}</div>
+              </div>
+              <span className={`text-[9px] px-1 py-0.5 rounded ${s.status==='published'?'bg-emerald-500/20 text-emerald-300':'bg-white/10 text-white/60'}`}>{s.status}</span>
+            </div>
+            <div className="flex items-center gap-0.5 mt-1.5">
+              <button disabled={busy===s.id} onClick={async()=>{setBusy(s.id); onInsert(s.id, s.name); setBusy(null)}} className="nz-orange-btn px-2 py-0.5 rounded text-[10px]">Link into page</button>
+              <button onClick={async()=>{if(!confirm('Delete this reusable section?  You will need to force-delete if any page still references it.'))return; const r=await fetch(`/api/admin/builder/sections/${s.id}`,{method:'DELETE'}); const j=await r.json(); if(!j.ok && j.usages?.length){ if(confirm(`Still used on ${j.usages.length} page(s).  Force delete?  All references will render an empty placeholder.`)) { await fetch(`/api/admin/builder/sections/${s.id}?force=1`,{method:'DELETE'}); onReload() } } else onReload()}} className="px-2 py-0.5 rounded text-[10px] text-red-300 hover:bg-red-500/10 ml-auto"><Trash2 className="w-3 h-3 inline"/></button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function AuditPanel({ audit, onSelect, onReload }) {
+  if (!audit) return (
+    <div className="space-y-2">
+      <div className="text-[10px] uppercase tracking-widest text-white/50">Editability Audit</div>
+      <button onClick={onReload} className="nz-ghost-btn px-2 py-1 rounded text-[10px]">Run audit</button>
+    </div>
+  )
+  const totalNonRoot = Math.max(1, audit.counts.total - 1)  // exclude root
+  const editableScore = Math.round(100 * (audit.counts.fully + audit.counts.partial * 0.5) / totalNonRoot)
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <div className="text-[10px] uppercase tracking-widest text-white/50">Editability Audit</div>
+        <button onClick={onReload} title="Refresh" className="text-white/50 hover:text-white"><RefreshCw className="w-3 h-3"/></button>
+      </div>
+      <div className="rounded-lg border border-white/10 p-2 bg-white/[0.02]">
+        <div className="flex items-baseline justify-between">
+          <span className="text-[10px] uppercase tracking-widest text-white/50">Score</span>
+          <span className="text-lg font-semibold">{editableScore}%</span>
+        </div>
+        <div className="mt-1 h-1.5 bg-white/10 rounded-full overflow-hidden">
+          <div className="h-full bg-gradient-to-r from-emerald-500 via-yellow-500 to-red-500" style={{ width: `${editableScore}%` }}/>
+        </div>
+        <div className="text-[10px] text-white/50 mt-1">Fully {audit.counts.fully} · Partial {audit.counts.partial} · Legacy {audit.counts.legacy}</div>
+      </div>
+      <AuditGroup title="Fully editable" color="emerald" items={audit.fully_editable} onSelect={onSelect}/>
+      <AuditGroup title="Partially editable" color="yellow" items={audit.partially_editable} onSelect={onSelect}/>
+      <AuditGroup title="Legacy · limited editing" color="red" items={audit.legacy_only} onSelect={onSelect}/>
+    </div>
+  )
+}
+function AuditGroup({ title, color, items, onSelect }) {
+  const badge = color === 'emerald' ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+              : color === 'yellow'  ? 'bg-yellow-500/10 text-yellow-300 border-yellow-500/30'
+              :                       'bg-red-500/10 text-red-300 border-red-500/30'
+  return (
+    <details className="rounded-lg border border-white/10 bg-white/[0.02]">
+      <summary className="cursor-pointer px-2 py-1.5 flex items-center gap-1.5 text-[11px]">
+        <span className={`text-[9px] px-1 py-0.5 rounded border ${badge}`}>{items.length}</span>
+        <span className="font-semibold">{title}</span>
+      </summary>
+      <div className="max-h-52 overflow-y-auto px-1 pb-1">
+        {items.map(e => (
+          <button key={e.id + (e.scope||'')} onClick={()=>e.scope==='home'||!e.scope?onSelect(e.id):null} className={`w-full text-left text-[10px] px-1.5 py-1 hover:bg-white/5 rounded ${e.scope==='home'||!e.scope?'':'cursor-default'}`}>
+            <div className="flex items-center gap-1">
+              {e.scope && <span className="text-white/40">{e.scope}·</span>}
+              <span className="text-white/80 truncate">{e.label}</span>
+            </div>
+          </button>
+        ))}
+        {items.length === 0 && <div className="text-[10px] text-white/40 px-2 py-1">None on this page.</div>}
+      </div>
+    </details>
+  )
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Phase 9 · Save-as modals
+// ═══════════════════════════════════════════════════════════════════════════
+
+function SaveTemplateModal({ kind, onClose, onSubmit }) {
+  const [name, setName] = useState('')
+  const [category, setCategory] = useState('general')
+  const [description, setDescription] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async () => {
+    if (!name.trim()) return
+    setBusy(true)
+    await onSubmit({ name: name.trim(), category: category.trim(), description: description.trim() })
+    setBusy(false)
+  }
+  return (
+    <div onClick={onClose} className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <div onClick={e=>e.stopPropagation()} className="nz-card p-5 max-w-md w-full space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-[#A52443]">Templates</div>
+            <h3 className="text-lg font-semibold">Save {kind === 'page' ? 'Page' : 'Section'} as Template</h3>
+          </div>
+          <button onClick={onClose} className="text-white/50 hover:text-white">✕</button>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Name *</div>
+          <input value={name} onChange={e=>setName(e.target.value)} placeholder={kind === 'page' ? 'Landing page template' : 'Hero section'} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"/>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Category</div>
+          <input value={category} onChange={e=>setCategory(e.target.value)} placeholder="marketing / hero / promo / footer …" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"/>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Description</div>
+          <textarea value={description} onChange={e=>setDescription(e.target.value)} rows={3} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"/>
+        </div>
+        <div className="text-[10px] text-white/40">Insertion always creates <b>fresh block IDs</b> so edits after inserting don&apos;t affect other pages.</div>
+        <div className="flex items-center gap-2 justify-end pt-2">
+          <button onClick={onClose} className="nz-ghost-btn px-3 py-2 rounded-lg text-xs">Cancel</button>
+          <button onClick={submit} disabled={busy || !name.trim()} className="nz-orange-btn px-4 py-2 rounded-lg text-xs inline-flex items-center gap-1">{busy ? <><Loader2 className="w-3 h-3 animate-spin"/>Saving…</> : <><Bookmark className="w-3 h-3"/>Save template</>}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SaveSectionModal({ onClose, onSubmit }) {
+  const [name, setName] = useState('')
+  const [category, setCategory] = useState('global')
+  const [publish, setPublish] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const submit = async () => {
+    if (!name.trim()) return
+    setBusy(true)
+    await onSubmit({ name: name.trim(), category: category.trim(), publish })
+    setBusy(false)
+  }
+  return (
+    <div onClick={onClose} className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <div onClick={e=>e.stopPropagation()} className="nz-card p-5 max-w-md w-full space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-widest text-[#A52443]">Global Sections</div>
+            <h3 className="text-lg font-semibold">Save as Reusable Section</h3>
+          </div>
+          <button onClick={onClose} className="text-white/50 hover:text-white">✕</button>
+        </div>
+        <div className="text-[11px] text-white/60">The current page will keep an <b>editable reference</b> to this section.  Editing the section updates every page that links to it.</div>
+        <div>
+          <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Name *</div>
+          <input value={name} onChange={e=>setName(e.target.value)} placeholder="Announcement bar / Newsletter …" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"/>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Category</div>
+          <input value={category} onChange={e=>setCategory(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"/>
+        </div>
+        <label className="inline-flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" checked={publish} onChange={e=>setPublish(e.target.checked)} className="accent-[#A52443]"/>
+          <span className="text-xs">Publish immediately (recommended)</span>
+        </label>
+        <div className="flex items-center gap-2 justify-end pt-2">
+          <button onClick={onClose} className="nz-ghost-btn px-3 py-2 rounded-lg text-xs">Cancel</button>
+          <button onClick={submit} disabled={busy || !name.trim()} className="nz-orange-btn px-4 py-2 rounded-lg text-xs inline-flex items-center gap-1">{busy ? <><Loader2 className="w-3 h-3 animate-spin"/>Saving…</> : <><LinkIcon className="w-3 h-3"/>Save & link</>}</button>
+        </div>
+      </div>
+    </div>
+  )
 }

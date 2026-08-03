@@ -13,7 +13,7 @@ import time
 from datetime import datetime
 
 # Base URL from environment
-BASE_URL = "https://checkout-server-side.preview.emergentagent.com/api"
+BASE_URL = "https://nomadz-builder-phase.preview.emergentagent.com/api"
 
 # Admin credentials
 ADMIN_USERNAME = "nomadzgear"
