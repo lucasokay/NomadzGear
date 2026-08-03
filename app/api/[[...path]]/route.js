@@ -8,6 +8,7 @@ import { priceTransfer, priceGangSheet } from '@/lib/transfers'
 import { SHOP_SIZES, SHOP_STATUS, slugify as shopSlugify, generateShopSku, validateShopProduct, defaultShopProduct, toPublicShopProduct, computeShopItemForCheckout } from '@/lib/shop-utils'
 import { ensureProfilesSeed, normalizeCart, buildParcels, orderFingerprint, applyShippingRules, getShippingSettings, DEFAULT_PROFILE_SEED, normalizeAddress } from '@/lib/shippo-cart'
 import { shippoStatus, shippoConfigured, shippoMode, shippoValidateAddress, shippoCreateShipment, shippoBuyLabel, shippoVoidLabel, shippoTrack, verifyShippoWebhook, normalizeCarrier } from '@/lib/shippo'
+import { resolveProductTaxCode, resolveProductTaxable, shippingTaxCode, toStripeAddress, isAddressReadyForTax, calculateStripeTax, listTaxRegistrations, serializeTaxSnapshot } from '@/lib/tax'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
@@ -240,6 +241,8 @@ async function handleRoute(request, { params }) {
       // Recompute totals server-side
       let subtotal = 0, shipping = 0, allPickup = true
       const line_items = []
+      // Phase 8: Track per-line references we can reuse for Stripe Tax calculation later.
+      const taxLineRefs = []
       for (const it of items) {
         // Pre-Designed Shop items: fetch product from DB, validate variant, compute price server-side.
         if (it.type === 'shop') {
@@ -254,19 +257,26 @@ async function handleRoute(request, { params }) {
           it.sku        = r.product.sku
           it.slug       = r.product.slug
           it.unitPrice  = r.unitPrice
+          it.stripeTaxCode = r.product?.stripeTaxCode || null
           subtotal += r.subtotal
           if (!it.pickup && r.needsShipping) allPickup = false
+          const taxCode = resolveProductTaxCode({ type: 'shop', stripeTaxCode: r.product?.stripeTaxCode })
+          const taxable = resolveProductTaxable(it, r.product)
+          const ref = `shop:${r.product.id}:${it.colorId || ''}:${it.size || ''}:${line_items.length}`
           line_items.push({
             price_data: {
               currency: 'usd',
               product_data: {
                 name: r.displayName,
                 description: r.description || undefined,
+                tax_code: taxCode,
               },
               unit_amount: r.unitAmountCents,
+              tax_behavior: 'exclusive',
             },
             quantity: r.quantity,
           })
+          taxLineRefs.push({ reference: ref, amountCents: Math.round(r.unitAmountCents * r.quantity), quantity: r.quantity, tax_code: taxCode, taxable })
           continue
         }
         // Handle DTF Transfer items separately — their pricing is different (size × qty tiers or gang-sheet flat).
@@ -275,10 +285,14 @@ async function handleRoute(request, { params }) {
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
           subtotal += p.total
           if (!it.pickup) allPickup = false
+          const unit = Math.round((p.total / it.quantity) * 100)
+          const taxCode = resolveProductTaxCode({ type: 'transfer' })
+          const ref = `transfer:${it.transferSizeId}:${line_items.length}`
           line_items.push({
-            price_data: { currency:'usd', product_data:{ name: `${it.productName || 'DTF Transfer'} · Qty ${it.quantity}` }, unit_amount: Math.round((p.total / it.quantity) * 100) },
+            price_data: { currency:'usd', product_data:{ name: `${it.productName || 'DTF Transfer'} · Qty ${it.quantity}`, tax_code: taxCode }, unit_amount: unit, tax_behavior: 'exclusive' },
             quantity: it.quantity,
           })
+          taxLineRefs.push({ reference: ref, amountCents: unit * it.quantity, quantity: it.quantity, tax_code: taxCode, taxable: true })
           continue
         }
         if (it.productId === 'transfer-gang' && it.transferMode === 'gang') {
@@ -286,10 +300,14 @@ async function handleRoute(request, { params }) {
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
           subtotal += p.total
           if (!it.pickup) allPickup = false
+          const unit = Math.round(p.total * 100)
+          const taxCode = resolveProductTaxCode({ type: 'transfer-gang' })
+          const ref = `gangsheet:${it.transferSizeId}:${line_items.length}`
           line_items.push({
-            price_data: { currency:'usd', product_data:{ name: it.productName || 'DTF Gang Sheet' }, unit_amount: Math.round(p.total * 100) },
+            price_data: { currency:'usd', product_data:{ name: it.productName || 'DTF Gang Sheet', tax_code: taxCode }, unit_amount: unit, tax_behavior: 'exclusive' },
             quantity: 1,
           })
+          taxLineRefs.push({ reference: ref, amountCents: unit, quantity: 1, tax_code: taxCode, taxable: true })
           continue
         }
         const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, designCount: it.designCount, locations: it.locations || 1, rush: it.rush, pickup: it.pickup, config: pricingCfg })
@@ -309,17 +327,23 @@ async function handleRoute(request, { params }) {
         }
         subtotal += q.subtotal
         if (!it.pickup) { shipping += q.shipping; allPickup = false }
+        const unit = Math.round(q.unitPrice * 100)
+        const taxCode = resolveProductTaxCode({ type: it.productId })
+        const ref = `custom:${it.productId}:${it.colorId || ''}:${it.size || ''}:${line_items.length}`
         line_items.push({
           price_data: {
             currency: 'usd',
             product_data: {
               name: `${it.productName} — ${it.colorName} · ${it.size} · ${it.location}${it.rush ? ' · RUSH' : ''}`,
               description: `Print size: ${q.printSize}${it.pickup ? ' · Local pickup' : ' · Ship'}`,
+              tax_code: taxCode,
             },
-            unit_amount: Math.round(q.unitPrice * 100),
+            unit_amount: unit,
+            tax_behavior: 'exclusive',
           },
           quantity: it.quantity,
         })
+        taxLineRefs.push({ reference: ref, amountCents: unit * it.quantity, quantity: it.quantity, tax_code: taxCode, taxable: true })
       }
 
       // Resolve coupon → build discount stripe line item (negative not allowed; use Stripe coupon)
@@ -359,42 +383,102 @@ async function handleRoute(request, { params }) {
         shipping = delivery.shippingCost
       }
       if (shipping > 0) {
-        line_items.push({ price_data: { currency:'usd', product_data:{ name:'Shipping' }, unit_amount: Math.round(shipping*100) }, quantity: 1 })
+        // Phase 8: Move shipping into shipping_options so Stripe Tax can apply
+        // jurisdiction-correct shipping taxability. Do NOT add shipping as a separate
+        // line item (that would double-count tax).
       }
+
+      // Pre-load shipping snapshot (needed for both shipping_options and order write below).
+      let shippingSnapshot = null
+      if (delivery?.shippingQuoteId && !delivery?.pickup && shippingSource === 'shippo-quote') {
+        const q2 = await db.collection('shipping_quotes').findOne({ id: String(delivery.shippingQuoteId) })
+        if (q2) shippingSnapshot = {
+          quoteId: q2.id, rateId: q2.rateId, shipmentId: q2.shipmentId,
+          carrier: q2.carrier, service: q2.service,
+          customerAmount: q2.customerAmount, actualCost: q2.rawAmount, subsidy: q2.subsidy,
+          deliveryDays: q2.deliveryDays, deliveryDate: q2.deliveryDate,
+          parcelSnapshot: q2.parcelSnapshot, isMock: !!q2.mock,
+        }
+      }
+      const shippingSnapshotForRate = shippingSnapshot
 
       const orderId = uuidv4()
       const orderCode = genOrderCode()
       const base = process.env.NEXT_PUBLIC_BASE_URL
       let session
+      let stripeCustomerId = null
+      const shippingAddrNorm = normalizeAddress(delivery?.shippingAddress)
+      const taxReady = !delivery?.pickup && shippingAddrNorm
       try {
-        session = await stripe.checkout.sessions.create({
+        // Phase 8: Pre-create (or reuse) a Stripe Customer with the shipping
+        // address so Stripe Tax has an address to compute tax against, and so
+        // customer_update: {shipping:'auto', address:'auto'} can copy the
+        // Stripe-Collected address back to the customer on completion.
+        if (contact.email || taxReady) {
+          const custPayload = {
+            email: contact.email || undefined,
+            name: contact.name || undefined,
+            phone: contact.phone || undefined,
+          }
+          if (taxReady) {
+            custPayload.shipping = {
+              name: contact.name || 'Customer',
+              phone: contact.phone || undefined,
+              address: toStripeAddress(shippingAddrNorm),
+            }
+            custPayload.address = toStripeAddress(shippingAddrNorm)
+          }
+          const cust = await stripe.customers.create(custPayload)
+          stripeCustomerId = cust.id
+        }
+
+        const sessionParams = {
           mode: 'payment',
           line_items,
           discounts: stripeDiscounts,
-          customer_email: contact.email || undefined,
           success_url: `${base}/order/success?session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${base}/order/cancel`,
           metadata: { orderId, orderCode, name: contact.name || '', phone: contact.phone || '', couponCode: resolvedCoupon?.code || '' },
-        })
+          // Phase 8: automatic sales tax via Stripe Tax (uses customer address).
+          automatic_tax: { enabled: true },
+        }
+        if (stripeCustomerId) {
+          sessionParams.customer = stripeCustomerId
+          sessionParams.customer_update = { shipping: 'auto', address: 'auto', name: 'auto' }
+        } else {
+          sessionParams.customer_email = contact.email || undefined
+        }
+        // For shipped orders, present the single validated Shippo rate as the
+        // Stripe shipping_option so Stripe Tax can treat shipping correctly.
+        if (shipping > 0) {
+          sessionParams.shipping_options = [{
+            shipping_rate_data: {
+              type: 'fixed_amount',
+              fixed_amount: { amount: Math.round(shipping * 100), currency: 'usd' },
+              display_name: shippingSnapshotForRate ? `${shippingSnapshotForRate.carrier} ${shippingSnapshotForRate.service}` : 'Shipping',
+              tax_behavior: 'exclusive',
+              tax_code: shippingTaxCode(),
+              delivery_estimate: shippingSnapshotForRate?.deliveryDays ? {
+                minimum: { unit: 'business_day', value: Math.max(1, shippingSnapshotForRate.deliveryDays - 1) },
+                maximum: { unit: 'business_day', value: shippingSnapshotForRate.deliveryDays + 1 },
+              } : undefined,
+            },
+          }]
+        }
+        // Local pickup — no shipping_options so shipping stays $0.  Still ensure
+        // billing address is collected so Stripe Tax has a tax location.
+        if (!taxReady) {
+          sessionParams.billing_address_collection = 'required'
+        }
+        session = await stripe.checkout.sessions.create(sessionParams)
       } catch (err) {
         console.error('Stripe error:', err?.message)
-        return handleCORS(NextResponse.json({ error: 'Stripe rejected the request. Your key may be missing permissions for checkout.sessions:write. Please rotate the key with proper scopes or use an alternate payment method.', detail: err?.message }, { status: 400 }))
+        return handleCORS(NextResponse.json({ error: 'Stripe rejected the request. Your key may be missing permissions for checkout.sessions:write or Stripe Tax may not be enabled in your Stripe dashboard.', detail: err?.message }, { status: 400 }))
       }
 
       const discount = resolvedCoupon?.discount || 0
       const total = +(subtotal - discount + shipping).toFixed(2)
-      // Phase 5A: snapshot the shipping quote onto the order for later label creation.
-      let shippingSnapshot = null
-      if (delivery?.shippingQuoteId && !delivery?.pickup && shippingSource === 'shippo-quote') {
-        const q = await db.collection('shipping_quotes').findOne({ id: String(delivery.shippingQuoteId) })
-        if (q) shippingSnapshot = {
-          quoteId: q.id, rateId: q.rateId, shipmentId: q.shipmentId,
-          carrier: q.carrier, service: q.service,
-          customerAmount: q.customerAmount, actualCost: q.rawAmount, subsidy: q.subsidy,
-          deliveryDays: q.deliveryDays, deliveryDate: q.deliveryDate,
-          parcelSnapshot: q.parcelSnapshot, isMock: !!q.mock,
-        }
-      }
+      // Note: shippingSnapshot already loaded above before Session creation.
       const order = {
         id: orderId, code: orderCode, method: 'stripe',
         items, contact, delivery: delivery || null,
@@ -403,6 +487,11 @@ async function handleRoute(request, { params }) {
         coupon: resolvedCoupon ? { code: resolvedCoupon.code, discountPct: resolvedCoupon.discountPct, discount } : null,
         totals: { subtotal:+subtotal.toFixed(2), discount, shipping:+shipping.toFixed(2), total },
         stripeSessionId: session.id,
+        stripeCustomerId: stripeCustomerId || null,
+        // Phase 8 · Stripe Tax — final tax values are stored by the webhook /
+        // /checkout/stripe/verify handler after Stripe confirms payment.
+        automaticTaxEnabled: true,
+        tax: null,
         status: 'pending_payment',
         // Phase 5A shipping fields (Phase 5B will add tracking + label URL)
         deliveryMethod: delivery?.pickup ? 'local_pickup' : (shipping > 0 ? 'shipping' : 'none'),
@@ -437,21 +526,288 @@ async function handleRoute(request, { params }) {
       const sid = url.searchParams.get('session_id')
       if (!sid) return handleCORS(NextResponse.json({ error: 'Missing session_id' }, { status: 400 }))
       try {
-        const session = await stripe.checkout.sessions.retrieve(sid)
+        const session = await stripe.checkout.sessions.retrieve(sid, {
+          expand: ['total_details.breakdown.taxes', 'total_details.breakdown.discounts', 'line_items.data.discounts', 'customer_details.tax_exempt', 'shipping_cost.shipping_rate'],
+        })
         const order = await db.collection('orders').findOne({ stripeSessionId: sid })
         if (order && session.payment_status === 'paid' && order.status !== 'paid') {
-          await db.collection('orders').updateOne({ id: order.id }, { $set: { status: 'paid', paidAt: new Date().toISOString(), stripePaymentIntent: session.payment_intent } })
+          // Phase 8: Persist Stripe Tax data on the order. Cents everywhere.
+          const td = session.total_details || {}
+          const taxSnapshot = {
+            automaticTaxEnabled: session.automatic_tax?.enabled ?? true,
+            taxStatus: session.automatic_tax?.status || null,
+            amountSubtotalCents: session.amount_subtotal || 0,
+            amountShippingCents: session.shipping_cost?.amount_total || (session.total_details?.amount_shipping || 0),
+            amountDiscountCents: td.amount_discount || 0,
+            amountTaxCents: session.total_details?.amount_tax || 0,
+            amountTotalCents: session.amount_total || 0,
+            currency: session.currency || 'usd',
+            customerTaxLocation: session.customer_details?.address ? {
+              country: session.customer_details.address.country,
+              state: session.customer_details.address.state,
+              city: session.customer_details.address.city,
+              postal_code: session.customer_details.address.postal_code,
+            } : null,
+            taxBreakdown: (td.breakdown?.taxes || []).map(t => ({
+              amount: t.amount,
+              rate: t.rate?.percentage || null,
+              displayName: t.rate?.display_name || null,
+              taxType: t.taxability_reason || null,
+              jurisdiction: t.rate?.jurisdiction || null,
+              inclusive: t.rate?.inclusive || false,
+            })),
+            paidAt: new Date().toISOString(),
+          }
+          const patch = {
+            status: 'paid',
+            paidAt: taxSnapshot.paidAt,
+            stripePaymentIntent: session.payment_intent,
+            tax: taxSnapshot,
+            'totals.subtotal': +(taxSnapshot.amountSubtotalCents / 100).toFixed(2),
+            'totals.shipping': +(taxSnapshot.amountShippingCents / 100).toFixed(2),
+            'totals.discount': +(taxSnapshot.amountDiscountCents / 100).toFixed(2),
+            'totals.tax': +(taxSnapshot.amountTaxCents / 100).toFixed(2),
+            'totals.total': +(taxSnapshot.amountTotalCents / 100).toFixed(2),
+          }
+          await db.collection('orders').updateOne({ id: order.id }, { $set: patch })
           // Phase 5B — decrement variant inventory (idempotent per order id)
           decrementInventoryForOrder({ ...order, status: 'paid' }).catch(() => {})
           // Send branded confirmation email now that Stripe has confirmed payment.
-          sendOrderConfirmationEmail({ order: { ...order, status: 'paid' }, paidNow: true }).catch(() => {})
+          sendOrderConfirmationEmail({ order: { ...order, status: 'paid', tax: taxSnapshot, totals: { ...(order.totals||{}), tax: +(taxSnapshot.amountTaxCents/100).toFixed(2), total: +(taxSnapshot.amountTotalCents/100).toFixed(2), shipping: +(taxSnapshot.amountShippingCents/100).toFixed(2), subtotal: +(taxSnapshot.amountSubtotalCents/100).toFixed(2), discount: +(taxSnapshot.amountDiscountCents/100).toFixed(2) } }, paidNow: true }).catch(() => {})
           // Fire the post-payment review request (idempotent per order).
           triggerReviewRequest({ ...order, status: 'paid' }).catch(() => {})
         }
-        return handleCORS(NextResponse.json({ orderCode: order?.code, total: order?.totals?.total, paid: session.payment_status === 'paid' }))
+        const refreshed = await db.collection('orders').findOne({ stripeSessionId: sid })
+        return handleCORS(NextResponse.json({ orderCode: refreshed?.code, total: refreshed?.totals?.total, tax: refreshed?.totals?.tax || 0, shipping: refreshed?.totals?.shipping || 0, subtotal: refreshed?.totals?.subtotal || 0, paid: session.payment_status === 'paid' }))
       } catch (err) {
         return handleCORS(NextResponse.json({ error: 'Session retrieval failed', detail: err?.message }, { status: 400 }))
       }
+    }
+
+    // ----- Phase 8 · Stripe Webhook (source of truth for tax + payment) -----
+    // Endpoint: {NEXT_PUBLIC_BASE_URL}/api/webhooks/stripe
+    // Add STRIPE_WEBHOOK_SECRET to env vars and register the endpoint in Stripe Dashboard.
+    if (route === '/webhooks/stripe' && method === 'POST') {
+      if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 503 }))
+      const raw = await request.text()
+      const sig = request.headers.get('stripe-signature') || ''
+      const secret = process.env.STRIPE_WEBHOOK_SECRET || ''
+      let event
+      if (secret) {
+        try {
+          event = stripe.webhooks.constructEvent(raw, sig, secret)
+        } catch (e) {
+          return handleCORS(NextResponse.json({ error: 'Invalid webhook signature', detail: e?.message }, { status: 401 }))
+        }
+      } else {
+        // If not configured, accept unsigned payloads for dev-only best-effort.
+        try { event = JSON.parse(raw) } catch { return handleCORS(NextResponse.json({ error: 'Bad JSON' }, { status: 400 })) }
+      }
+      const eventId = event?.id || uuidv4()
+      const seen = await db.collection('webhook_events').findOne({ id: eventId })
+      if (seen) return handleCORS(NextResponse.json({ ok: true, duplicate: true }))
+      await db.collection('webhook_events').insertOne({ id: eventId, source: 'stripe', event: event?.type || null, receivedAt: new Date().toISOString() })
+
+      if (event?.type === 'checkout.session.completed' || event?.type === 'checkout.session.async_payment_succeeded') {
+        const sessionId = event.data?.object?.id
+        if (sessionId) {
+          try {
+            const session = await stripe.checkout.sessions.retrieve(sessionId, {
+              expand: ['total_details.breakdown.taxes', 'total_details.breakdown.discounts', 'line_items.data.discounts', 'shipping_cost.shipping_rate'],
+            })
+            const order = await db.collection('orders').findOne({ stripeSessionId: sessionId })
+            if (order && session.payment_status === 'paid' && order.status !== 'paid') {
+              const td = session.total_details || {}
+              const taxSnapshot = {
+                automaticTaxEnabled: session.automatic_tax?.enabled ?? true,
+                taxStatus: session.automatic_tax?.status || null,
+                amountSubtotalCents: session.amount_subtotal || 0,
+                amountShippingCents: session.shipping_cost?.amount_total || (td.amount_shipping || 0),
+                amountDiscountCents: td.amount_discount || 0,
+                amountTaxCents: td.amount_tax || 0,
+                amountTotalCents: session.amount_total || 0,
+                currency: session.currency || 'usd',
+                customerTaxLocation: session.customer_details?.address ? {
+                  country: session.customer_details.address.country,
+                  state: session.customer_details.address.state,
+                  city: session.customer_details.address.city,
+                  postal_code: session.customer_details.address.postal_code,
+                } : null,
+                taxBreakdown: (td.breakdown?.taxes || []).map(t => ({
+                  amount: t.amount,
+                  rate: t.rate?.percentage || null,
+                  displayName: t.rate?.display_name || null,
+                  taxType: t.taxability_reason || null,
+                  jurisdiction: t.rate?.jurisdiction || null,
+                  inclusive: t.rate?.inclusive || false,
+                })),
+                paidAt: new Date().toISOString(),
+              }
+              await db.collection('orders').updateOne({ id: order.id }, { $set: {
+                status: 'paid',
+                paidAt: taxSnapshot.paidAt,
+                stripePaymentIntent: session.payment_intent,
+                tax: taxSnapshot,
+                'totals.subtotal': +(taxSnapshot.amountSubtotalCents / 100).toFixed(2),
+                'totals.shipping': +(taxSnapshot.amountShippingCents / 100).toFixed(2),
+                'totals.discount': +(taxSnapshot.amountDiscountCents / 100).toFixed(2),
+                'totals.tax': +(taxSnapshot.amountTaxCents / 100).toFixed(2),
+                'totals.total': +(taxSnapshot.amountTotalCents / 100).toFixed(2),
+              }})
+              decrementInventoryForOrder({ ...order, status: 'paid' }).catch(() => {})
+              sendOrderConfirmationEmail({ order: { ...order, status: 'paid', tax: taxSnapshot, totals: { subtotal: +(taxSnapshot.amountSubtotalCents/100).toFixed(2), discount: +(taxSnapshot.amountDiscountCents/100).toFixed(2), shipping: +(taxSnapshot.amountShippingCents/100).toFixed(2), tax: +(taxSnapshot.amountTaxCents/100).toFixed(2), total: +(taxSnapshot.amountTotalCents/100).toFixed(2) } }, paidNow: true }).catch(() => {})
+              triggerReviewRequest({ ...order, status: 'paid' }).catch(() => {})
+            }
+          } catch (e) { console.error('stripe webhook session retrieve error:', e?.message) }
+        }
+      }
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // ----- Phase 8 · Tax preview -----
+    // Called from the checkout page whenever the customer's address or cart changes.
+    // Returns server-computed tax + total (never trusts the client).
+    if (route === '/tax/preview' && method === 'POST') {
+      if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 503 }))
+      const body = await request.json().catch(() => ({}))
+      const items = Array.isArray(body.items) ? body.items : []
+      const address = normalizeAddress(body.address || body.shippingAddress)
+      const pickup = !!body.pickup
+      const couponCode = body.couponCode || null
+      const shippingQuoteId = body.shippingQuoteId || null
+      if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
+      if (!address) return handleCORS(NextResponse.json({ ok: false, ready: false, reason: 'Enter your complete address to calculate tax.' }))
+
+      // Rebuild trusted subtotal + tax line items (mirrors /checkout/stripe logic).
+      const pricingCfg = await getPricingConfig(db).catch(() => null)
+      let subtotal = 0
+      let shippingCents = 0
+      const taxLineRefs = []
+      for (const it of items) {
+        if (it.type === 'shop') {
+          const r = await computeShopItemForCheckout(db, it)
+          if (r.error) return handleCORS(NextResponse.json({ error: r.error, code: r.code }, { status: 400 }))
+          subtotal += r.subtotal
+          const taxCode = resolveProductTaxCode({ type: 'shop', stripeTaxCode: r.product?.stripeTaxCode })
+          taxLineRefs.push({ reference: `shop:${r.product.id}:${it.colorId || ''}:${it.size || ''}:${taxLineRefs.length}`, amountCents: Math.round(r.unitAmountCents * r.quantity), quantity: r.quantity, tax_code: taxCode })
+          continue
+        }
+        if (it.productId === 'transfer' && it.transferMode === 'individual') {
+          const p = priceTransfer(it.transferSizeId, it.quantity)
+          if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
+          subtotal += p.total
+          const unit = Math.round((p.total / it.quantity) * 100)
+          taxLineRefs.push({ reference: `transfer:${it.transferSizeId}:${taxLineRefs.length}`, amountCents: unit * it.quantity, quantity: it.quantity, tax_code: resolveProductTaxCode({ type: 'transfer' }) })
+          continue
+        }
+        if (it.productId === 'transfer-gang' && it.transferMode === 'gang') {
+          const p = priceGangSheet(it.transferSizeId)
+          if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
+          subtotal += p.total
+          const unit = Math.round(p.total * 100)
+          taxLineRefs.push({ reference: `gangsheet:${it.transferSizeId}:${taxLineRefs.length}`, amountCents: unit, quantity: 1, tax_code: resolveProductTaxCode({ type: 'transfer-gang' }) })
+          continue
+        }
+        const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, designCount: it.designCount, locations: it.locations || 1, rush: it.rush, pickup: it.pickup, config: pricingCfg })
+        if (q.error) return handleCORS(NextResponse.json({ error: q.error }, { status: 400 }))
+        subtotal += q.subtotal
+        const unit = Math.round(q.unitPrice * 100)
+        taxLineRefs.push({ reference: `custom:${it.productId}:${it.colorId || ''}:${it.size || ''}:${taxLineRefs.length}`, amountCents: unit * it.quantity, quantity: it.quantity, tax_code: resolveProductTaxCode({ type: it.productId }) })
+      }
+      // Coupon discount
+      let discount = 0
+      let resolvedCoupon = null
+      if (couponCode) {
+        resolvedCoupon = await resolveCoupon(couponCode, subtotal)
+        if (resolvedCoupon) discount = resolvedCoupon.discount || 0
+      }
+      // Apply discount proportionally across taxable line items (mirrors Stripe's own logic).
+      if (discount > 0 && subtotal > 0) {
+        const discountRatio = discount / subtotal
+        for (const l of taxLineRefs) l.amountCents = Math.round(l.amountCents * (1 - discountRatio))
+      }
+      // Shipping
+      if (!pickup && shippingQuoteId) {
+        const q = await db.collection('shipping_quotes').findOne({ id: String(shippingQuoteId) })
+        if (q && new Date(q.expiresAt).getTime() >= Date.now()) shippingCents = Math.round((Number(q.customerAmount) || 0) * 100)
+      }
+      try {
+        const taxRes = await calculateStripeTax({
+          stripe,
+          taxLineItems: taxLineRefs.map(l => ({ amount: l.amountCents, reference: l.reference, tax_code: l.tax_code, quantity: l.quantity, tax_behavior: 'exclusive' })),
+          shippingCents,
+          address,
+        })
+        return handleCORS(NextResponse.json({
+          ok: true, ready: true,
+          currency: taxRes.currency,
+          subtotal: +(taxRes.subtotal / 100).toFixed(2),
+          discount: +(discount).toFixed(2),
+          shipping: +(taxRes.shipping / 100).toFixed(2),
+          tax: +(taxRes.tax / 100).toFixed(2),
+          total: +(taxRes.total / 100).toFixed(2),
+          calculationId: taxRes.calculationId,
+          location: taxRes.location,
+          breakdown: taxRes.breakdown,
+        }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ ok: false, ready: false, reason: 'We couldn\'t calculate tax right now. ' + String(e?.message || '').slice(0, 200) }))
+      }
+    }
+
+    // ----- Phase 8 · Stripe Tax status (admin) -----
+    if (route === '/admin/tax/status' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      if (!stripe) return handleCORS(NextResponse.json({ enabled: false, error: 'Stripe not configured' }))
+      const regs = await listTaxRegistrations(stripe)
+      const mode = String(process.env.STRIPE_SECRET_KEY || '').startsWith('sk_live_') ? 'live' : 'test'
+      return handleCORS(NextResponse.json({
+        enabled: true,
+        mode,
+        registrations: regs,
+        checkedAt: new Date().toISOString(),
+      }))
+    }
+
+    // ----- Phase 8 · Tax reporting (admin) -----
+    if (route === '/admin/tax/report' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const url = new URL(request.url)
+      const from = url.searchParams.get('from')
+      const to = url.searchParams.get('to')
+      const q = { status: 'paid' }
+      if (from) q.paidAt = { ...(q.paidAt || {}), $gte: from }
+      if (to)   q.paidAt = { ...(q.paidAt || {}), $lte: to }
+      const paid = await db.collection('orders').find(q).sort({ paidAt: 1 }).limit(5000).toArray()
+      let gross = 0, taxable = 0, nonTaxable = 0, taxCollected = 0, refundedTax = 0, orders = 0
+      const byState = {}
+      for (const o of paid) {
+        orders++
+        const total = Number(o.totals?.total) || 0
+        const tax = Number(o.totals?.tax || o.tax?.amountTaxCents / 100) || 0
+        const subtotal = Number(o.totals?.subtotal) || 0
+        gross += total
+        taxCollected += tax
+        if (tax > 0) taxable += subtotal; else nonTaxable += subtotal
+        refundedTax += Number(o.refundedTax) || 0
+        const st = o.tax?.customerTaxLocation?.state || o.shippingAddressSnapshot?.state || 'Unknown'
+        byState[st] = byState[st] || { orders: 0, taxable: 0, tax: 0, gross: 0 }
+        byState[st].orders++
+        byState[st].taxable += (tax > 0 ? subtotal : 0)
+        byState[st].tax += tax
+        byState[st].gross += total
+      }
+      const rows = Object.entries(byState).map(([st, v]) => ({ state: st, orders: v.orders, taxableSales: +v.taxable.toFixed(2), taxCollected: +v.tax.toFixed(2), grossSales: +v.gross.toFixed(2) })).sort((a,b) => b.taxCollected - a.taxCollected)
+      const csv = ['State,Orders,Taxable Sales,Tax Collected,Gross Sales', ...rows.map(r => `${r.state},${r.orders},${r.taxableSales.toFixed(2)},${r.taxCollected.toFixed(2)},${r.grossSales.toFixed(2)}`)].join('\n')
+      return handleCORS(NextResponse.json({
+        ok: true, range: { from: from || null, to: to || null },
+        totals: {
+          orders, grossSales: +gross.toFixed(2), taxableSales: +taxable.toFixed(2),
+          nonTaxableSales: +nonTaxable.toFixed(2), taxCollected: +taxCollected.toFixed(2),
+          refundedTax: +refundedTax.toFixed(2), netTax: +(taxCollected - refundedTax).toFixed(2),
+        },
+        byState: rows, csv,
+      }))
     }
 
     // ----- Manual payment (Venmo / Zelle / Cash App) -----
@@ -463,6 +819,7 @@ async function handleRoute(request, { params }) {
       if (!confirmationCode || !String(confirmationCode).trim()) return handleCORS(NextResponse.json({ error: 'Confirmation code required' }, { status: 400 }))
 
       let subtotal = 0, shipping = 0
+      const taxLineRefs = []
       // Load fresh pricing config so the backend NEVER trusts client-side unit prices.
       const pricingCfg = await getPricingConfig(db).catch(() => null)
       for (const it of items) {
@@ -480,17 +837,25 @@ async function handleRoute(request, { params }) {
           it.slug       = r.product.slug
           it.unitPrice  = r.unitPrice
           subtotal += r.subtotal
+          const taxCode = resolveProductTaxCode({ type: 'shop', stripeTaxCode: r.product?.stripeTaxCode })
+          taxLineRefs.push({ reference: `shop:${r.product.id}:${taxLineRefs.length}`, amountCents: Math.round(r.unitAmountCents * r.quantity), quantity: r.quantity, tax_code: taxCode })
           continue
         }
         if (it.productId === 'transfer' && it.transferMode === 'individual') {
           const p = priceTransfer(it.transferSizeId, it.quantity)
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
-          subtotal += p.total; continue
+          subtotal += p.total
+          const unit = Math.round((p.total / it.quantity) * 100)
+          taxLineRefs.push({ reference: `transfer:${taxLineRefs.length}`, amountCents: unit * it.quantity, quantity: it.quantity, tax_code: resolveProductTaxCode({ type: 'transfer' }) })
+          continue
         }
         if (it.productId === 'transfer-gang' && it.transferMode === 'gang') {
           const p = priceGangSheet(it.transferSizeId)
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
-          subtotal += p.total; continue
+          subtotal += p.total
+          const unit = Math.round(p.total * 100)
+          taxLineRefs.push({ reference: `gangsheet:${taxLineRefs.length}`, amountCents: unit, quantity: 1, tax_code: resolveProductTaxCode({ type: 'transfer-gang' }) })
+          continue
         }
         const q = calcQuote({ productId: it.productId, quantity: it.quantity, printSizeId: it.printSize, designCount: it.designCount, locations: it.locations || 1, rush: it.rush, pickup: it.pickup, config: pricingCfg })
         it.priceBreakdown = {
@@ -500,33 +865,116 @@ async function handleRoute(request, { params }) {
         }
         subtotal += q.subtotal
         if (!it.pickup) shipping += q.shipping
+        const unit = Math.round(q.unitPrice * 100)
+        taxLineRefs.push({ reference: `custom:${taxLineRefs.length}`, amountCents: unit * it.quantity, quantity: it.quantity, tax_code: resolveProductTaxCode({ type: it.productId }) })
       }
-      // If the checkout page provided a state-based shipping cost, prefer it.
-      if (delivery?.needsShipping && typeof delivery.shippingCost === 'number' && delivery.shippingCost >= 0) {
+      // Phase 7 Shippo: validate the server-recorded quote (mirrors /checkout/stripe).
+      if (delivery?.shippingQuoteId && !delivery?.pickup) {
+        const q = await db.collection('shipping_quotes').findOne({ id: String(delivery.shippingQuoteId) })
+        if (!q)                                            return handleCORS(NextResponse.json({ error: 'Shipping quote not found. Please recalculate shipping.' }, { status: 409 }))
+        if (new Date(q.expiresAt).getTime() < Date.now())  return handleCORS(NextResponse.json({ error: 'Shipping rate expired. Please recalculate shipping.' }, { status: 410 }))
+        const fp = orderFingerprint(items || [], normalizeAddress(delivery.shippingAddress))
+        if (fp !== q.fingerprint)                          return handleCORS(NextResponse.json({ error: 'Cart or address changed. Please recalculate shipping.' }, { status: 409 }))
+        shipping = Number(q.customerAmount) || 0
+      } else if (delivery?.needsShipping && typeof delivery.shippingCost === 'number' && delivery.shippingCost >= 0) {
         shipping = delivery.shippingCost
       }
 
       const resolvedCoupon = couponCode ? await resolveCoupon(couponCode, subtotal) : null
       const discount = resolvedCoupon?.discount || 0
-      const total = +(subtotal - discount + shipping).toFixed(2)
+
+      // Phase 8: Run Stripe Tax Calculation server-side so manual payments cannot bypass sales tax.
+      let taxSnapshot = null
+      let taxCents = 0
+      const addressForTax = normalizeAddress(delivery?.shippingAddress)
+      if (stripe && addressForTax) {
+        try {
+          // Apply discount proportionally so tax base matches Stripe Checkout behavior.
+          const adjRefs = taxLineRefs.map(l => ({ ...l }))
+          if (discount > 0 && subtotal > 0) {
+            const r = discount / subtotal
+            for (const l of adjRefs) l.amountCents = Math.round(l.amountCents * (1 - r))
+          }
+          const taxRes = await calculateStripeTax({
+            stripe,
+            taxLineItems: adjRefs.map(l => ({ amount: l.amountCents, reference: l.reference, tax_code: l.tax_code, quantity: l.quantity, tax_behavior: 'exclusive' })),
+            shippingCents: Math.round(shipping * 100),
+            address: addressForTax,
+          })
+          taxCents = taxRes.tax
+          taxSnapshot = {
+            automaticTaxEnabled: true, taxStatus: 'complete',
+            amountSubtotalCents: taxRes.subtotal,
+            amountShippingCents: taxRes.shipping,
+            amountDiscountCents: Math.round(discount * 100),
+            amountTaxCents: taxRes.tax,
+            amountTotalCents: taxRes.total,
+            currency: taxRes.currency,
+            customerTaxLocation: taxRes.location,
+            taxBreakdown: (taxRes.breakdown || []).flatMap(b => (b.taxBreakdown || []).map(t => ({
+              amount: t.amount,
+              rate: t.tax_rate_details?.percentage_decimal || null,
+              displayName: t.tax_rate_details?.display_name || null,
+              jurisdiction: t.jurisdiction || null,
+              inclusive: !!t.inclusive,
+            }))),
+            calculationId: taxRes.calculationId,
+          }
+        } catch (e) {
+          return handleCORS(NextResponse.json({ error: 'Tax could not be calculated. Please review your shipping address.', detail: String(e?.message || '').slice(0, 200) }, { status: 502 }))
+        }
+      }
+
+      const total = +(subtotal - discount + shipping + (taxCents / 100)).toFixed(2)
 
       const orderCode = genOrderCode()
       const orderId = uuidv4()
+      // Snapshot the Shippo quote too, so admin can create label later.
+      let shippingSnapshot = null
+      if (delivery?.shippingQuoteId && !delivery?.pickup) {
+        const q = await db.collection('shipping_quotes').findOne({ id: String(delivery.shippingQuoteId) })
+        if (q) shippingSnapshot = {
+          quoteId: q.id, rateId: q.rateId, shipmentId: q.shipmentId,
+          carrier: q.carrier, service: q.service,
+          customerAmount: q.customerAmount, actualCost: q.rawAmount, subsidy: q.subsidy,
+          deliveryDays: q.deliveryDays, deliveryDate: q.deliveryDate,
+          parcelSnapshot: q.parcelSnapshot, isMock: !!q.mock,
+        }
+      }
       const doc = {
         id: orderId, code: orderCode, method: pm,
         items, contact, delivery, confirmationCode: String(confirmationCode).trim(),
         customerId: getCustomer()?.cid || null,
         customerEmail: (getCustomer()?.email || contact.email || '').toLowerCase() || null,
         coupon: resolvedCoupon ? { code: resolvedCoupon.code, discountPct: resolvedCoupon.discountPct, discount } : null,
-        totals: { subtotal:+subtotal.toFixed(2), discount, shipping:+shipping.toFixed(2), total },
+        totals: {
+          subtotal: +subtotal.toFixed(2), discount, shipping: +shipping.toFixed(2),
+          tax: +(taxCents / 100).toFixed(2), total,
+        },
+        automaticTaxEnabled: !!taxSnapshot,
+        tax: taxSnapshot,
+        deliveryMethod: delivery?.pickup ? 'local_pickup' : (shipping > 0 ? 'shipping' : 'none'),
+        shippingAddressSnapshot: delivery?.shippingAddress || null,
+        shippingCarrier: shippingSnapshot?.carrier || null,
+        shippingService: shippingSnapshot?.service || null,
+        shippingAmount: shippingSnapshot?.customerAmount ?? +shipping.toFixed(2),
+        shippingCurrency: 'USD',
+        shippingEstimateDays: shippingSnapshot?.deliveryDays || null,
+        shippoShipmentId: shippingSnapshot?.shipmentId || null,
+        shippoRateId: shippingSnapshot?.rateId || null,
+        parcelSnapshot: shippingSnapshot?.parcelSnapshot || null,
+        shippingQuoteSnapshot: shippingSnapshot,
         status: 'pending_verification',
         createdAt: new Date().toISOString(),
       }
       await db.collection('orders').insertOne(doc)
+      if (shippingSnapshot?.quoteId) {
+        await db.collection('shipping_quotes').updateOne({ id: shippingSnapshot.quoteId }, { $set: { used: true, usedByOrderId: orderId, usedAt: new Date().toISOString() } })
+      }
       if (resolvedCoupon) await consumeCoupon(resolvedCoupon, orderId)
       // Fire-and-forget confirmation email so a failing SMTP doesn't block checkout.
       sendOrderConfirmationEmail({ order: doc, paidNow: false }).catch(() => {})
-      return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total, discount }))
+      return handleCORS(NextResponse.json({ orderCode, status: doc.status, total: doc.totals.total, tax: doc.totals.tax, discount }))
     }
 
     // ----- Customer Auth (Email/Password) -----

@@ -470,8 +470,26 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
 
                 <div className="nz-glass rounded-xl p-4 text-sm">
                   <div className="flex justify-between text-white/70"><span>Subtotal</span><span>${(open.totals?.subtotal||0).toFixed(2)}</span></div>
+                  {(open.totals?.discount || 0) > 0 && (
+                    <div className="flex justify-between text-teal-300"><span>Discount{open.coupon ? ` (${open.coupon.code})` : ''}</span><span>−${(open.totals.discount).toFixed(2)}</span></div>
+                  )}
                   <div className="flex justify-between text-white/70"><span>Shipping</span><span>${(open.totals?.shipping||0).toFixed(2)}</span></div>
+                  {(open.totals?.tax || 0) > 0 && (
+                    <div className="flex justify-between text-white/70"><span>Sales Tax</span><span>${(open.totals.tax).toFixed(2)}</span></div>
+                  )}
                   <div className="flex justify-between text-lg font-semibold mt-1 pt-2 border-t border-white/10"><span>Total</span><span className="nz-orange-text">${(open.totals?.total||0).toFixed(2)}</span></div>
+                  {open.tax && (
+                    <div className="mt-3 pt-3 border-t border-white/10 text-[11px] text-white/50 space-y-0.5">
+                      <div className="flex justify-between"><span>Tax status</span><span className="text-white/70 font-mono">{open.tax.taxStatus || '—'}</span></div>
+                      {open.tax.customerTaxLocation && (
+                        <div className="flex justify-between"><span>Tax location</span><span className="text-white/70">{open.tax.customerTaxLocation.city}, {open.tax.customerTaxLocation.state} {open.tax.customerTaxLocation.postal_code}</span></div>
+                      )}
+                      {(open.tax.taxBreakdown || []).slice(0,4).map((b, i) => (
+                        <div key={i} className="flex justify-between"><span>{b.displayName || b.jurisdiction || 'Tax'}{b.rate ? ` (${(Number(b.rate)*100).toFixed(2)}%)` : ''}</span><span className="text-white/70">${((b.amount||0)/100).toFixed(2)}</span></div>
+                      ))}
+                      {open.tax.calculationId && <div className="text-[9px] text-white/30 mt-1 font-mono truncate">Calc: {open.tax.calculationId}</div>}
+                    </div>
+                  )}
                 </div>
               </div>
             </motion.div>

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Phase 7 Shippo Migration + Checkout Repair — Backend Testing
-Tests ONLY the shipping/checkout flow changes. Prior tests are already logged.
+Phase 8 Stripe Tax Integration Testing
+Tests tax preview, checkout with tax, manual checkout with tax, webhooks, and admin endpoints
 """
 
 import requests
@@ -9,970 +9,1086 @@ import json
 import time
 from datetime import datetime
 
-BASE_URL = "http://localhost:3000"
+BASE_URL = "http://localhost:3000/api"
+SHOP_PRODUCT_ID = "182b38d6-3522-441d-ac6a-7a32b1140d73"
 
-def log(msg):
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
+# Test addresses
+MO_ADDRESS = {
+    "street1": "4017 Fawn Cir",
+    "city": "Saint Louis",
+    "state": "MO",
+    "zip": "63125",
+    "country": "US"
+}
 
-def test_shipping_status():
-    """Test 1: GET /api/shipping/status"""
-    log("=" * 80)
-    log("TEST 1: Shipping Status")
-    log("=" * 80)
-    
-    try:
-        r = requests.get(f"{BASE_URL}/api/shipping/status", timeout=10)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 200:
-            log(f"❌ FAILED: Expected 200, got {r.status_code}")
-            return False
-        
-        data = r.json()
-        log(f"Response: {json.dumps(data, indent=2)}")
-        
-        # Check required fields
-        required = ['provider', 'configured', 'mode', 'mockAllowed', 'webhookSecretConfigured', 'senderConfigured']
-        for field in required:
-            if field not in data:
-                log(f"❌ FAILED: Missing field '{field}'")
-                return False
-        
-        # Verify expected values
-        if data['provider'] != 'shippo':
-            log(f"❌ FAILED: Expected provider='shippo', got '{data['provider']}'")
-            return False
-        
-        if data['configured'] != True:
-            log(f"❌ FAILED: Expected configured=true, got {data['configured']}")
-            return False
-        
-        if data['mode'] != 'test':
-            log(f"❌ FAILED: Expected mode='test', got '{data['mode']}'")
-            return False
-        
-        if data['mockAllowed'] != False:
-            log(f"❌ FAILED: Expected mockAllowed=false, got {data['mockAllowed']}")
-            return False
-        
-        log("✅ PASSED: Shipping status endpoint working correctly")
-        return True
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        return False
+NY_ADDRESS = {
+    "street1": "350 5th Ave",
+    "city": "New York",
+    "state": "NY",
+    "zip": "10118",
+    "country": "US"
+}
 
-def test_address_verification():
-    """Test 2: POST /api/shipping/verify-address"""
-    log("\n" + "=" * 80)
-    log("TEST 2: Address Verification (Shippo LIVE)")
-    log("=" * 80)
-    
-    # Test 2a: Valid address
-    log("\n--- Test 2a: Valid address ---")
-    try:
-        payload = {
-            "name": "Lucas",
-            "street1": "4017 Fawn Cir",
-            "city": "Saint Louis",
-            "state": "MO",
-            "zip": "63125",
-            "country": "US"
-        }
-        r = requests.post(f"{BASE_URL}/api/shipping/verify-address", json=payload, timeout=15)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 200:
-            log(f"❌ FAILED: Expected 200, got {r.status_code}")
-            log(f"Response: {r.text}")
-            return False
-        
-        data = r.json()
-        log(f"Response: {json.dumps(data, indent=2)}")
-        
-        if not data.get('ok'):
-            log(f"❌ FAILED: Expected ok=true")
-            return False
-        
-        if not data.get('verified'):
-            log(f"⚠️  WARNING: Address not verified (expected for test mode)")
-        
-        if 'suggested' not in data:
-            log(f"❌ FAILED: Missing 'suggested' field")
-            return False
-        
-        # Check if ZIP was enhanced (63125 → 63125-1322)
-        suggested_zip = data['suggested'].get('zip', '')
-        log(f"Suggested ZIP: {suggested_zip}")
-        
-        if 'shippoAddressId' not in data:
-            log(f"❌ FAILED: Missing 'shippoAddressId' field")
-            return False
-        
-        log("✅ PASSED: Valid address verification working")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        return False
-    
-    # Test 2b: Missing fields
-    log("\n--- Test 2b: Missing required fields ---")
-    try:
-        payload = {"name": "Test"}
-        r = requests.post(f"{BASE_URL}/api/shipping/verify-address", json=payload, timeout=10)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 400:
-            log(f"❌ FAILED: Expected 400 for missing fields, got {r.status_code}")
-            return False
-        
-        log("✅ PASSED: Missing fields validation working")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        return False
-    
-    # Test 2c: Bad street address
-    log("\n--- Test 2c: Invalid street address ---")
-    try:
-        payload = {
-            "name": "Test",
-            "street1": "123 Fake Street That Does Not Exist",
-            "city": "Nowhere",
-            "state": "MO",
-            "zip": "00000",
-            "country": "US"
-        }
-        r = requests.post(f"{BASE_URL}/api/shipping/verify-address", json=payload, timeout=15)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 422:
-            log(f"⚠️  WARNING: Expected 422 for bad address, got {r.status_code}")
-            # This might still pass if Shippo accepts it
-        
-        log("✅ PASSED: Bad address handling working")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        return False
-    
-    return True
+def print_test(name):
+    print(f"\n{'='*80}")
+    print(f"TEST: {name}")
+    print('='*80)
 
-def test_live_shipping_rates():
-    """Test 3: POST /api/shipping/rates with shop product"""
-    log("\n" + "=" * 80)
-    log("TEST 3: Live Shipping Rates for Shop Product")
-    log("=" * 80)
+def print_result(success, message):
+    status = "✅ PASS" if success else "❌ FAIL"
+    print(f"{status}: {message}")
+
+def print_json(data, title="Response"):
+    print(f"\n{title}:")
+    print(json.dumps(data, indent=2))
+
+# Admin login helper
+def admin_login():
+    """Login as admin and return cookie"""
+    resp = requests.post(f"{BASE_URL}/admin/login", json={
+        "username": "nomadzgear",
+        "password": "Miray2026!"
+    })
+    if resp.status_code == 200:
+        return resp.cookies
+    return None
+
+# Test 1: Tax Preview - Happy Path (MO address)
+def test_tax_preview_happy_path():
+    print_test("1. Tax Preview - Happy Path (MO address)")
     
-    try:
-        payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "size": "M",
-                "quantity": 1,
-                "quote": {
-                    "subtotal": 25,
-                    "unitPrice": 25
-                }
-            }],
-            "address": {
-                "name": "Lucas",
-                "street1": "4017 Fawn Cir",
-                "city": "Saint Louis",
-                "state": "MO",
-                "zip": "63125",
-                "country": "US"
+    payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1,
+            "quote": {
+                "subtotal": 25,
+                "unitPrice": 25
             }
-        }
+        }],
+        "address": MO_ADDRESS
+    }
+    
+    resp = requests.post(f"{BASE_URL}/tax/preview", json=payload)
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
         
-        r = requests.post(f"{BASE_URL}/api/shipping/rates", json=payload, timeout=20)
-        log(f"Status: {r.status_code}")
+        # Verify required fields
+        checks = [
+            (data.get('ok') == True, "ok is true"),
+            (data.get('ready') == True, "ready is true"),
+            (data.get('currency') == 'usd', "currency is usd"),
+            (data.get('subtotal') == 25, f"subtotal is 25 (got {data.get('subtotal')})"),
+            (data.get('discount') == 0, f"discount is 0 (got {data.get('discount')})"),
+            (data.get('shipping') == 0, f"shipping is 0 (got {data.get('shipping')})"),
+            ('tax' in data, "tax field present"),
+            (data.get('tax') >= 0, f"tax is >= 0 (got {data.get('tax')})"),
+            ('total' in data, "total field present"),
+            ('calculationId' in data, "calculationId present"),
+            (str(data.get('calculationId', '')).startswith('taxcalc_'), f"calculationId starts with taxcalc_ (got {data.get('calculationId')})"),
+            ('location' in data, "location present"),
+            (data.get('location', {}).get('country') == 'US', "location.country is US"),
+            (data.get('location', {}).get('state') == 'MO', "location.state is MO"),
+            ('breakdown' in data, "breakdown present"),
+        ]
         
-        if r.status_code != 200:
-            log(f"❌ FAILED: Expected 200, got {r.status_code}")
-            log(f"Response: {r.text}")
-            return False
+        for check, msg in checks:
+            print_result(check, msg)
         
-        data = r.json()
-        log(f"Response: {json.dumps(data, indent=2)}")
+        print(f"\n📊 Tax Amount: ${data.get('tax', 0)}")
+        print(f"📊 Total: ${data.get('total', 0)}")
+        print(f"📊 Calculation ID: {data.get('calculationId')}")
         
-        # Check required fields
-        if not data.get('ok'):
-            log(f"❌ FAILED: Expected ok=true")
-            return False
-        
-        if data.get('mock') != False:
-            log(f"❌ CRITICAL FAILED: Expected mock=false, got {data.get('mock')}")
-            return False
-        
-        if data.get('mode') != 'test':
-            log(f"❌ FAILED: Expected mode='test', got '{data.get('mode')}'")
-            return False
-        
-        if not data.get('requiresShipping'):
-            log(f"❌ FAILED: Expected requiresShipping=true")
-            return False
-        
-        rates = data.get('rates', [])
-        if len(rates) < 2:
-            log(f"❌ FAILED: Expected at least 2 rates, got {len(rates)}")
-            return False
-        
-        # Check each rate
-        usps_count = 0
-        for rate in rates:
-            log(f"\nRate: {rate['carrier']} - {rate['service']} - ${rate['amount']} - {rate.get('deliveryDays')} days")
-            
-            # CRITICAL: Check isMock flag
-            if rate.get('isMock') != False:
-                log(f"❌ CRITICAL FAILED: Rate has isMock={rate.get('isMock')}, expected false")
-                return False
-            
-            if rate['carrier'] == 'USPS':
-                usps_count += 1
-            
-            # Check required fields
-            required = ['quoteId', 'carrier', 'service', 'amount', 'isMock']
-            for field in required:
-                if field not in rate:
-                    log(f"❌ FAILED: Rate missing field '{field}'")
-                    return False
-        
-        if usps_count < 2:
-            log(f"⚠️  WARNING: Expected at least 2 USPS rates, got {usps_count}")
-        
-        log(f"\n✅ PASSED: Live shipping rates working correctly ({len(rates)} rates returned, all isMock=false)")
-        return True
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
         return False
 
-def test_cart_address_bug():
-    """Test 4: CRITICAL - Cart or address changed bug MUST NOT FIRE for identical inputs"""
-    log("\n" + "=" * 80)
-    log("TEST 4: CRITICAL - Cart/Address Changed Bug Fix")
-    log("=" * 80)
+# Test 2: Tax Preview - With Shipping Quote
+def test_tax_preview_with_shipping():
+    print_test("2. Tax Preview - With Shipping Quote")
     
-    # First, get a shipping quote
-    log("\n--- Step 1: Get shipping quote ---")
-    try:
-        rate_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "size": "M",
-                "quantity": 1,
-                "quote": {
-                    "subtotal": 25,
-                    "unitPrice": 25
-                }
-            }],
-            "address": {
-                "name": "Lucas",
-                "street1": "4017 Fawn Cir",
-                "city": "Saint Louis",
-                "state": "MO",
-                "zip": "63125",
-                "country": "US"
-            }
-        }
-        
-        r = requests.post(f"{BASE_URL}/api/shipping/rates", json=rate_payload, timeout=20)
-        if r.status_code != 200:
-            log(f"❌ FAILED: Could not get shipping rates: {r.status_code}")
-            return False
-        
-        data = r.json()
-        rates = data.get('rates', [])
-        if not rates:
-            log(f"❌ FAILED: No rates returned")
-            return False
-        
-        quote_id = rates[0]['quoteId']
-        log(f"Got quoteId: {quote_id}")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception getting rates - {str(e)}")
+    # First get a shipping quote
+    print("Step 1: Get shipping quote...")
+    shipping_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "address": MO_ADDRESS
+    }
+    
+    ship_resp = requests.post(f"{BASE_URL}/shipping/rates", json=shipping_payload)
+    print(f"Shipping rates status: {ship_resp.status_code}")
+    
+    if ship_resp.status_code != 200:
+        print_result(False, f"Failed to get shipping rates: {ship_resp.status_code}")
+        print(ship_resp.text)
         return False
     
-    # Now try checkout with SAME items and address (using both line1 AND street1)
-    log("\n--- Step 2: Checkout with SAME items and address (3 attempts) ---")
+    ship_data = ship_resp.json()
+    rates = ship_data.get('rates', [])
+    if not rates:
+        print_result(False, "No shipping rates returned")
+        return False
     
-    for attempt in range(1, 4):
-        log(f"\n--- Attempt {attempt} ---")
-        try:
-            checkout_payload = {
-                "items": [{
-                    "type": "shop",
-                    "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                    "colorId": "white",
-                    "colorName": "White",
-                    "size": "M",
-                    "quantity": 1,
-                    "productName": "test",
-                    "quote": {
-                        "subtotal": 25,
-                        "unitPrice": 25,
-                        "total": 25
-                    }
-                }],
-                "contact": {
-                    "name": "Test Customer",
-                    "email": f"test{int(time.time())}@example.com",
-                    "phone": "555-0100"
-                },
-                "delivery": {
-                    "needsShipping": True,
-                    "shippingAddress": {
-                        "name": "Lucas",
-                        "line1": "4017 Fawn Cir",
-                        "street1": "4017 Fawn Cir",
-                        "city": "Saint Louis",
-                        "state": "MO",
-                        "zip": "63125",
-                        "country": "US"
-                    },
-                    "shippingQuoteId": quote_id
-                }
+    quote_id = rates[0].get('quoteId')
+    shipping_cost = rates[0].get('customerAmount', 0)
+    print(f"Got quote ID: {quote_id}, shipping cost: ${shipping_cost}")
+    
+    # Now get tax preview with shipping
+    print("\nStep 2: Get tax preview with shipping...")
+    tax_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1,
+            "quote": {
+                "subtotal": 25,
+                "unitPrice": 25
             }
-            
-            r = requests.post(f"{BASE_URL}/api/checkout/stripe", json=checkout_payload, timeout=15)
-            log(f"Status: {r.status_code}")
-            
-            if r.status_code == 409:
-                log(f"❌ CRITICAL FAILED: Got 409 'Cart or address changed' error on attempt {attempt}")
-                log(f"Response: {r.text}")
-                return False
-            
-            if r.status_code != 200:
-                log(f"⚠️  WARNING: Expected 200, got {r.status_code}")
-                log(f"Response: {r.text}")
-                # Continue to next attempt
-                continue
-            
-            data = r.json()
-            if 'url' not in data or 'orderCode' not in data:
-                log(f"❌ FAILED: Missing 'url' or 'orderCode' in response")
-                return False
-            
-            if not data['url'].startswith('https://checkout.stripe.com/'):
-                log(f"❌ FAILED: Invalid Stripe URL: {data['url']}")
-                return False
-            
-            log(f"✅ Attempt {attempt} succeeded: {data['orderCode']}")
-            
-        except Exception as e:
-            log(f"❌ FAILED: Exception on attempt {attempt} - {str(e)}")
-            return False
+        }],
+        "address": MO_ADDRESS,
+        "shippingQuoteId": quote_id
+    }
     
-    log("\n✅ PASSED: Cart/address bug fix verified - no false 409 errors")
-    return True
+    resp = requests.post(f"{BASE_URL}/tax/preview", json=tax_payload)
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
+        
+        checks = [
+            (data.get('ok') == True, "ok is true"),
+            (data.get('ready') == True, "ready is true"),
+            (data.get('shipping') > 0, f"shipping > 0 (got ${data.get('shipping')})"),
+            (abs(data.get('shipping', 0) - shipping_cost) < 0.01, f"shipping matches quote (expected ${shipping_cost}, got ${data.get('shipping')})"),
+            ('calculationId' in data, "calculationId present"),
+            (str(data.get('calculationId', '')).startswith('taxcalc_'), "calculationId starts with taxcalc_"),
+        ]
+        
+        # Verify total = subtotal + shipping + tax - discount
+        expected_total = data.get('subtotal', 0) + data.get('shipping', 0) + data.get('tax', 0) - data.get('discount', 0)
+        actual_total = data.get('total', 0)
+        checks.append((abs(expected_total - actual_total) < 0.01, f"total matches calculation (expected ${expected_total:.2f}, got ${actual_total:.2f})"))
+        
+        for check, msg in checks:
+            print_result(check, msg)
+        
+        print(f"\n📊 Subtotal: ${data.get('subtotal', 0)}")
+        print(f"📊 Shipping: ${data.get('shipping', 0)}")
+        print(f"📊 Tax: ${data.get('tax', 0)}")
+        print(f"📊 Total: ${data.get('total', 0)}")
+        
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
+        return False
 
-def test_fingerprint_tampering():
-    """Test 5: Fingerprint tampering detection"""
-    log("\n" + "=" * 80)
-    log("TEST 5: Fingerprint Tampering Detection")
-    log("=" * 80)
+# Test 3: Tax Preview - Incomplete Address
+def test_tax_preview_incomplete_address():
+    print_test("3. Tax Preview - Incomplete Address")
     
-    # Get a valid quote first
-    log("\n--- Step 1: Get valid quote ---")
-    try:
-        rate_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "size": "M",
-                "quantity": 1,
-                "quote": {"subtotal": 25, "unitPrice": 25}
-            }],
-            "address": {
-                "name": "Lucas",
-                "street1": "4017 Fawn Cir",
-                "city": "Saint Louis",
-                "state": "MO",
-                "zip": "63125",
-                "country": "US"
+    payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1,
+            "quote": {
+                "subtotal": 25,
+                "unitPrice": 25
             }
+        }],
+        "address": {
+            "street1": "",
+            "state": "MO"
         }
-        
-        r = requests.post(f"{BASE_URL}/api/shipping/rates", json=rate_payload, timeout=20)
-        if r.status_code != 200:
-            log(f"❌ FAILED: Could not get rates")
-            return False
-        
-        quote_id = r.json()['rates'][0]['quoteId']
-        log(f"Got quoteId: {quote_id}")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        return False
+    }
     
-    # Test 5a: Change quantity
-    log("\n--- Test 5a: Change quantity from 1 to 2 ---")
-    try:
-        checkout_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "colorName": "White",
-                "size": "M",
-                "quantity": 2,  # Changed from 1 to 2
-                "productName": "test",
-                "quote": {"subtotal": 50, "unitPrice": 25, "total": 50}
-            }],
-            "contact": {
-                "name": "Test",
-                "email": f"test{int(time.time())}@example.com",
-                "phone": "555-0100"
-            },
-            "delivery": {
-                "needsShipping": True,
-                "shippingAddress": {
-                    "name": "Lucas",
-                    "line1": "4017 Fawn Cir",
-                    "street1": "4017 Fawn Cir",
-                    "city": "Saint Louis",
-                    "state": "MO",
-                    "zip": "63125",
-                    "country": "US"
-                },
-                "shippingQuoteId": quote_id
-            }
-        }
-        
-        r = requests.post(f"{BASE_URL}/api/checkout/stripe", json=checkout_payload, timeout=15)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 409:
-            log(f"❌ FAILED: Expected 409 for quantity change, got {r.status_code}")
-            return False
-        
-        data = r.json()
-        if 'Cart or address changed' not in data.get('error', ''):
-            log(f"❌ FAILED: Expected 'Cart or address changed' error message")
-            return False
-        
-        log("✅ PASSED: Quantity change detected")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        return False
+    resp = requests.post(f"{BASE_URL}/tax/preview", json=payload)
+    print(f"Status: {resp.status_code}")
     
-    # Test 5b: Change ZIP
-    log("\n--- Test 5b: Change ZIP from 63125 to 63105 ---")
-    try:
-        checkout_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "colorName": "White",
-                "size": "M",
-                "quantity": 1,
-                "productName": "test",
-                "quote": {"subtotal": 25, "unitPrice": 25, "total": 25}
-            }],
-            "contact": {
-                "name": "Test",
-                "email": f"test{int(time.time())}@example.com",
-                "phone": "555-0100"
-            },
-            "delivery": {
-                "needsShipping": True,
-                "shippingAddress": {
-                    "name": "Lucas",
-                    "line1": "4017 Fawn Cir",
-                    "street1": "4017 Fawn Cir",
-                    "city": "Saint Louis",
-                    "state": "MO",
-                    "zip": "63105",  # Changed from 63125
-                    "country": "US"
-                },
-                "shippingQuoteId": quote_id
-            }
-        }
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
         
-        r = requests.post(f"{BASE_URL}/api/checkout/stripe", json=checkout_payload, timeout=15)
-        log(f"Status: {r.status_code}")
+        checks = [
+            (data.get('ok') == False, "ok is false"),
+            (data.get('ready') == False, "ready is false"),
+            ('reason' in data, "reason field present"),
+            ('address' in data.get('reason', '').lower() or 'complete' in data.get('reason', '').lower(), 
+             f"reason mentions address/complete (got: {data.get('reason')})"),
+        ]
         
-        if r.status_code != 409:
-            log(f"❌ FAILED: Expected 409 for ZIP change, got {r.status_code}")
-            return False
+        for check, msg in checks:
+            print_result(check, msg)
         
-        log("✅ PASSED: ZIP change detected")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
         return False
-    
-    return True
 
-def test_shop_product_stripe():
-    """Test 6: Shop product Stripe validation"""
-    log("\n" + "=" * 80)
-    log("TEST 6: Shop Product Stripe Validation")
-    log("=" * 80)
+# Test 4: Tax Preview - Out of State (NY)
+def test_tax_preview_out_of_state():
+    print_test("4. Tax Preview - Out of State (NY)")
     
-    # Get a valid quote first
-    log("\n--- Step 1: Get valid quote ---")
-    try:
-        rate_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "size": "M",
-                "quantity": 1,
-                "quote": {"subtotal": 25, "unitPrice": 25}
-            }],
-            "address": {
-                "name": "Lucas",
-                "street1": "4017 Fawn Cir",
-                "city": "Saint Louis",
-                "state": "MO",
-                "zip": "63125",
-                "country": "US"
+    payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1,
+            "quote": {
+                "subtotal": 25,
+                "unitPrice": 25
             }
-        }
+        }],
+        "address": NY_ADDRESS
+    }
+    
+    resp = requests.post(f"{BASE_URL}/tax/preview", json=payload)
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
         
-        r = requests.post(f"{BASE_URL}/api/shipping/rates", json=rate_payload, timeout=20)
-        if r.status_code != 200:
-            log(f"❌ FAILED: Could not get rates")
-            return False
+        checks = [
+            (data.get('ok') == True, "ok is true"),
+            (data.get('ready') == True, "ready is true"),
+            (data.get('location', {}).get('state') == 'NY', f"location.state is NY (got {data.get('location', {}).get('state')})"),
+            ('calculationId' in data, "calculationId present"),
+            (str(data.get('calculationId', '')).startswith('taxcalc_'), f"calculationId starts with taxcalc_ (got {data.get('calculationId')})"),
+            (data.get('tax') >= 0, f"tax >= 0 (got ${data.get('tax')}) - both 0 and >0 are valid"),
+        ]
         
-        quote_id = r.json()['rates'][0]['quoteId']
-        log(f"Got quoteId: {quote_id}")
+        for check, msg in checks:
+            print_result(check, msg)
         
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
+        print(f"\n📊 Tax Amount: ${data.get('tax', 0)} (0 = no NY registration, >0 = has NY registration)")
+        print(f"📊 Location: {data.get('location')}")
+        
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
+        return False
+
+# Test 5: Tax Preview - With Coupon
+def test_tax_preview_with_coupon():
+    print_test("5. Tax Preview - With Coupon (WELCOME10)")
+    
+    payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1,
+            "quote": {
+                "subtotal": 25,
+                "unitPrice": 25
+            }
+        }],
+        "address": MO_ADDRESS,
+        "couponCode": "WELCOME10"
+    }
+    
+    resp = requests.post(f"{BASE_URL}/tax/preview", json=payload)
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
+        
+        expected_discount = 2.5  # 10% of $25
+        
+        checks = [
+            (data.get('ok') == True, "ok is true"),
+            (data.get('ready') == True, "ready is true"),
+            (data.get('discount') == expected_discount, f"discount is ${expected_discount} (got ${data.get('discount')})"),
+            ('calculationId' in data, "calculationId present"),
+            (str(data.get('calculationId', '')).startswith('taxcalc_'), "calculationId starts with taxcalc_"),
+        ]
+        
+        for check, msg in checks:
+            print_result(check, msg)
+        
+        print(f"\n📊 Subtotal: ${data.get('subtotal', 0)}")
+        print(f"📊 Discount: ${data.get('discount', 0)}")
+        print(f"📊 Tax: ${data.get('tax', 0)} (computed on discounted base)")
+        print(f"📊 Total: ${data.get('total', 0)}")
+        
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
+        return False
+
+# Test 6: Stripe Checkout Session - Shop item with Stripe Tax
+def test_stripe_checkout_with_tax():
+    print_test("6. Stripe Checkout Session - Shop item with Stripe Tax")
+    
+    # First get a shipping quote
+    print("Step 1: Get shipping quote...")
+    shipping_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "address": MO_ADDRESS
+    }
+    
+    ship_resp = requests.post(f"{BASE_URL}/shipping/rates", json=shipping_payload)
+    if ship_resp.status_code != 200:
+        print_result(False, f"Failed to get shipping rates: {ship_resp.status_code}")
         return False
     
-    # Test 6a: Valid shop item
-    log("\n--- Test 6a: Valid shop item checkout ---")
-    try:
-        checkout_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "colorName": "White",
-                "size": "M",
-                "quantity": 1,
-                "productName": "test",
-                "quote": {"subtotal": 25, "unitPrice": 25, "total": 25}
-            }],
-            "contact": {
-                "name": "Test Customer",
-                "email": f"shoptest{int(time.time())}@example.com",
-                "phone": "555-0100"
-            },
-            "delivery": {
-                "needsShipping": True,
-                "shippingAddress": {
-                    "name": "Lucas",
-                    "line1": "4017 Fawn Cir",
-                    "street1": "4017 Fawn Cir",
-                    "city": "Saint Louis",
-                    "state": "MO",
-                    "zip": "63125",
-                    "country": "US"
-                },
-                "shippingQuoteId": quote_id
-            }
+    ship_data = ship_resp.json()
+    rates = ship_data.get('rates', [])
+    if not rates:
+        print_result(False, "No shipping rates returned")
+        return False
+    
+    quote_id = rates[0].get('quoteId')
+    shipping_cost = rates[0].get('customerAmount', 0)
+    print(f"Got quote ID: {quote_id}, shipping cost: ${shipping_cost}")
+    
+    # Create Stripe checkout session
+    print("\nStep 2: Create Stripe checkout session...")
+    checkout_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "contact": {
+            "name": "Sarah Johnson",
+            "email": "sarah.johnson@example.com",
+            "phone": "555-0123"
+        },
+        "delivery": {
+            "needsShipping": True,
+            "shippingAddress": MO_ADDRESS,
+            "shippingQuoteId": quote_id
         }
+    }
+    
+    resp = requests.post(f"{BASE_URL}/checkout/stripe", json=checkout_payload)
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
         
-        r = requests.post(f"{BASE_URL}/api/checkout/stripe", json=checkout_payload, timeout=15)
-        log(f"Status: {r.status_code}")
+        checks = [
+            ('url' in data, "url field present"),
+            (str(data.get('url', '')).startswith('https://checkout.stripe.com/'), 
+             f"url starts with https://checkout.stripe.com/ (got {data.get('url', '')[:50]}...)"),
+            ('orderCode' in data, "orderCode present"),
+        ]
         
-        if r.status_code != 200:
-            log(f"❌ FAILED: Expected 200, got {r.status_code}")
-            log(f"Response: {r.text}")
-            return False
+        for check, msg in checks:
+            print_result(check, msg)
         
-        data = r.json()
-        if not data.get('url', '').startswith('https://checkout.stripe.com/'):
-            log(f"❌ FAILED: Invalid Stripe URL")
-            return False
-        
+        # Verify order in database
+        print("\nStep 3: Verify order in database...")
         order_code = data.get('orderCode')
-        log(f"✅ Order created: {order_code}")
         
-        # TODO: Verify order in DB (would need MongoDB connection)
-        # For now, just verify the response
+        import pymongo
+        client = pymongo.MongoClient('mongodb://localhost:27017')
+        db = client['nomadz_gear']
+        order = db.orders.find_one({'code': order_code})
         
-        log("✅ PASSED: Valid shop product checkout working")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        return False
-    
-    # Test 6b: Nonexistent shopProductId
-    log("\n--- Test 6b: Nonexistent shopProductId ---")
-    try:
-        checkout_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "00000000-0000-0000-0000-000000000000",
-                "colorId": "white",
-                "colorName": "White",
-                "size": "M",
-                "quantity": 1,
-                "productName": "test",
-                "quote": {"subtotal": 25, "unitPrice": 25, "total": 25}
-            }],
-            "contact": {
-                "name": "Test",
-                "email": f"test{int(time.time())}@example.com",
-                "phone": "555-0100"
-            },
-            "delivery": {
-                "needsShipping": True,
-                "shippingAddress": {
-                    "name": "Lucas",
-                    "line1": "4017 Fawn Cir",
-                    "street1": "4017 Fawn Cir",
-                    "city": "Saint Louis",
-                    "state": "MO",
-                    "zip": "63125",
-                    "country": "US"
-                },
-                "shippingQuoteId": quote_id
-            }
-        }
-        
-        r = requests.post(f"{BASE_URL}/api/checkout/stripe", json=checkout_payload, timeout=15)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 400:
-            log(f"⚠️  WARNING: Expected 400 for nonexistent product, got {r.status_code}")
-        
-        log("✅ PASSED: Nonexistent product handling")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        return False
-    
-    return True
-
-def test_manual_checkout():
-    """Test 7: Manual checkout parity"""
-    log("\n" + "=" * 80)
-    log("TEST 7: Manual Checkout Parity (Venmo/Zelle/Cash App)")
-    log("=" * 80)
-    
-    # Get a valid quote first
-    log("\n--- Step 1: Get valid quote ---")
-    try:
-        rate_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "size": "M",
-                "quantity": 1,
-                "quote": {"subtotal": 25, "unitPrice": 25}
-            }],
-            "address": {
-                "name": "Lucas",
-                "street1": "4017 Fawn Cir",
-                "city": "Saint Louis",
-                "state": "MO",
-                "zip": "63125",
-                "country": "US"
-            }
-        }
-        
-        r = requests.post(f"{BASE_URL}/api/shipping/rates", json=rate_payload, timeout=20)
-        if r.status_code != 200:
-            log(f"❌ FAILED: Could not get rates")
-            return False
-        
-        quote_id = r.json()['rates'][0]['quoteId']
-        log(f"Got quoteId: {quote_id}")
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        return False
-    
-    # Test manual checkout
-    log("\n--- Test: Manual checkout with Venmo ---")
-    try:
-        checkout_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "colorName": "White",
-                "size": "M",
-                "quantity": 1,
-                "productName": "test",
-                "quote": {"subtotal": 25, "unitPrice": 25, "total": 25}
-            }],
-            "contact": {
-                "name": "Test Customer",
-                "email": f"manual{int(time.time())}@example.com",
-                "phone": "555-0100"
-            },
-            "delivery": {
-                "needsShipping": True,
-                "shippingAddress": {
-                    "name": "Lucas",
-                    "line1": "4017 Fawn Cir",
-                    "street1": "4017 Fawn Cir",
-                    "city": "Saint Louis",
-                    "state": "MO",
-                    "zip": "63125",
-                    "country": "US"
-                },
-                "shippingQuoteId": quote_id
-            },
-            "method": "venmo",
-            "confirmationCode": "TEST123"
-        }
-        
-        r = requests.post(f"{BASE_URL}/api/checkout/manual", json=checkout_payload, timeout=15)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 200:
-            log(f"❌ FAILED: Expected 200, got {r.status_code}")
-            log(f"Response: {r.text}")
-            return False
-        
-        data = r.json()
-        if 'orderCode' not in data:
-            log(f"❌ FAILED: Missing orderCode in response")
-            return False
-        
-        log(f"✅ Order created: {data['orderCode']}")
-        
-        # Test fingerprint check for manual checkout
-        log("\n--- Test: Fingerprint check for manual (mismatch) ---")
-        checkout_payload['items'][0]['quantity'] = 2  # Change quantity
-        checkout_payload['items'][0]['quote']['subtotal'] = 50
-        
-        r = requests.post(f"{BASE_URL}/api/checkout/manual", json=checkout_payload, timeout=15)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 409:
-            log(f"⚠️  WARNING: Expected 409 for fingerprint mismatch, got {r.status_code}")
+        if order:
+            print_json({
+                'code': order.get('code'),
+                'method': order.get('method'),
+                'status': order.get('status'),
+                'automaticTaxEnabled': order.get('automaticTaxEnabled'),
+                'stripeCustomerId': order.get('stripeCustomerId'),
+                'stripeSessionId': order.get('stripeSessionId'),
+                'tax': order.get('tax'),
+                'totals': order.get('totals')
+            }, "Order in DB")
+            
+            db_checks = [
+                (order.get('automaticTaxEnabled') == True, f"automaticTaxEnabled is true (got {order.get('automaticTaxEnabled')})"),
+                (str(order.get('stripeCustomerId', '')).startswith('cus_'), 
+                 f"stripeCustomerId starts with cus_ (got {order.get('stripeCustomerId')})"),
+                (str(order.get('stripeSessionId', '')).startswith('cs_'), 
+                 f"stripeSessionId starts with cs_ (got {order.get('stripeSessionId')})"),
+                (order.get('tax') is None, f"tax is null (webhook will fill) (got {order.get('tax')})"),
+                (order.get('totals', {}).get('subtotal') == 25, 
+                 f"totals.subtotal is 25 (got {order.get('totals', {}).get('subtotal')})"),
+                (abs(order.get('totals', {}).get('shipping', 0) - shipping_cost) < 0.01, 
+                 f"totals.shipping matches quote (expected ${shipping_cost}, got ${order.get('totals', {}).get('shipping')})"),
+            ]
+            
+            for check, msg in db_checks:
+                print_result(check, msg)
+            
+            checks.extend(db_checks)
         else:
-            log("✅ Fingerprint check working for manual checkout")
+            print_result(False, f"Order {order_code} not found in database")
+            return False
         
-        log("✅ PASSED: Manual checkout parity verified")
-        return True
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
         return False
 
-def test_local_pickup():
-    """Test 8: Local pickup path (no shipping)"""
-    log("\n" + "=" * 80)
-    log("TEST 8: Local Pickup Path (No Shipping)")
-    log("=" * 80)
+# Test 7: Stripe Checkout Session - Local Pickup
+def test_stripe_checkout_local_pickup():
+    print_test("7. Stripe Checkout Session - Local Pickup")
     
-    try:
-        checkout_payload = {
-            "items": [{
-                "type": "shop",
-                "shopProductId": "182b38d6-3522-441d-ac6a-7a32b1140d73",
-                "colorId": "white",
-                "colorName": "White",
-                "size": "M",
-                "quantity": 1,
-                "productName": "test",
-                "pickup": True,
-                "quote": {"subtotal": 25, "unitPrice": 25, "total": 25, "pickup": True}
-            }],
-            "contact": {
-                "name": "Test Customer",
-                "email": f"pickup{int(time.time())}@example.com",
-                "phone": "555-0100"
-            },
-            "delivery": {
-                "needsShipping": False,
-                "needsPickup": True,
-                "pickup": True,
-                "pickupMethod": "porch"
-            }
+    checkout_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "black",
+            "size": "L",
+            "quantity": 1,
+            "pickup": True
+        }],
+        "contact": {
+            "name": "Michael Chen",
+            "email": "michael.chen@example.com",
+            "phone": "555-0456"
+        },
+        "delivery": {
+            "needsShipping": False,
+            "needsPickup": True,
+            "pickup": True,
+            "pickupMethod": "porch"
         }
+    }
+    
+    resp = requests.post(f"{BASE_URL}/checkout/stripe", json=checkout_payload)
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
         
-        r = requests.post(f"{BASE_URL}/api/checkout/stripe", json=checkout_payload, timeout=15)
-        log(f"Status: {r.status_code}")
+        checks = [
+            ('url' in data, "url field present"),
+            (str(data.get('url', '')).startswith('https://checkout.stripe.com/'), "url is Stripe checkout URL"),
+            ('orderCode' in data, "orderCode present"),
+        ]
         
-        if r.status_code != 200:
-            log(f"❌ FAILED: Expected 200, got {r.status_code}")
-            log(f"Response: {r.text}")
+        # Verify order in database
+        order_code = data.get('orderCode')
+        
+        import pymongo
+        client = pymongo.MongoClient('mongodb://localhost:27017')
+        db = client['nomadz_gear']
+        order = db.orders.find_one({'code': order_code})
+        
+        if order:
+            print_json({
+                'code': order.get('code'),
+                'deliveryMethod': order.get('deliveryMethod'),
+                'automaticTaxEnabled': order.get('automaticTaxEnabled'),
+                'totals': order.get('totals')
+            }, "Order in DB")
+            
+            db_checks = [
+                (order.get('deliveryMethod') == 'local_pickup', 
+                 f"deliveryMethod is local_pickup (got {order.get('deliveryMethod')})"),
+                (order.get('totals', {}).get('shipping') == 0, 
+                 f"totals.shipping is 0 (got {order.get('totals', {}).get('shipping')})"),
+                (order.get('automaticTaxEnabled') == True, 
+                 f"automaticTaxEnabled is true (got {order.get('automaticTaxEnabled')})"),
+            ]
+            
+            for check, msg in db_checks:
+                print_result(check, msg)
+            
+            checks.extend(db_checks)
+        else:
+            print_result(False, f"Order {order_code} not found in database")
             return False
         
-        data = r.json()
-        if 'orderCode' not in data:
-            log(f"❌ FAILED: Missing orderCode")
-            return False
+        for check, msg in checks:
+            print_result(check, msg)
         
-        log(f"✅ Order created: {data['orderCode']}")
-        log("✅ PASSED: Local pickup path working (shipping=0)")
-        return True
-        
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
         return False
 
-def test_regression_checks():
-    """Test 9: Regression checks (ensure no breakage)"""
-    log("\n" + "=" * 80)
-    log("TEST 9: Regression Checks")
-    log("=" * 80)
+# Test 8: Manual Checkout - Venmo with Stripe Tax
+def test_manual_checkout_with_tax():
+    print_test("8. Manual Checkout - Venmo with Stripe Tax")
     
-    endpoints = [
-        ("/api/pricing", "GET"),
-        ("/api/products", "GET"),
-        ("/api/shop/products", "GET"),
-        ("/api/shop/products/test", "GET"),
+    # First get a shipping quote
+    print("Step 1: Get shipping quote...")
+    shipping_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "address": MO_ADDRESS
+    }
+    
+    ship_resp = requests.post(f"{BASE_URL}/shipping/rates", json=shipping_payload)
+    if ship_resp.status_code != 200:
+        print_result(False, f"Failed to get shipping rates: {ship_resp.status_code}")
+        return False
+    
+    ship_data = ship_resp.json()
+    rates = ship_data.get('rates', [])
+    if not rates:
+        print_result(False, "No shipping rates returned")
+        return False
+    
+    quote_id = rates[0].get('quoteId')
+    shipping_cost = rates[0].get('customerAmount', 0)
+    print(f"Got quote ID: {quote_id}, shipping cost: ${shipping_cost}")
+    
+    # Create manual checkout
+    print("\nStep 2: Create manual checkout with Venmo...")
+    checkout_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "contact": {
+            "name": "Emily Rodriguez",
+            "email": "emily.rodriguez@example.com",
+            "phone": "555-0789"
+        },
+        "method": "venmo",
+        "confirmationCode": "VN-20260802-12345",
+        "delivery": {
+            "needsShipping": True,
+            "shippingAddress": MO_ADDRESS,
+            "shippingQuoteId": quote_id
+        }
+    }
+    
+    resp = requests.post(f"{BASE_URL}/checkout/manual", json=checkout_payload)
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
+        
+        checks = [
+            ('orderCode' in data, "orderCode present"),
+            ('status' in data, "status present"),
+            (data.get('status') == 'pending_verification', 
+             f"status is pending_verification (got {data.get('status')})"),
+            ('tax' in data, "tax field present"),
+            (data.get('tax') >= 0, f"tax >= 0 (got ${data.get('tax')})"),
+            ('total' in data, "total field present"),
+        ]
+        
+        # Verify order in database
+        print("\nStep 3: Verify order in database...")
+        order_code = data.get('orderCode')
+        
+        import pymongo
+        client = pymongo.MongoClient('mongodb://localhost:27017')
+        db = client['nomadz_gear']
+        order = db.orders.find_one({'code': order_code})
+        
+        if order:
+            print_json({
+                'code': order.get('code'),
+                'method': order.get('method'),
+                'status': order.get('status'),
+                'automaticTaxEnabled': order.get('automaticTaxEnabled'),
+                'tax': order.get('tax'),
+                'totals': order.get('totals')
+            }, "Order in DB")
+            
+            db_checks = [
+                (order.get('automaticTaxEnabled') == True, 
+                 f"automaticTaxEnabled is true (got {order.get('automaticTaxEnabled')})"),
+                (str(order.get('tax', {}).get('calculationId', '')).startswith('taxcalc_'), 
+                 f"tax.calculationId starts with taxcalc_ (got {order.get('tax', {}).get('calculationId')})"),
+                (order.get('tax', {}).get('customerTaxLocation', {}).get('country') == 'US', 
+                 "tax.customerTaxLocation.country is US"),
+                (order.get('tax', {}).get('customerTaxLocation', {}).get('state') == 'MO', 
+                 "tax.customerTaxLocation.state is MO"),
+                (order.get('tax', {}).get('customerTaxLocation', {}).get('city') == 'Saint Louis', 
+                 "tax.customerTaxLocation.city is Saint Louis"),
+                (order.get('tax', {}).get('customerTaxLocation', {}).get('postal_code') == '63125', 
+                 "tax.customerTaxLocation.postal_code is 63125"),
+                ('subtotal' in order.get('totals', {}), "totals.subtotal present"),
+                ('discount' in order.get('totals', {}), "totals.discount present"),
+                ('shipping' in order.get('totals', {}), "totals.shipping present"),
+                ('tax' in order.get('totals', {}), "totals.tax present"),
+                ('total' in order.get('totals', {}), "totals.total present"),
+            ]
+            
+            # Verify total calculation
+            totals = order.get('totals', {})
+            expected_total = totals.get('subtotal', 0) - totals.get('discount', 0) + totals.get('shipping', 0) + totals.get('tax', 0)
+            actual_total = totals.get('total', 0)
+            db_checks.append((abs(expected_total - actual_total) < 0.01, 
+                            f"totals.total = subtotal - discount + shipping + tax (expected ${expected_total:.2f}, got ${actual_total:.2f})"))
+            
+            for check, msg in db_checks:
+                print_result(check, msg)
+            
+            print(f"\n📊 Subtotal: ${totals.get('subtotal', 0)}")
+            print(f"📊 Discount: ${totals.get('discount', 0)}")
+            print(f"📊 Shipping: ${totals.get('shipping', 0)}")
+            print(f"📊 Tax: ${totals.get('tax', 0)}")
+            print(f"📊 Total: ${totals.get('total', 0)}")
+            print(f"📊 Tax Calculation ID: {order.get('tax', {}).get('calculationId')}")
+            
+            checks.extend(db_checks)
+        else:
+            print_result(False, f"Order {order_code} not found in database")
+            return False
+        
+        for check, msg in checks:
+            print_result(check, msg)
+        
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
+        return False
+
+# Test 8b: Manual Checkout - Invalid shipping quote
+def test_manual_checkout_invalid_quote():
+    print_test("8b. Manual Checkout - Invalid Shipping Quote")
+    
+    checkout_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "contact": {
+            "name": "Test User",
+            "email": "test@example.com"
+        },
+        "method": "venmo",
+        "confirmationCode": "VN-TEST",
+        "delivery": {
+            "needsShipping": True,
+            "shippingAddress": MO_ADDRESS,
+            "shippingQuoteId": "bogus-quote-id"
+        }
+    }
+    
+    resp = requests.post(f"{BASE_URL}/checkout/manual", json=checkout_payload)
+    print(f"Status: {resp.status_code}")
+    
+    checks = [
+        (resp.status_code == 409, f"Status is 409 (got {resp.status_code})"),
     ]
     
-    all_passed = True
+    if resp.status_code == 409:
+        data = resp.json()
+        print_json(data)
+        checks.append(('error' in data, "error field present"))
     
-    for path, method in endpoints:
-        log(f"\n--- Testing {method} {path} ---")
-        try:
-            if method == "GET":
-                r = requests.get(f"{BASE_URL}{path}", timeout=10)
-            else:
-                r = requests.post(f"{BASE_URL}{path}", json={}, timeout=10)
-            
-            log(f"Status: {r.status_code}")
-            
-            if r.status_code != 200:
-                log(f"❌ FAILED: Expected 200, got {r.status_code}")
-                all_passed = False
-            else:
-                log(f"✅ PASSED")
-                
-        except Exception as e:
-            log(f"❌ FAILED: Exception - {str(e)}")
-            all_passed = False
+    for check, msg in checks:
+        print_result(check, msg)
     
-    # Test custom design checkout (legacy zone-based shipping)
-    log("\n--- Testing Custom Design Studio checkout (legacy path) ---")
-    try:
-        checkout_payload = {
-            "items": [{
-                "productId": "tshirt",
-                "quantity": 1,
-                "printSize": "medium",
-                "designCount": 1,
-                "locations": 1,
-                "quote": {"subtotal": 18, "unitPrice": 18, "total": 18}
-            }],
-            "contact": {
-                "name": "Test",
-                "email": f"legacy{int(time.time())}@example.com",
-                "phone": "555-0100"
-            },
-            "delivery": {
-                "needsShipping": True,
-                "shippingCost": 9.5
-            }
+    return all(check for check, _ in checks)
+
+# Test 9: Custom Design Checkout - Regression
+def test_custom_design_checkout_regression():
+    print_test("9. Custom Design Checkout - Regression")
+    
+    checkout_payload = {
+        "items": [{
+            "id": "c1",
+            "productId": "tshirt",
+            "productName": "Custom T-Shirt",
+            "colorId": "black",
+            "colorName": "Black",
+            "colorHex": "#000000",
+            "size": "L",
+            "quantity": 2,
+            "printSize": "medium",
+            "designCount": 1,
+            "locations": 1,
+            "location": "Front",
+            "rush": False,
+            "pickup": False,
+            "frontLayers": [{
+                "id": "l1",
+                "dataUrl": "data:image/png;base64,iVBORw0KGgo=",
+                "width": 100,
+                "height": 100,
+                "scale": 1,
+                "x": 0,
+                "y": 0,
+                "rotation": 0
+            }]
+        }],
+        "contact": {
+            "name": "Lucas Martinez",
+            "email": "lucas@example.com"
+        },
+        "delivery": {
+            "needsShipping": True,
+            "shippingAddress": MO_ADDRESS,
+            "shippingCost": 10,
+            "pickup": False
         }
-        
-        r = requests.post(f"{BASE_URL}/api/checkout/stripe", json=checkout_payload, timeout=15)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 200:
-            log(f"❌ FAILED: Legacy checkout broken")
-            all_passed = False
-        else:
-            log(f"✅ PASSED: Legacy custom design checkout still working")
-            
-    except Exception as e:
-        log(f"❌ FAILED: Exception - {str(e)}")
-        all_passed = False
+    }
     
-    if all_passed:
-        log("\n✅ PASSED: All regression checks passed")
+    resp = requests.post(f"{BASE_URL}/checkout/stripe", json=checkout_payload)
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
+        
+        checks = [
+            ('url' in data, "url field present"),
+            (str(data.get('url', '')).startswith('https://checkout.stripe.com/'), "url is Stripe checkout URL"),
+            ('orderCode' in data, "orderCode present"),
+        ]
+        
+        # Verify order has automaticTaxEnabled
+        order_code = data.get('orderCode')
+        
+        import pymongo
+        client = pymongo.MongoClient('mongodb://localhost:27017')
+        db = client['nomadz_gear']
+        order = db.orders.find_one({'code': order_code})
+        
+        if order:
+            db_checks = [
+                (order.get('automaticTaxEnabled') == True, 
+                 f"automaticTaxEnabled is true (got {order.get('automaticTaxEnabled')})"),
+            ]
+            
+            for check, msg in db_checks:
+                print_result(check, msg)
+            
+            checks.extend(db_checks)
+        
+        for check, msg in checks:
+            print_result(check, msg)
+        
+        return all(check for check, _ in checks)
     else:
-        log("\n❌ FAILED: Some regression checks failed")
-    
-    return all_passed
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
+        return False
 
-def test_shippo_webhook():
-    """Test 10: Shippo webhook (best-effort)"""
-    log("\n" + "=" * 80)
-    log("TEST 10: Shippo Webhook (Best-Effort)")
-    log("=" * 80)
+# Test 10: Admin Tax Endpoints - Unauthorized
+def test_admin_tax_endpoints_unauth():
+    print_test("10. Admin Tax Endpoints - Unauthorized")
     
-    try:
-        payload = {
-            "event": "track_updated",
-            "data": {
-                "tracking_number": "MOCK_XYZ",
-                "tracking_status": {
-                    "status": "delivered"
-                }
-            }
+    # Test /admin/tax/status without auth
+    print("Test 10a: GET /admin/tax/status without auth")
+    resp1 = requests.get(f"{BASE_URL}/admin/tax/status")
+    print(f"Status: {resp1.status_code}")
+    check1 = (resp1.status_code == 401, f"Status is 401 (got {resp1.status_code})")
+    print_result(check1[0], check1[1])
+    
+    # Test /admin/tax/report without auth
+    print("\nTest 10b: GET /admin/tax/report without auth")
+    resp2 = requests.get(f"{BASE_URL}/admin/tax/report")
+    print(f"Status: {resp2.status_code}")
+    check2 = (resp2.status_code == 401, f"Status is 401 (got {resp2.status_code})")
+    print_result(check2[0], check2[1])
+    
+    return check1[0] and check2[0]
+
+# Test 11: Stripe Webhook Smoke Test
+def test_stripe_webhook_smoke():
+    print_test("11. Stripe Webhook Smoke Test")
+    
+    # Test with ping event
+    print("Test 11a: POST webhook with ping event (no signature)")
+    webhook_payload = {
+        "id": "evt_test_123",
+        "type": "ping",
+        "data": {
+            "object": {}
         }
-        
-        r = requests.post(f"{BASE_URL}/api/webhooks/shippo", json=payload, timeout=10)
-        log(f"Status: {r.status_code}")
-        
-        if r.status_code != 200:
-            log(f"⚠️  WARNING: Expected 200, got {r.status_code}")
-            log(f"Response: {r.text}")
-            # Not a critical failure since webhook secret is empty in dev
-        else:
-            log("✅ PASSED: Webhook endpoint accepts requests")
-        
-        return True
-        
-    except Exception as e:
-        log(f"⚠️  WARNING: Exception - {str(e)}")
-        return True  # Not critical
+    }
+    
+    resp1 = requests.post(f"{BASE_URL}/webhooks/stripe", json=webhook_payload)
+    print(f"Status: {resp1.status_code}")
+    
+    checks = []
+    if resp1.status_code == 200:
+        data1 = resp1.json()
+        print_json(data1)
+        checks.append((data1.get('ok') == True, f"ok is true (got {data1.get('ok')})"))
+    else:
+        checks.append((False, f"Expected 200, got {resp1.status_code}"))
+    
+    # Test idempotency - send same event again
+    print("\nTest 11b: POST same event again (idempotency check)")
+    resp2 = requests.post(f"{BASE_URL}/webhooks/stripe", json=webhook_payload)
+    print(f"Status: {resp2.status_code}")
+    
+    if resp2.status_code == 200:
+        data2 = resp2.json()
+        print_json(data2)
+        checks.append((data2.get('ok') == True, "ok is true"))
+        checks.append((data2.get('duplicate') == True, f"duplicate is true (got {data2.get('duplicate')})"))
+    else:
+        checks.append((False, f"Expected 200, got {resp2.status_code}"))
+    
+    for check, msg in checks:
+        print_result(check, msg)
+    
+    return all(check for check, _ in checks)
 
+# Test 12: Regression - Shipping Status
+def test_shipping_status_regression():
+    print_test("12. Regression - Shipping Status")
+    
+    resp = requests.get(f"{BASE_URL}/shipping/status")
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
+        
+        checks = [
+            (data.get('provider') == 'shippo', f"provider is shippo (got {data.get('provider')})"),
+            (data.get('configured') == True, f"configured is true (got {data.get('configured')})"),
+            (data.get('mockAllowed') == False, f"mockAllowed is false (got {data.get('mockAllowed')})"),
+            (data.get('senderConfigured') == True, f"senderConfigured is true (got {data.get('senderConfigured')})"),
+        ]
+        
+        for check, msg in checks:
+            print_result(check, msg)
+        
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
+        return False
+
+# Test 13: Regression - Shipping Rates
+def test_shipping_rates_regression():
+    print_test("13. Regression - Shipping Rates")
+    
+    payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "address": MO_ADDRESS
+    }
+    
+    resp = requests.post(f"{BASE_URL}/shipping/rates", json=payload)
+    print(f"Status: {resp.status_code}")
+    
+    if resp.status_code == 200:
+        data = resp.json()
+        print_json(data)
+        
+        checks = [
+            ('rates' in data, "rates field present"),
+            (len(data.get('rates', [])) > 0, f"rates array has items (got {len(data.get('rates', []))} rates)"),
+        ]
+        
+        if data.get('rates'):
+            rate = data['rates'][0]
+            checks.extend([
+                ('quoteId' in rate, "rate has quoteId"),
+                ('carrier' in rate, "rate has carrier"),
+                ('service' in rate, "rate has service"),
+                ('customerAmount' in rate, "rate has customerAmount"),
+            ])
+            
+            print(f"\n📊 First rate: {rate.get('carrier')} {rate.get('service')} - ${rate.get('customerAmount')}")
+        
+        for check, msg in checks:
+            print_result(check, msg)
+        
+        return all(check for check, _ in checks)
+    else:
+        print_result(False, f"Expected 200, got {resp.status_code}")
+        print(resp.text)
+        return False
+
+# Test 14: Fingerprint Regression
+def test_fingerprint_regression():
+    print_test("14. Fingerprint Regression - Same cart+address twice")
+    
+    # Get shipping quote
+    print("Step 1: Get shipping quote...")
+    shipping_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "address": MO_ADDRESS
+    }
+    
+    ship_resp = requests.post(f"{BASE_URL}/shipping/rates", json=shipping_payload)
+    if ship_resp.status_code != 200:
+        print_result(False, f"Failed to get shipping rates: {ship_resp.status_code}")
+        return False
+    
+    ship_data = ship_resp.json()
+    rates = ship_data.get('rates', [])
+    if not rates:
+        print_result(False, "No shipping rates returned")
+        return False
+    
+    quote_id = rates[0].get('quoteId')
+    print(f"Got quote ID: {quote_id}")
+    
+    # Create checkout with this quote
+    print("\nStep 2: Create first checkout...")
+    checkout_payload = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "contact": {
+            "name": "Test User 1",
+            "email": "test1@example.com"
+        },
+        "delivery": {
+            "needsShipping": True,
+            "shippingAddress": MO_ADDRESS,
+            "shippingQuoteId": quote_id
+        }
+    }
+    
+    resp1 = requests.post(f"{BASE_URL}/checkout/stripe", json=checkout_payload)
+    print(f"First checkout status: {resp1.status_code}")
+    
+    if resp1.status_code != 200:
+        print_result(False, f"First checkout failed: {resp1.status_code}")
+        print(resp1.text)
+        return False
+    
+    # Create second checkout with SAME cart+address (should NOT get 409)
+    print("\nStep 3: Create second checkout with same cart+address...")
+    checkout_payload2 = {
+        "items": [{
+            "type": "shop",
+            "shopProductId": SHOP_PRODUCT_ID,
+            "colorId": "white",
+            "size": "M",
+            "quantity": 1
+        }],
+        "contact": {
+            "name": "Test User 2",
+            "email": "test2@example.com"
+        },
+        "delivery": {
+            "needsShipping": True,
+            "shippingAddress": MO_ADDRESS,
+            "shippingQuoteId": quote_id
+        }
+    }
+    
+    resp2 = requests.post(f"{BASE_URL}/checkout/stripe", json=checkout_payload2)
+    print(f"Second checkout status: {resp2.status_code}")
+    
+    checks = [
+        (resp1.status_code == 200, f"First checkout succeeded (got {resp1.status_code})"),
+        (resp2.status_code == 200, f"Second checkout succeeded (got {resp2.status_code}) - no false 409"),
+    ]
+    
+    if resp2.status_code == 200:
+        data2 = resp2.json()
+        checks.append(('url' in data2, "Second checkout returned URL"))
+    else:
+        print(resp2.text)
+    
+    for check, msg in checks:
+        print_result(check, msg)
+    
+    return all(check for check, _ in checks)
+
+# Main test runner
 def main():
-    log("=" * 80)
-    log("PHASE 7 SHIPPO MIGRATION + CHECKOUT REPAIR - BACKEND TESTING")
-    log("=" * 80)
-    log(f"Base URL: {BASE_URL}")
-    log(f"Started at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    log("=" * 80)
+    print("\n" + "="*80)
+    print("PHASE 8 STRIPE TAX INTEGRATION TESTING")
+    print("="*80)
     
     results = {}
     
     # Run all tests
-    results['Test 1: Shipping Status'] = test_shipping_status()
-    results['Test 2: Address Verification'] = test_address_verification()
-    results['Test 3: Live Shipping Rates'] = test_live_shipping_rates()
-    results['Test 4: Cart/Address Bug Fix'] = test_cart_address_bug()
-    results['Test 5: Fingerprint Tampering'] = test_fingerprint_tampering()
-    results['Test 6: Shop Product Stripe'] = test_shop_product_stripe()
-    results['Test 7: Manual Checkout'] = test_manual_checkout()
-    results['Test 8: Local Pickup'] = test_local_pickup()
-    results['Test 9: Regression Checks'] = test_regression_checks()
-    results['Test 10: Shippo Webhook'] = test_shippo_webhook()
+    results['1. Tax Preview - Happy Path'] = test_tax_preview_happy_path()
+    results['2. Tax Preview - With Shipping'] = test_tax_preview_with_shipping()
+    results['3. Tax Preview - Incomplete Address'] = test_tax_preview_incomplete_address()
+    results['4. Tax Preview - Out of State'] = test_tax_preview_out_of_state()
+    results['5. Tax Preview - With Coupon'] = test_tax_preview_with_coupon()
+    results['6. Stripe Checkout - With Tax'] = test_stripe_checkout_with_tax()
+    results['7. Stripe Checkout - Local Pickup'] = test_stripe_checkout_local_pickup()
+    results['8. Manual Checkout - Venmo with Tax'] = test_manual_checkout_with_tax()
+    results['8b. Manual Checkout - Invalid Quote'] = test_manual_checkout_invalid_quote()
+    results['9. Custom Design Checkout - Regression'] = test_custom_design_checkout_regression()
+    results['10. Admin Tax Endpoints - Unauth'] = test_admin_tax_endpoints_unauth()
+    results['11. Stripe Webhook Smoke Test'] = test_stripe_webhook_smoke()
+    results['12. Regression - Shipping Status'] = test_shipping_status_regression()
+    results['13. Regression - Shipping Rates'] = test_shipping_rates_regression()
+    results['14. Fingerprint Regression'] = test_fingerprint_regression()
     
-    # Summary
-    log("\n" + "=" * 80)
-    log("TEST SUMMARY")
-    log("=" * 80)
+    # Print summary
+    print("\n" + "="*80)
+    print("TEST SUMMARY")
+    print("="*80)
     
     passed = sum(1 for v in results.values() if v)
     total = len(results)
     
     for test_name, result in results.items():
-        status = "✅ PASSED" if result else "❌ FAILED"
-        log(f"{status}: {test_name}")
+        status = "✅ PASS" if result else "❌ FAIL"
+        print(f"{status}: {test_name}")
     
-    log("=" * 80)
-    log(f"TOTAL: {passed}/{total} tests passed ({passed*100//total}%)")
-    log(f"Completed at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    log("=" * 80)
+    print("\n" + "="*80)
+    print(f"TOTAL: {passed}/{total} tests passed ({passed*100//total}%)")
+    print("="*80)
     
     return passed == total
 

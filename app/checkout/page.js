@@ -166,6 +166,51 @@ export default function CheckoutPage() {
   const discount = applied?.discount || 0
   const grandTotal = Math.max(0, +(subtotal - discount + shipping).toFixed(2))
 
+  // Phase 8 · Stripe Tax preview.  Debounced call to /api/tax/preview whenever
+  // any tax-relevant field changes (address, cart, discount, shipping, pickup).
+  const [taxPreview, setTaxPreview] = useState(null) // { ready, subtotal, shipping, tax, total, ... } or null
+  const [taxLoading, setTaxLoading] = useState(false)
+  const [taxError, setTaxError] = useState('')
+  const addressReadyForTax = !needsShipping ? false : !!(shippingAddress.line1 && shippingAddress.city && shippingAddress.state && shippingAddress.zip)
+  useEffect(() => {
+    if (items.length === 0) { setTaxPreview(null); setTaxError(''); return }
+    // For local pickup, we still calculate tax (using business address in Stripe Dashboard).
+    // But we can only calculate when the customer's contact/billing address is known —
+    // in the current UI we only collect a shipping address, so pickup users skip preview.
+    if (!needsShipping) { setTaxPreview(null); setTaxError(''); return }
+    if (!addressReadyForTax) { setTaxPreview(null); setTaxError(''); return }
+    const controller = new AbortController()
+    const handle = setTimeout(async () => {
+      setTaxLoading(true); setTaxError('')
+      try {
+        const r = await fetch('/api/tax/preview', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items,
+            address: {
+              name: contact.name, street1: shippingAddress.line1, street2: shippingAddress.line2,
+              line1: shippingAddress.line1, line2: shippingAddress.line2,
+              city: shippingAddress.city, state: shippingAddress.state, zip: shippingAddress.zip, country: 'US',
+            },
+            couponCode: applied?.code || null,
+            shippingQuoteId: (canUseEP && epRateSel) ? epRateSel.quoteId : null,
+            pickup: !needsShipping && needsPickup,
+          }),
+          signal: controller.signal,
+        })
+        const j = await r.json()
+        if (r.ok && j.ok) { setTaxPreview(j); setTaxError('') }
+        else { setTaxPreview(null); setTaxError(j.reason || j.error || 'Tax preview unavailable') }
+      } catch (e) {
+        if (e.name !== 'AbortError') { setTaxPreview(null); setTaxError('') }
+      } finally { setTaxLoading(false) }
+    }, 500)
+    return () => { clearTimeout(handle); controller.abort() }
+  }, [items, shippingAddress.line1, shippingAddress.line2, shippingAddress.city, shippingAddress.state, shippingAddress.zip, needsShipping, needsPickup, addressReadyForTax, applied?.code, epRateSel?.quoteId, canUseEP, contact.name])
+
+  const taxAmount = taxPreview?.tax || 0
+  const displayTotal = taxPreview?.ready ? taxPreview.total : grandTotal
+
   // Custom Checkout PIN gate
   const [customUnlocked, setCustomUnlocked] = useState(false)
   const [customPin, setCustomPin] = useState('')
@@ -475,7 +520,7 @@ export default function CheckoutPage() {
                   <motion.div key="stripe" initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-white/10">
                     <div className="flex items-center gap-2 text-sm text-white/80"><ShieldCheck className="w-4 h-4 text-[#A52443]"/> Secure checkout via Stripe. Apple Pay & Google Pay appear automatically on supported devices.</div>
                     <button onClick={stripeCheckout} disabled={!canPay || loading} className="mt-4 nz-orange-btn w-full py-3 rounded-full inline-flex items-center justify-center gap-2">
-                      {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Redirecting to Stripe…</>) : (<><CreditCard className="w-4 h-4"/>Pay ${grandTotal.toFixed(2)} securely</>)}
+                      {loading ? (<><Loader2 className="w-4 h-4 animate-spin"/>Redirecting to Stripe…</>) : (<><CreditCard className="w-4 h-4"/>Pay ${displayTotal.toFixed(2)} securely</>)}
                     </button>
                   </motion.div>
                 ) : method === 'custom' ? (
@@ -521,7 +566,7 @@ export default function CheckoutPage() {
                 ) : (
                   <motion.div key={method} initial={{opacity:0, y:8}} animate={{opacity:1, y:0}} className="mt-4 p-4 rounded-xl bg-white/[0.04] border border-white/10 space-y-4">
                     <div className="space-y-1">
-                      <div className="text-sm font-medium">Step 1 — Send <span className="nz-orange-text">${grandTotal.toFixed(2)}</span></div>
+                      <div className="text-sm font-medium">Step 1 — Send <span className="nz-orange-text">${displayTotal.toFixed(2)}</span></div>
                       <div className="text-xs text-white/60">Transfer the exact total to the account below.</div>
                     </div>
                     <div className="rounded-xl bg-black/30 border border-white/10 p-4 flex items-center justify-between gap-3">
@@ -555,8 +600,21 @@ export default function CheckoutPage() {
                       <div className="flex justify-between text-teal-300"><span>{applied.code} · −{Math.round(applied.discountPct*100)}%</span><span>−${discount.toFixed(2)}</span></div>
                     )}
                     <div className="flex justify-between text-white/70"><span>Shipping</span><span>{shipping === 0 ? 'Free (pickup)' : `$${shipping.toFixed(2)}`}</span></div>
+                    <div className="flex justify-between text-white/70">
+                      <span className="inline-flex items-center gap-1.5">Sales Tax {taxLoading && <Loader2 className="w-3 h-3 animate-spin"/>}</span>
+                      <span>
+                        {taxLoading ? '…' : (
+                          taxPreview?.ready ? (taxAmount > 0 ? `$${taxAmount.toFixed(2)}` : '$0.00') :
+                          (!needsShipping ? 'Calculated at payment' :
+                            (addressReadyForTax ? (taxError || '—') : 'Enter address'))
+                        )}
+                      </span>
+                    </div>
+                    {taxPreview?.ready && taxPreview.location?.state && (
+                      <div className="text-[10px] text-white/40 -mt-1">Tax location: {taxPreview.location.city}, {taxPreview.location.state} {taxPreview.location.postal_code}</div>
+                    )}
                     <div className="h-px bg-white/10 my-2"/>
-                    <div className="flex justify-between text-lg font-semibold"><span>Total</span><span className="nz-orange-text">${grandTotal.toFixed(2)}</span></div>
+                    <div className="flex justify-between text-lg font-semibold"><span>Total</span><span className="nz-orange-text">${displayTotal.toFixed(2)}</span></div>
                   </div>
 
                   {/* Promo code */}
