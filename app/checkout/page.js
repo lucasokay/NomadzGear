@@ -611,7 +611,20 @@ export default function CheckoutPage() {
                       </span>
                     </div>
                     {taxPreview?.ready && taxPreview.location?.state && (
-                      <div className="text-[10px] text-white/40 -mt-1">Tax location: {taxPreview.location.city}, {taxPreview.location.state} {taxPreview.location.postal_code}</div>
+                      <div className="text-[10px] text-white/40 -mt-1">
+                        Tax location: {taxPreview.location.city}, {taxPreview.location.state} {taxPreview.location.postal_code}
+                        {taxPreview.jurisdictionBreakdown?.[0]?.rate != null && ` · ${taxPreview.jurisdictionBreakdown[0].rate}%`}
+                        {' · calculated by Stripe Tax'}
+                      </div>
+                    )}
+                    {taxPreview?.ready && taxAmount === 0 && taxPreview.taxabilityReason && (
+                      <div className="text-[10px] text-white/40 -mt-1 italic">
+                        {taxPreview.taxabilityReason === 'not_collecting' && 'No tax registered for this state — $0 tax.'}
+                        {taxPreview.taxabilityReason === 'product_exempt' && 'Product tax-exempt in this jurisdiction.'}
+                        {taxPreview.taxabilityReason === 'customer_exempt' && 'Customer is tax-exempt.'}
+                        {taxPreview.taxabilityReason === 'excluded_territory' && 'Territory outside taxable region.'}
+                        {taxPreview.taxabilityReason === 'zero_rated' && 'Zero-rated in this jurisdiction.'}
+                      </div>
                     )}
                     <div className="h-px bg-white/10 my-2"/>
                     <div className="flex justify-between text-lg font-semibold"><span>Total</span><span className="nz-orange-text">${displayTotal.toFixed(2)}</span></div>

@@ -14,7 +14,8 @@ import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/c
 import { chat as geminiChat, analyzeImage as geminiAnalyze, NOMADZ_SYSTEM_PROMPT } from '@/lib/gemini'
 import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail, sendPrivateCouponEmail, smtpHealth, wrapHtmlEmail, textToHtml, sendOrderConfirmationEmail, sendOrderStatusEmail, sendReviewRequestEmail, escapeHtml } from '@/lib/mailer'
 import { signReviewToken, verifyReviewToken } from '@/lib/review-token'
-import { fetchNewInboxEmails, stripQuotedReply } from '@/lib/imap-poller'
+import { fetchNewInboxEmails, fetchNewSentEmails, fetchTrashEmails, stripQuotedReply } from '@/lib/imap-poller'
+import { moveMessage, setFlags, resolveFolders } from '@/lib/imap-actions'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 import { v2 as cloudinary } from 'cloudinary'
@@ -759,6 +760,19 @@ async function handleRoute(request, { params }) {
           shippingCents,
           address,
         })
+        // Extract per-jurisdiction breakdown for a clearer preview + surface Stripe's
+        // taxability reason so the customer / admin understand a $0 tax result.
+        const jurisdictionBreakdown = (taxRes.calculation?.tax_breakdown || []).map(t => ({
+          amount: t.amount,
+          taxableAmount: t.taxable_amount || null,
+          rate: t.tax_rate_details?.percentage_decimal ? Number(t.tax_rate_details.percentage_decimal) : null,
+          jurisdiction: t.tax_rate_details?.state || t.tax_rate_details?.country || null,
+          taxType: t.tax_rate_details?.tax_type || null,
+          reason: t.taxability_reason || null,
+          inclusive: !!t.inclusive,
+        }))
+        // Bubble up the strongest taxability reason so UI can display it.
+        const primaryReason = jurisdictionBreakdown.find(b => b.reason)?.reason || null
         return handleCORS(NextResponse.json({
           ok: true, ready: true,
           currency: taxRes.currency,
@@ -770,6 +784,8 @@ async function handleRoute(request, { params }) {
           calculationId: taxRes.calculationId,
           location: taxRes.location,
           breakdown: taxRes.breakdown,
+          jurisdictionBreakdown,
+          taxabilityReason: primaryReason,
         }))
       } catch (e) {
         return handleCORS(NextResponse.json({ ok: false, ready: false, reason: 'We couldn\'t calculate tax right now. ' + String(e?.message || '').slice(0, 200) }))
@@ -781,7 +797,8 @@ async function handleRoute(request, { params }) {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       if (!stripe) return handleCORS(NextResponse.json({ enabled: false, error: 'Stripe not configured' }))
       const regs = await listTaxRegistrations(stripe)
-      const mode = String(process.env.STRIPE_SECRET_KEY || '').startsWith('sk_live_') ? 'live' : 'test'
+      const key = String(process.env.STRIPE_SECRET_KEY || '')
+      const mode = (key.startsWith('sk_live_') || key.startsWith('rk_live_')) ? 'live' : 'test'
       return handleCORS(NextResponse.json({
         enabled: true,
         mode,
@@ -2531,6 +2548,7 @@ Rules:
       // Pull from BOTH email_messages (new) AND message_log (legacy blasts) so no thread is missing
       const [emails, logs] = await Promise.all([
         db.collection('email_messages').aggregate([
+          { $match: { deleted: { $ne: true } } },
           { $sort: { sentAt: -1 } },
           { $group: {
             _id: '$threadEmail',
@@ -2747,59 +2765,331 @@ Rules:
       return handleCORS(NextResponse.json({ ok: true }))
     }
 
-    // Sync new customer replies from Hostinger IMAP inbox
+    // Sync new customer replies from Hostinger IMAP inbox + sent + trash.
+    // Provider-independent: uses IMAP SPECIAL-USE folder detection.
+    // Result: local email_messages stays 1:1 with the Hostinger mailbox.
     if (route === '/admin/threads/sync-inbox' && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
-      // Persistent cursor so we only import new mail on each poll
-      const cursorDoc = await db.collection('kv').findOne({ key: 'imap_inbox_cursor' })
-      const sinceUid = cursorDoc?.value?.uid || 0
-      const res = await fetchNewInboxEmails({ sinceUid, limit: 100 })
-      if (!res.ok) return handleCORS(NextResponse.json({ error: res.error }, { status: 500 }))
+      const ownAddr = String(process.env.IMAP_USER || '').toLowerCase()
 
-      let imported = 0, skipped = 0
-      for (const em of res.emails) {
-        // Dedupe on messageId within the same thread
-        if (em.messageId) {
+      // === 1. Inbox (inbound) ===
+      const cursorInbox = await db.collection('kv').findOne({ key: 'imap_inbox_cursor' })
+      const sinceInbox = cursorInbox?.value?.uid || 0
+      const inRes = await fetchNewInboxEmails({ sinceUid: sinceInbox, limit: 100 })
+      let inboxImported = 0, inboxSkipped = 0
+      if (inRes.ok) {
+        for (const em of inRes.emails) {
+          if (em.messageId) {
+            const dup = await db.collection('email_messages').findOne({ 'imap.messageId': em.messageId })
+            if (dup) { inboxSkipped++; continue }
+          }
+          const entry = {
+            id: uuidv4(),
+            threadEmail: em.from,
+            direction: 'inbound',
+            subject: em.subject,
+            body: em.text || '',
+            rawBody: em.rawText || '',
+            html: em.html || null,
+            attachments: em.attachments || [],
+            sentAt: new Date(em.date).toISOString(),
+            by: 'customer',
+            channel: 'email',
+            source: 'imap_hostinger_inbox',
+            folder: 'inbox',
+            deleted: false,
+            read: em.seen === true,
+            imap: {
+              uid: em.uid, folder: 'inbox',
+              messageId: em.messageId, inReplyTo: em.inReplyTo, references: em.references,
+              fromName: em.fromName, to: em.to,
+            },
+          }
+          await db.collection('email_messages').insertOne(entry)
+          inboxImported++
+        }
+        if (inRes.latestUid && inRes.latestUid > sinceInbox) {
+          await db.collection('kv').updateOne({ key: 'imap_inbox_cursor' }, { $set: { key: 'imap_inbox_cursor', value: { uid: inRes.latestUid, at: new Date().toISOString() } } }, { upsert: true })
+        }
+      }
+
+      // === 2. Sent (outbound) — mirror real Hostinger Sent folder ===
+      const cursorSent = await db.collection('kv').findOne({ key: 'imap_sent_cursor' })
+      const sinceSent = cursorSent?.value?.uid || 0
+      const outRes = await fetchNewSentEmails({ sinceUid: sinceSent, limit: 100 })
+      let sentImported = 0, sentSkipped = 0
+      if (outRes.ok) {
+        for (const em of outRes.emails) {
+          // Dedupe by messageId
+          if (em.messageId) {
+            const dup = await db.collection('email_messages').findOne({ $or: [
+              { 'imap.messageId': em.messageId },
+              { outMessageId: em.messageId },
+            ] })
+            if (dup) {
+              // If it exists but doesn't have imap linkage yet, attach it now.
+              if (!dup.imap?.messageId) {
+                await db.collection('email_messages').updateOne({ id: dup.id }, { $set: { 'imap.messageId': em.messageId, 'imap.uid': em.uid, 'imap.folder': 'sent', folder: 'sent' } })
+              }
+              sentSkipped++; continue
+            }
+          }
+          const recipient = (em.to && em.to[0]) || null
+          if (!recipient) { sentSkipped++; continue }
+          const entry = {
+            id: uuidv4(),
+            threadEmail: recipient.toLowerCase(),
+            direction: 'outbound',
+            subject: em.subject,
+            body: em.text || '',
+            rawBody: em.rawText || '',
+            html: em.html || null,
+            attachments: em.attachments || [],
+            sentAt: new Date(em.date).toISOString(),
+            by: 'admin',
+            channel: 'email',
+            source: 'imap_hostinger_sent',
+            folder: 'sent',
+            deleted: false,
+            read: true,
+            deliveryStatus: 'sent',
+            outMessageId: em.messageId,
+            imap: {
+              uid: em.uid, folder: 'sent',
+              messageId: em.messageId, inReplyTo: em.inReplyTo, references: em.references,
+              from: ownAddr, to: em.to,
+            },
+          }
+          await db.collection('email_messages').insertOne(entry)
+          sentImported++
+        }
+        if (outRes.latestUid && outRes.latestUid > sinceSent) {
+          await db.collection('kv').updateOne({ key: 'imap_sent_cursor' }, { $set: { key: 'imap_sent_cursor', value: { uid: outRes.latestUid, at: new Date().toISOString() } } }, { upsert: true })
+        }
+      }
+
+      // === 3. Trash — mark any messages that landed in Trash locally too ===
+      const cursorTrash = await db.collection('kv').findOne({ key: 'imap_trash_cursor' })
+      const sinceTrash = cursorTrash?.value?.uid || 0
+      const trRes = await fetchTrashEmails({ sinceUid: sinceTrash, limit: 100 })
+      let trashImported = 0
+      if (trRes.ok) {
+        for (const em of trRes.emails) {
+          if (!em.messageId) continue
           const dup = await db.collection('email_messages').findOne({ 'imap.messageId': em.messageId })
-          if (dup) { skipped++; continue }
+          if (dup) {
+            if (!dup.deleted) {
+              await db.collection('email_messages').updateOne({ id: dup.id }, { $set: { deleted: true, folder: 'trash', 'imap.folder': 'trash', trashedAt: new Date().toISOString() } })
+              trashImported++
+            }
+            continue
+          }
+          // Import Trash-only records too so admin can restore them
+          const recipient = (em.to && em.to[0]) || ownAddr
+          const isOwn = em.from === ownAddr
+          await db.collection('email_messages').insertOne({
+            id: uuidv4(),
+            threadEmail: (isOwn ? recipient : em.from).toLowerCase(),
+            direction: isOwn ? 'outbound' : 'inbound',
+            subject: em.subject, body: em.text || '', html: em.html || null,
+            attachments: em.attachments || [], sentAt: new Date(em.date).toISOString(),
+            by: isOwn ? 'admin' : 'customer',
+            channel: 'email', source: 'imap_hostinger_trash', folder: 'trash', deleted: true,
+            read: em.seen === true,
+            imap: { uid: em.uid, folder: 'trash', messageId: em.messageId, inReplyTo: em.inReplyTo, references: em.references, fromName: em.fromName, to: em.to },
+          })
+          trashImported++
         }
-        const entry = {
-          id: uuidv4(),
-          threadEmail: em.from,
-          direction: 'inbound',
-          subject: em.subject,
-          body: em.text || '',       // already cleaned by stripQuotedReply
-          rawBody: em.rawText || '', // full original text for reference
-          html: em.html || null,
-          attachments: em.attachments || [],
-          sentAt: new Date(em.date).toISOString(),
-          by: 'customer',
-          channel: 'email',
-          source: 'imap_hostinger',
-          read: false,
-          imap: {
-            uid: em.uid,
-            messageId: em.messageId,
-            inReplyTo: em.inReplyTo,
-            references: em.references,
-            fromName: em.fromName,
-            to: em.to,
-          },
+        if (trRes.latestUid && trRes.latestUid > sinceTrash) {
+          await db.collection('kv').updateOne({ key: 'imap_trash_cursor' }, { $set: { key: 'imap_trash_cursor', value: { uid: trRes.latestUid, at: new Date().toISOString() } } }, { upsert: true })
         }
-        await db.collection('email_messages').insertOne(entry)
-        imported++
       }
 
-      // Update cursor
-      if (res.latestUid && res.latestUid > sinceUid) {
-        await db.collection('kv').updateOne(
-          { key: 'imap_inbox_cursor' },
-          { $set: { key: 'imap_inbox_cursor', value: { uid: res.latestUid, at: new Date().toISOString() } } },
-          { upsert: true }
-        )
-      }
-      return handleCORS(NextResponse.json({ ok: true, imported, skipped, latestUid: res.latestUid, totalFound: res.emails.length }))
+      return handleCORS(NextResponse.json({
+        ok: true,
+        inbox: { imported: inboxImported, skipped: inboxSkipped, latestUid: inRes.latestUid || null, error: inRes.ok ? null : inRes.error },
+        sent:  { imported: sentImported,  skipped: sentSkipped,  latestUid: outRes.latestUid || null, error: outRes.ok ? null : outRes.error },
+        trash: { imported: trashImported, latestUid: trRes.latestUid || null, error: trRes.ok ? null : trRes.error },
+        // Backwards compat for old UI
+        imported: inboxImported, skipped: inboxSkipped, latestUid: inRes.latestUid || 0, totalFound: (inRes.emails?.length || 0),
+      }))
     }
+
+    // === Admin messages: folder listings (inbox, sent, trash, drafts) ===
+    // Provider-independent view of what actually lives inside the Hostinger mailbox
+    // (mirrored locally in email_messages).  Every list here reflects real IMAP state.
+    if (route === '/admin/messages/folder' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const url = new URL(request.url)
+      const folder = String(url.searchParams.get('folder') || 'inbox').toLowerCase()
+      const limit = Math.min(500, parseInt(url.searchParams.get('limit') || '200'))
+      const q = url.searchParams.get('q') || ''
+
+      // Base filter — never mix folders.
+      const filter = { deleted: { $ne: true } }
+      if (folder === 'inbox')  Object.assign(filter, { direction: 'inbound' })
+      if (folder === 'sent')   Object.assign(filter, { direction: 'outbound' })
+      if (folder === 'trash')  { delete filter.deleted; Object.assign(filter, { deleted: true }) }
+      if (folder === 'drafts') { /* handled separately below */ }
+      if (q) {
+        const rx = { $regex: q.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&'), $options: 'i' }
+        filter.$or = [{ threadEmail: rx }, { subject: rx }, { body: rx }]
+      }
+
+      if (folder === 'drafts') {
+        const rows = await db.collection('email_drafts').find({}).sort({ updatedAt: -1 }).limit(limit).toArray()
+        return handleCORS(NextResponse.json({ folder, messages: rows.map(({ _id, ...r }) => ({ ...r, direction: 'draft' })) }))
+      }
+
+      const rows = await db.collection('email_messages').find(filter).sort({ sentAt: -1 }).limit(limit).toArray()
+      // Enrich outbound rows with customer name if available.
+      const emails = Array.from(new Set(rows.map(r => r.threadEmail).filter(Boolean)))
+      const custs = await db.collection('customers').find({ email: { $in: emails } }).project({ email: 1, name: 1 }).toArray()
+      const nameByEmail = Object.fromEntries(custs.map(c => [c.email, c.name]))
+      return handleCORS(NextResponse.json({
+        folder,
+        messages: rows.map(({ _id, ...r }) => ({
+          id: r.id,
+          threadEmail: r.threadEmail,
+          contactName: nameByEmail[r.threadEmail] || r.imap?.fromName || null,
+          direction: r.direction,
+          subject: r.subject,
+          preview: (r.body || '').slice(0, 140),
+          sentAt: r.sentAt,
+          read: r.read !== false,
+          deliveryStatus: r.deliveryStatus || (r.direction === 'outbound' ? 'sent' : null),
+          folder: r.folder || (r.direction === 'outbound' ? 'sent' : 'inbox'),
+          hasAttachments: (r.attachments || []).length > 0,
+          imapUid: r.imap?.uid || null,
+        })),
+      }))
+    }
+
+    // Get a single message by id (used to open a Sent or Trash message).
+    const singleMsgMatch = route.match(/^\/admin\/messages\/([\w-]+)$/)
+    if (singleMsgMatch && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const doc = await db.collection('email_messages').findOne({ id: singleMsgMatch[1] })
+      if (!doc) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const { _id, ...clean } = doc
+      // Include related customer + orders
+      const [cust, orders] = await Promise.all([
+        db.collection('customers').findOne({ email: doc.threadEmail }, { projection: { email:1, name:1, phone:1 } }),
+        db.collection('orders').find({ 'contact.email': doc.threadEmail }).project({ code:1, status:1, totals:1, createdAt:1 }).sort({ createdAt: -1 }).limit(5).toArray(),
+      ])
+      return handleCORS(NextResponse.json({
+        message: clean,
+        customer: cust ? { ...cust, _id: undefined } : null,
+        orders: orders.map(({ _id, ...o }) => o),
+      }))
+    }
+
+    // Move a single message to Trash — updates BOTH local state AND Hostinger IMAP.
+    if (singleMsgMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const doc = await db.collection('email_messages').findOne({ id: singleMsgMatch[1] })
+      if (!doc) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      // Push to IMAP Trash (best-effort — local state still updated even if IMAP fails)
+      let imapResult = { ok: false, skipped: true }
+      if (doc.imap?.uid) {
+        const folders = await resolveFolders()
+        const trashPath = folders?.trash
+        const fromPath = doc.folder === 'sent' ? folders?.sent : folders?.inbox
+        if (trashPath && fromPath) {
+          imapResult = await moveMessage({ fromFolder: fromPath, uid: doc.imap.uid, toFolder: trashPath })
+        }
+      }
+      await db.collection('email_messages').updateOne({ id: doc.id }, { $set: { deleted: true, folder: 'trash', 'imap.folder': 'trash', trashedAt: new Date().toISOString() } })
+      return handleCORS(NextResponse.json({ ok: true, imapMoved: imapResult.ok, imapError: imapResult.error || null }))
+    }
+
+    // Restore a message from Trash — updates BOTH local state AND Hostinger IMAP.
+    const restoreMatch = route.match(/^\/admin\/messages\/([\w-]+)\/restore$/)
+    if (restoreMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const doc = await db.collection('email_messages').findOne({ id: restoreMatch[1] })
+      if (!doc) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      let imapResult = { ok: false, skipped: true }
+      if (doc.imap?.uid) {
+        const folders = await resolveFolders()
+        const trashPath = folders?.trash
+        const restoreTo = doc.direction === 'outbound' ? folders?.sent : folders?.inbox
+        if (trashPath && restoreTo) {
+          imapResult = await moveMessage({ fromFolder: trashPath, uid: doc.imap.uid, toFolder: restoreTo })
+        }
+      }
+      const nextFolder = doc.direction === 'outbound' ? 'sent' : 'inbox'
+      await db.collection('email_messages').updateOne({ id: doc.id }, { $set: { deleted: false, folder: nextFolder, 'imap.folder': nextFolder }, $unset: { trashedAt: '' } })
+      return handleCORS(NextResponse.json({ ok: true, imapMoved: imapResult.ok, imapError: imapResult.error || null }))
+    }
+
+    // Mark a message read/unread (both local + IMAP flag).
+    const readMatch = route.match(/^\/admin\/messages\/([\w-]+)\/read$/)
+    if (readMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const { read } = await request.json().catch(() => ({ read: true }))
+      const doc = await db.collection('email_messages').findOne({ id: readMatch[1] })
+      if (!doc) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      if (doc.imap?.uid) {
+        const folders = await resolveFolders()
+        const path = doc.folder === 'trash' ? folders?.trash : (doc.direction === 'outbound' ? folders?.sent : folders?.inbox)
+        if (path) await setFlags({ folder: path, uid: doc.imap.uid, add: read ? ['\\Seen'] : [], remove: read ? [] : ['\\Seen'] })
+      }
+      await db.collection('email_messages').updateOne({ id: doc.id }, { $set: { read: !!read } })
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // Forward a message — sends a new outbound to a recipient and threads it inside the original conversation.
+    const forwardMatch = route.match(/^\/admin\/messages\/([\w-]+)\/forward$/)
+    if (forwardMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const doc = await db.collection('email_messages').findOne({ id: forwardMatch[1] })
+      if (!doc) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const { to, note = '', subject: subjectOverride } = await request.json()
+      if (!to) return handleCORS(NextResponse.json({ error: 'to is required' }, { status: 400 }))
+      const originalSubject = doc.subject || '(no subject)'
+      const subject = subjectOverride || (originalSubject.startsWith('Fwd:') ? originalSubject : `Fwd: ${originalSubject}`)
+      const noteHtml = note.trim() ? `<div style="font-size:14px;line-height:1.6;white-space:pre-wrap;margin-bottom:16px;">${escapeHtml(note)}</div>` : ''
+      const originalBlock = `
+        <div style="border-top:2px solid #e0e0e0;padding-top:14px;margin-top:14px;">
+          <div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#7A1028;font-weight:700;margin-bottom:10px;">— Forwarded message —</div>
+          <div style="font-size:12px;color:#555;margin-bottom:4px;"><b>From:</b> ${escapeHtml(doc.imap?.fromName || doc.threadEmail || '')} &lt;${escapeHtml(doc.threadEmail || '')}&gt;</div>
+          <div style="font-size:12px;color:#555;margin-bottom:4px;"><b>Date:</b> ${new Date(doc.sentAt).toLocaleString()}</div>
+          <div style="font-size:12px;color:#555;margin-bottom:4px;"><b>Subject:</b> ${escapeHtml(originalSubject)}</div>
+          <div style="font-size:12px;color:#555;margin-bottom:14px;"><b>To:</b> ${escapeHtml((doc.imap?.to || []).join(', ') || doc.threadEmail || '')}</div>
+          <div style="font-size:14px;line-height:1.6;white-space:pre-wrap;background:#fafafa;padding:14px;border-radius:8px;">${escapeHtml(doc.body || '')}</div>
+        </div>`
+      const bodyHtml = noteHtml + originalBlock
+      const html = wrapHtmlEmail({ subject, bodyHtml, previewText: `Fwd: ${(doc.body || '').slice(0, 120)}` })
+      const r = await sendEmail({
+        to, subject, html,
+        meta: { emailType: 'forward', orderCode: null },
+      })
+      const now = new Date().toISOString()
+      const entry = {
+        id: uuidv4(),
+        threadEmail: String(to).toLowerCase(),
+        direction: 'outbound',
+        subject,
+        body: (note ? note + '\n\n' : '') + `--- Forwarded from ${doc.threadEmail} on ${new Date(doc.sentAt).toLocaleString()} ---\n` + (doc.body || ''),
+        attachments: doc.attachments || [],
+        sentAt: now,
+        by: 'admin',
+        channel: 'email',
+        source: 'forward',
+        folder: 'sent',
+        deleted: false,
+        read: true,
+        deliveryStatus: r.ok ? 'sent' : (r.skipped ? 'skipped' : 'failed'),
+        deliveryError: r.ok ? null : (r.error || r.reason || null),
+        outMessageId: r.ok ? r.messageId : null,
+        forwardedFrom: { messageId: doc.id, from: doc.threadEmail, sentAt: doc.sentAt, subject: doc.subject },
+      }
+      await db.collection('email_messages').insertOne(entry)
+      return handleCORS(NextResponse.json({ ok: r.ok, forwarded: r.ok, message: { ...entry, _id: undefined }, providerResponse: r.providerResponse || null, error: r.ok ? null : (r.error || r.reason) }))
+    }
+
+
 
     // Log a customer reply manually — Ashley copies text from her Hostinger inbox and pastes it here
     const threadLogInMatch = route.match(/^\/admin\/threads\/([^/]+)\/log-inbound$/)

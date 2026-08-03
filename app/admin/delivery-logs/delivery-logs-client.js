@@ -134,8 +134,13 @@ export default function DeliveryLogsClient() {
                   <td className="py-2 px-3 text-white/60 text-[10px]">
                     {r.reason && <span className="font-mono">{r.reason}</span>}
                     {r.errorCode && <span className="font-mono ml-1">[{r.errorCode}]</span>}
+                    {r.nodeErrorCode && <span className="font-mono ml-1 text-amber-300">{r.nodeErrorCode}</span>}
+                    {r.permanent && <span className="ml-1 text-red-300 font-semibold">PERM</span>}
+                    {r.retryAttempt > 0 && <span className="ml-1 text-amber-300">retry#{r.retryAttempt}</span>}
+                    {r.providerResponse && <span className="block text-emerald-200/70 mt-0.5 max-w-md truncate font-mono" title={r.providerResponse}>{r.providerResponse}</span>}
                     {r.errorMessage && <span className="block text-white/40 mt-0.5 max-w-md truncate">{r.errorMessage}</span>}
                     {r.providerMessageId && <span className="block font-mono text-white/30 text-[9px] truncate max-w-md">{r.providerMessageId}</span>}
+                    {r.dkimSigned && <span className="text-[9px] text-emerald-300 ml-1">DKIM</span>}
                   </td>
                 </tr>
               )
