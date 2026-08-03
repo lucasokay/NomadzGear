@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell, Shirt, FileText, DollarSign, ShoppingBag, Percent, Mail, ClipboardList } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell, Shirt, FileText, DollarSign, ShoppingBag, Percent, Mail, ClipboardList, Wand2 } from 'lucide-react'
 import { useState } from 'react'
 
 const GROUPS = [
@@ -41,6 +41,7 @@ const GROUPS = [
     { href: '/admin/tax',             label: 'Sales Tax',           icon: Percent },
   ]},
   { title: 'System', items: [
+    { href: '/admin/site-builder',    label: 'Site Builder',        icon: Wand2 },
     { href: '/admin/settings',        label: 'Settings',            icon: Settings },
   ]},
 ]

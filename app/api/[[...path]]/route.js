@@ -16,6 +16,9 @@ import { sendEmail, sendCustomerReply, sendWelcomeEmail, sendPasswordResetEmail,
 import { signReviewToken, verifyReviewToken } from '@/lib/review-token'
 import { fetchNewInboxEmails, fetchNewSentEmails, fetchTrashEmails, stripQuotedReply } from '@/lib/imap-poller'
 import { moveMessage, setFlags, resolveFolders } from '@/lib/imap-actions'
+import * as builderStore from '@/lib/site-builder/store'
+import { isBuilderEnabled } from '@/lib/site-builder/feature-flag'
+import { listBlockTypes } from '@/lib/site-builder/blocks'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 import { v2 as cloudinary } from 'cloudinary'
@@ -3153,6 +3156,125 @@ Rules:
       if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       return handleCORS(NextResponse.json({ user: u }))
     }
+
+    // ==========================================================================
+    // Phase 10 · SITE BUILDER API
+    // All routes admin-only.  Feature-flagged via SITE_BUILDER_ENABLED.
+    // Isolated from Orders / Products / Payments / Auth business logic.
+    // Only READ from builder_* collections and shared media (Cloudinary).
+    // ==========================================================================
+    const builderGuard = () => {
+      if (!getAdminUser()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+      if (!isBuilderEnabled()) return NextResponse.json({ error: 'Site Builder is disabled in this environment. Set SITE_BUILDER_ENABLED=true to enable.' }, { status: 503 })
+      return null
+    }
+    if (route === '/admin/builder/blocks' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json({ blocks: listBlockTypes() }))
+    }
+    if (route === '/admin/builder/pages' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json({ pages: await builderStore.listPages() }))
+    }
+    if (route === '/admin/builder/pages' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const b = await request.json()
+      const doc = await builderStore.createPage({ title: b.title, slug: b.slug, createdBy: getAdminUser().u })
+      return handleCORS(NextResponse.json(doc))
+    }
+    const builderPageMatch = route.match(/^\/admin\/builder\/pages\/([\w-]+)$/)
+    if (builderPageMatch && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const page = await builderStore.getPage(builderPageMatch[1])
+      if (!page) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const [draftRevision, publishedRevision] = await Promise.all([
+        builderStore.getRevision(page.draftRevisionId),
+        builderStore.getRevision(page.publishedRevisionId),
+      ])
+      return handleCORS(NextResponse.json({ page, draftRevision, publishedRevision }))
+    }
+    if (builderPageMatch && method === 'PATCH') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const patch = await request.json()
+      const doc = await builderStore.updatePage(builderPageMatch[1], patch, getAdminUser().u)
+      return handleCORS(NextResponse.json(doc))
+    }
+    if (builderPageMatch && method === 'DELETE') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json(await builderStore.deletePage(builderPageMatch[1])))
+    }
+    const builderDraftMatch = route.match(/^\/admin\/builder\/pages\/([\w-]+)\/draft$/)
+    if (builderDraftMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const { tree, note } = await request.json()
+        const r = await builderStore.saveDraft(builderDraftMatch[1], tree, getAdminUser().u, note)
+        return handleCORS(NextResponse.json({ ok: true, ...r }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const builderPublishMatch = route.match(/^\/admin\/builder\/pages\/([\w-]+)\/publish$/)
+    if (builderPublishMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const doc = await builderStore.publishDraft(builderPublishMatch[1], getAdminUser().u)
+        return handleCORS(NextResponse.json({ ok: true, page: doc }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const builderUnpubMatch = route.match(/^\/admin\/builder\/pages\/([\w-]+)\/unpublish$/)
+    if (builderUnpubMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const doc = await builderStore.unpublishPage(builderUnpubMatch[1])
+      return handleCORS(NextResponse.json({ ok: true, page: doc }))
+    }
+    const builderRevsMatch = route.match(/^\/admin\/builder\/pages\/([\w-]+)\/revisions$/)
+    if (builderRevsMatch && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json({ revisions: await builderStore.listRevisions(builderRevsMatch[1]) }))
+    }
+    const builderRestoreMatch = route.match(/^\/admin\/builder\/pages\/([\w-]+)\/restore$/)
+    if (builderRestoreMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const { revisionId } = await request.json()
+      try {
+        const r = await builderStore.restoreRevision(builderRestoreMatch[1], revisionId, getAdminUser().u)
+        return handleCORS(NextResponse.json({ ok: true, ...r }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    if (route === '/admin/builder/media' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json({ media: await builderStore.listMedia() }))
+    }
+    if (route === '/admin/builder/media' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      if (!process.env.CLOUDINARY_CLOUD_NAME) return handleCORS(NextResponse.json({ error: 'Cloudinary not configured' }, { status: 503 }))
+      const { data, filename, folder = 'nomadz-builder' } = await request.json()
+      if (!data) return handleCORS(NextResponse.json({ error: 'data is required' }, { status: 400 }))
+      try {
+        const uploaded = await cloudinary.uploader.upload(data, { folder, public_id: filename ? String(filename).replace(/[^a-z0-9-_]/gi,'_').slice(0, 60) : undefined, resource_type: 'auto' })
+        const entry = await builderStore.addMedia({
+          url: uploaded.secure_url, publicId: uploaded.public_id,
+          format: uploaded.format, width: uploaded.width, height: uploaded.height, bytes: uploaded.bytes, folder,
+          createdBy: getAdminUser().u,
+        })
+        return handleCORS(NextResponse.json(entry))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 500 }))
+      }
+    }
+    const builderMediaMatch = route.match(/^\/admin\/builder\/media\/([\w-]+)$/)
+    if (builderMediaMatch && method === 'DELETE') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json(await builderStore.deleteMedia(builderMediaMatch[1])))
+    }
+    // ========================= End SITE BUILDER API ============================
+
+
 
     if (route === '/admin/stats' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
