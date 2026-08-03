@@ -46,6 +46,15 @@ export default function BuilderListClient() {
         <button onClick={() => setShowNew(true)} className="nz-orange-btn px-4 py-2 rounded-lg text-sm inline-flex items-center gap-2"><Plus className="w-4 h-4"/>New page</button>
       </div>
 
+      <div className="nz-card p-4 flex items-center gap-4 text-sm">
+        <div className="w-10 h-10 rounded-lg bg-[#A52443]/20 text-[#A52443] flex items-center justify-center flex-shrink-0"><Layout className="w-5 h-5"/></div>
+        <div className="flex-1 min-w-0">
+          <div className="font-semibold">Global Design System</div>
+          <div className="text-xs text-white/60">Colors, typography, spacing, radius, shadows &amp; button styles — a single theme powers every published Builder page.</div>
+        </div>
+        <Link href="/admin/site-builder/themes" className="nz-orange-btn px-4 py-2 rounded-lg text-sm inline-flex items-center gap-2 flex-shrink-0">Manage themes</Link>
+      </div>
+
       {showNew && (
         <div className="nz-card p-5 space-y-3 max-w-xl">
           <h2 className="font-semibold">Create a new page</h2>

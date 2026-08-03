@@ -1840,3 +1840,75 @@ agent_communication:
   - agent: "testing"
     message: "PHASE 9 CLOSEOUT ROUND 2 VERIFICATION COMPLETE (24/31 tests passed, 77.4% success rate). All 7 critical Phase 9 round 2 fixes verified working: (1) ✅ Sent tab filtering via /api/admin/email/log?status=sent - returns 18 sent emails with correct structure. (2) ✅ Forward composer - POST /api/admin/email/send working, emails delivered via Hostinger SMTP. (3) ✅ Archive functionality - PATCH /api/admin/threads/:email with archived:true working. (4) ✅ Message Blast page loads with correct UI, endpoint POST /api/admin/messages/blast working. (5) ✅ Multi-provider SMTP - tested 6 providers (Gmail, Yahoo, Outlook, iCloud, custom domain, .org), all working. Blocked domain handling correct. (6) ✅ Stripe Tax status - GET /api/admin/tax/status confirms root cause: registrations.active=0 (no active registrations in Stripe account). (7) ✅ Sidebar - all 8 group headers present (Main, Sales & Orders, Products, Customers & Support, Communications, Marketing, Shipping & Tax, System). (8) ✅ Regressions - all critical existing flows working (shipping status, threads, email health, templates, log). MINOR NOTES: 7 test failures were due to test expectations not matching actual API response structures (e.g., threads returns {threads:[...]} not [...] directly, which is correct API design). Some 502 errors during testing were transient server restarts due to memory threshold. NO CRITICAL BUGS FOUND. All Phase 9 closeout round 2 features are production-ready."
 
+
+## PHASE 6 · VISUAL BUILDER — GLOBAL DESIGN SYSTEM & THEME BUILDER (Feb 2026)
+
+Scope: centralized token engine (colors, typography, spacing, radius, shadows, buttons)
++ CSS variable architecture (`--nz-*`) + Theme CRUD/Publish/Draft + live editor with
+preview panel. Existing Builder blocks (Heading, Text, Button) refactored to consume
+tokens via CSS variables. Zero impact on shop / checkout / admin / studio (isolated
+inside `.nz-themed` wrapper on `/site/<slug>` pages).
+
+**Files added:**
+- `/app/lib/site-builder/theme-tokens.js` · `DEFAULT_TOKENS`, `sanitizeTokens`,
+  `tokensToCssVars`, `themeBaseStylesheet`, `makeDefaultTheme`
+- `/app/app/admin/site-builder/themes/page.js` · list route (SSR)
+- `/app/app/admin/site-builder/themes/themes-list-client.js` · list UI
+  (Create / Duplicate / Publish / Delete)
+- `/app/app/admin/site-builder/themes/[id]/page.js` · editor route (SSR)
+- `/app/app/admin/site-builder/themes/[id]/theme-editor-client.js` · six-tab editor
+  (Colors · Typography · Spacing · Radius · Shadows · Buttons) with live preview
+
+**Files modified:**
+- `/app/lib/site-builder/store.js` · added `listThemes`, `getTheme`, `createTheme`,
+  `updateTheme`, `deleteTheme`, `duplicateTheme`, `publishTheme`, `unpublishTheme`,
+  `ensureDefaultTheme`. `getActiveTheme` now strips `_id`.
+- `/app/lib/site-builder/renderer.jsx` · new `themeCssVars` delegates to token helper;
+  `themeBaseline` exports baseline stylesheet; Heading/Text/Button use CSS variables
+  through classes `nz-btn nz-btn-{primary|secondary|ghost|outline}` instead of hardcoded
+  colors/paddings.
+- `/app/app/site/[slug]/page.js` · injects both `:root{--nz-*}` and `.nz-themed{...}`
+  baseline stylesheet; wraps output in `.nz-themed` so tokens scope cleanly.
+- `/app/app/api/[[...path]]/route.js` · added 7 new endpoints under
+  `/api/admin/builder/themes` (list, create, get, update, delete, duplicate, publish,
+  unpublish). List endpoint lazily seeds default theme on first read.
+- `/app/app/admin/site-builder/list-client.js` · surfaced a "Manage themes" card at
+  the top of Pages list linking to the theme system.
+
+**Design decisions:**
+- One and only one theme may have `isActive: true` at a time.  `publishTheme` runs an
+  atomic two-step Mongo update:  first `updateMany({isActive:true, id:{$ne:id}}, {…false})`,
+  then set target isActive:true.  Refuses to delete an active theme.
+- Every mutation re-runs `sanitizeTokens` server-side so a rogue payload cannot inject
+  `url()`, `expression()`, `<script>`, oversized strings, or unknown fields.
+- Colors accept hex / rgb / rgba / hsl / hsla / `transparent` / `currentColor` /
+  scoped `var(--nz-*)`.  Lengths accept px/rem/em/%/vh/vw.
+- Baseline stylesheet is scoped to `.nz-themed`; it never leaks to `/shop`,
+  `/checkout`, `/admin`, `/studio`.
+- Editor preview replicates the exact SSR variable set so what you see matches what
+  gets published (no drift between design surface and production render).
+
+**cURL verification (Feb 2026):**
+- ✅ `GET /api/admin/builder/themes` (auto-seeds Nomadz Default on first call)
+- ✅ `POST /api/admin/builder/themes` (creates Ocean Theme with custom primary/secondary)
+- ✅ `PATCH /api/admin/builder/themes/:id` (updates name + tokens.colors.primary + tokens.radius.md, re-sanitized)
+- ✅ `POST /api/admin/builder/themes/:id/duplicate` (creates "(Copy)" of source)
+- ✅ `POST /api/admin/builder/themes/:id/publish` (atomically activates target, deactivates all others)
+- ✅ `DELETE /api/admin/builder/themes/:id` (rejects active theme with 400 + error message)
+- ✅ `DELETE /api/admin/builder/themes/:id` (succeeds on inactive/draft themes)
+- ✅ Live SSR check: changing `tokens.colors.primary` on active theme immediately
+  surfaces at `/site/test-landing` inside `--nz-color-primary` CSS var (proven by grep).
+- ✅ SSR emits all expected variable categories: `--nz-color-*`, `--nz-h1..h6-{size,line,weight,tracking}`,
+  `--nz-p-*`, `--nz-space-{xs,sm,md,lg,xl,2xl,3xl}`, `--nz-radius-{none,sm,md,lg,xl,full}`,
+  `--nz-shadow-{sm,md,lg,xl}`, `--nz-btn-{variant}-{prop}`, `--nz-container`, `--nz-font-{heading,body,mono,base}`.
+- ✅ Baseline stylesheet includes `.nz-themed h1..h6`, `.nz-themed p`, `.nz-btn`, all
+  four button variants with hover states.
+- ✅ Admin UI: `GET /admin/site-builder/themes` (200), `GET /admin/site-builder/themes/:id` (200).
+
+**Deferred to later phases (per user's credit-focused scope):**
+- Advanced component variants (badge/input/link styles)
+- Uploaded custom font files (currently font stacks only)
+- JSON Export/Import UI (data model supports it; UI can be added later)
+- Page-level token overrides
+- Theme presets library beyond the default seed
+

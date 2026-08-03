@@ -6,6 +6,7 @@
 // the DB already contains sanitized data (belt-and-braces against corrupt docs).
 
 import { BLOCKS, sanitizeTree } from './blocks'
+import { tokensToCssVars, themeBaseStylesheet } from './theme-tokens'
 
 // Phase 5 · Responsive CSS emitter.
 // Walk the tree and generate a scoped stylesheet with @media queries for every
@@ -164,34 +165,34 @@ function Container({ props, children }) {
 
 function Heading({ props }) {
   const Tag = `h${props.level}`
-  const style = inlineStyle({ textAlign: props.align, color: props.color, fontSize: props.size, margin: 0, lineHeight: 1.15 })
+  // Only override tokens if the user provided explicit values on the block.
+  // Empty ⇒ inherit from the theme baseline stylesheet (nz-themed h1..h6).
+  const style = inlineStyle({ textAlign: props.align, color: props.color || undefined, fontSize: props.size || undefined, margin: 0 })
   return <Tag style={style}>{props.text}</Tag>
 }
 
 function Text({ props }) {
-  const style = inlineStyle({ textAlign: props.align, color: props.color, fontSize: props.size, margin: 0, lineHeight: 1.6 })
+  const style = inlineStyle({ textAlign: props.align, color: props.color || undefined, fontSize: props.size || undefined, margin: 0 })
   return <p style={style}>{props.text}</p>
 }
 
 function Button({ props }) {
   const align = props.align
-  const btnStyle = inlineStyle({
-    display: 'inline-block',
-    padding: props.size === 'sm' ? '8px 16px' : props.size === 'lg' ? '16px 32px' : '12px 24px',
-    fontSize: props.size === 'sm' ? '13px' : props.size === 'lg' ? '17px' : '15px',
-    fontWeight: 600,
-    textDecoration: 'none',
-    borderRadius: '999px',
-    background: props.variant === 'primary' ? '#0a0a0a' : props.variant === 'secondary' ? '#A52443' : props.variant === 'ghost' ? 'transparent' : 'transparent',
-    color: props.variant === 'ghost' ? '#0a0a0a' : props.variant === 'link' ? '#7A1028' : '#ffffff',
-    border: props.variant === 'ghost' ? '1.5px solid #0a0a0a' : 'none',
-    cursor: 'pointer',
-  })
+  const variant = ['primary','secondary','ghost','link'].includes(props.variant) ? props.variant : 'primary'
+  // Map legacy `link` variant to the outline class.
+  const cls = `nz-btn nz-btn-${variant === 'link' ? 'outline' : variant}`
+  // Optional per-size adjustments via inline style — kept minimal so the theme
+  // owns the visual language.
+  const sizeStyle = props.size === 'sm'
+    ? { fontSize: '13px' }
+    : props.size === 'lg'
+      ? { fontSize: '17px' }
+      : { fontSize: '15px' }
   const wrapStyle = inlineStyle({ textAlign: align })
-  if (!props.href) return <div style={wrapStyle}><span style={btnStyle}>{props.text}</span></div>
+  if (!props.href) return <div style={wrapStyle}><span className={cls} style={sizeStyle}>{props.text}</span></div>
   return (
     <div style={wrapStyle}>
-      <a href={props.href} target={props.newTab ? '_blank' : undefined} rel={props.newTab ? 'noopener noreferrer' : undefined} style={btnStyle}>{props.text}</a>
+      <a href={props.href} target={props.newTab ? '_blank' : undefined} rel={props.newTab ? 'noopener noreferrer' : undefined} className={cls} style={sizeStyle}>{props.text}</a>
     </div>
   )
 }
@@ -249,20 +250,16 @@ export function RenderTree({ tree, editable = false }) {
   return <RenderBlock node={clean} editable={editable}/>
 }
 
-// Utility for the theme CSS injector — Phase 6 will flesh this out.
+// Utility for the theme CSS injector — Phase 6.
+// Delegates to the token helper so a single source of truth governs which
+// CSS variables get emitted.  Keeps the old export name so callers (page.js,
+// editor iframe) don't need to change.
 export function themeCssVars(theme) {
-  if (!theme?.tokens) return ''
-  const t = theme.tokens
-  const flat = {
-    '--nzb-color-primary':     t.colors?.primary || '#0a0a0a',
-    '--nzb-color-secondary':   t.colors?.secondary || '#A52443',
-    '--nzb-color-accent':      t.colors?.accent || '#7A1028',
-    '--nzb-color-background':  t.colors?.background || '#ffffff',
-    '--nzb-color-text':        t.colors?.text || '#0a0a0a',
-    '--nzb-font-heading':      t.typography?.headingFont || 'Inter, sans-serif',
-    '--nzb-font-body':         t.typography?.bodyFont || 'Inter, sans-serif',
-    '--nzb-radius-md':         t.radius?.md || '8px',
-    '--nzb-container':         t.containerMaxWidth ? `${t.containerMaxWidth}px` : '1200px',
-  }
-  return Object.entries(flat).map(([k,v]) => `${k}:${v}`).join(';')
+  return tokensToCssVars(theme?.tokens || {})
+}
+
+// Baseline stylesheet consumed by the /site/[slug] wrapper so H1..H6, P, and
+// button variants pick up the theme automatically.
+export function themeBaseline(theme) {
+  return themeBaseStylesheet(theme?.tokens || {})
 }

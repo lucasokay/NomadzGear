@@ -2,8 +2,8 @@
 // unless ?preview=1&pageId=... is passed AND an admin session is present.
 // This route lives at /site/<slug> — mounting on / or /shop would be a Phase 10
 // migration decision, gated by explicit admin action.
-import { getPage, getPageBySlug, getRevision, getActiveTheme } from '@/lib/site-builder/store'
-import { RenderTree, themeCssVars, generateResponsiveStylesheet } from '@/lib/site-builder/renderer'
+import { getPage, getPageBySlug, getRevision, getActiveTheme, ensureDefaultTheme } from '@/lib/site-builder/store'
+import { RenderTree, themeCssVars, themeBaseline, generateResponsiveStylesheet } from '@/lib/site-builder/renderer'
 import { sanitizeTree } from '@/lib/site-builder/blocks'
 import { isBuilderEnabled } from '@/lib/site-builder/feature-flag'
 import { notFound } from 'next/navigation'
@@ -49,15 +49,17 @@ export default async function BuilderSitePage({ params, searchParams }) {
 
   if (!rev) notFound()
 
-  const theme = await getActiveTheme()
+  const theme = await getActiveTheme() || await ensureDefaultTheme()
   const cssVars = themeCssVars(theme)
+  const baseline = themeBaseline(theme)
   // Phase 5 · Responsive stylesheet.  Sanitize first so ids match wrappers.
   const cleanTree = sanitizeTree(rev.tree)
   const responsiveCss = generateResponsiveStylesheet(cleanTree, theme)
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--nzb-color-background,#ffffff)', color: 'var(--nzb-color-text,#0a0a0a)', fontFamily: 'var(--nzb-font-body, Inter, sans-serif)' }}>
+    <div className="nz-themed" style={{ minHeight: '100vh', background: 'var(--nz-color-background,#ffffff)', color: 'var(--nz-color-foreground,#0a0a0a)', fontFamily: 'var(--nz-font-body, Inter, sans-serif)' }}>
       {cssVars && <style dangerouslySetInnerHTML={{ __html: `:root{${cssVars}}` }}/>}
+      {baseline && <style dangerouslySetInnerHTML={{ __html: baseline }}/>}
       {responsiveCss && <style dangerouslySetInnerHTML={{ __html: responsiveCss }}/>}
       {previewMode && (
         <>

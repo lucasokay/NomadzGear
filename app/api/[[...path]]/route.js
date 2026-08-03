@@ -3272,6 +3272,85 @@ Rules:
       const g = builderGuard(); if (g) return handleCORS(g)
       return handleCORS(NextResponse.json(await builderStore.deleteMedia(builderMediaMatch[1])))
     }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Phase 6 · THEME CRUD (Global Design System)
+    // Only ONE theme is `isActive` at a time.  Publishing atomically swaps
+    // which theme is served on every /site/<slug> page.
+    // ─────────────────────────────────────────────────────────────────────
+    if (route === '/admin/builder/themes' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      // Seed the default theme lazily on first read so the admin panel always
+      // has at least one row to display and the public renderer never runs
+      // theme-less.
+      await builderStore.ensureDefaultTheme(getAdminUser().u)
+      return handleCORS(NextResponse.json({ themes: await builderStore.listThemes() }))
+    }
+    if (route === '/admin/builder/themes' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const b = await request.json()
+      try {
+        const doc = await builderStore.createTheme({ name: b.name, tokens: b.tokens, createdBy: getAdminUser().u })
+        return handleCORS(NextResponse.json(doc))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const builderThemeMatch = route.match(/^\/admin\/builder\/themes\/([\w-]+)$/)
+    if (builderThemeMatch && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const t = await builderStore.getTheme(builderThemeMatch[1])
+      if (!t) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      return handleCORS(NextResponse.json({ theme: t }))
+    }
+    if (builderThemeMatch && method === 'PATCH') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const patch = await request.json()
+      try {
+        const t = await builderStore.updateTheme(builderThemeMatch[1], patch, getAdminUser().u)
+        return handleCORS(NextResponse.json({ theme: t }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    if (builderThemeMatch && method === 'DELETE') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        return handleCORS(NextResponse.json(await builderStore.deleteTheme(builderThemeMatch[1])))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const builderThemeDupMatch = route.match(/^\/admin\/builder\/themes\/([\w-]+)\/duplicate$/)
+    if (builderThemeDupMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const t = await builderStore.duplicateTheme(builderThemeDupMatch[1], getAdminUser().u)
+        return handleCORS(NextResponse.json({ theme: t }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const builderThemePubMatch = route.match(/^\/admin\/builder\/themes\/([\w-]+)\/publish$/)
+    if (builderThemePubMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const t = await builderStore.publishTheme(builderThemePubMatch[1], getAdminUser().u)
+        return handleCORS(NextResponse.json({ theme: t }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    const builderThemeUnpubMatch = route.match(/^\/admin\/builder\/themes\/([\w-]+)\/unpublish$/)
+    if (builderThemeUnpubMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const t = await builderStore.unpublishTheme(builderThemeUnpubMatch[1])
+        return handleCORS(NextResponse.json({ theme: t }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
     // ========================= End SITE BUILDER API ============================
 
 
