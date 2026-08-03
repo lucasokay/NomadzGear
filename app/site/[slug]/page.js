@@ -71,10 +71,15 @@ export default async function BuilderSitePage({ params, searchParams }) {
             .nzb-drag-handle{position:absolute;top:-14px;left:-14px;width:24px;height:24px;background:#7A1028;color:#fff;display:none;align-items:center;justify-content:center;border-radius:6px;cursor:grab;font-size:11px;font-weight:700;letter-spacing:0.05em;z-index:9997;box-shadow:0 2px 6px rgba(0,0,0,0.3)}
             [data-block-id]:hover>.nzb-drag-handle,[data-block-id].nzb-selected>.nzb-drag-handle{display:inline-flex}
             .nzb-drag-handle:active{cursor:grabbing}
+            /* Phase 4 · Inline editing state */
+            [data-block-id].nzb-editing{outline:2.5px solid #10b981 !important;outline-offset:-1px;background:rgba(16,185,129,0.04);cursor:text !important}
+            [data-block-id].nzb-editing [contenteditable]{outline:none;cursor:text;caret-color:#7A1028;min-height:1em;white-space:pre-wrap}
+            [data-block-id].nzb-editing>.nzb-drag-handle{display:none !important}
+            .nzb-edit-hint{position:absolute;top:-22px;right:-2px;background:#10b981;color:#fff;font-size:10px;letter-spacing:0.08em;text-transform:uppercase;font-weight:700;padding:2px 6px;border-radius:4px;z-index:9998;pointer-events:none;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3)}
           ` }}/>
-          {/* Runtime script: click-select + native HTML5 drag + drop indicators + parent postMessage protocol. */}
+          {/* Runtime script: click-select + native HTML5 drag + inline text edit + parent postMessage protocol. */}
           <script dangerouslySetInnerHTML={{ __html: `(function(){
-            var lastSel=null,dragBlockId=null,lastDropTarget=null;
+            var lastSel=null,dragBlockId=null,lastDropTarget=null,editingEl=null,editingOriginal=null,editableChild=null;
             function post(m){try{parent.postMessage(Object.assign({source:'nz-builder'},m),'*')}catch(e){}}
             function clearDropIndicators(){document.querySelectorAll('[data-drop-position]').forEach(function(el){el.removeAttribute('data-drop-position')});document.querySelectorAll('.nzb-drop-target').forEach(function(el){el.classList.remove('nzb-drop-target')})}
             // Attach a drag handle to every block wrapper (except the root section, which is not draggable).
@@ -84,18 +89,102 @@ export default async function BuilderSitePage({ params, searchParams }) {
               var h=document.createElement('span');h.className='nzb-drag-handle';h.textContent='::';h.title='Drag to move';
               el.appendChild(h);
             });
+            // ─────────── Phase 4 · Inline text editing ───────────
+            // Only heading & text blocks are editable inline.
+            function isTextEditable(el){var t=el&&el.getAttribute&&el.getAttribute('data-block-type');return t==='heading'||t==='text'}
+            function findInnerText(el){
+              // Heading blocks render <h1..h6>; text blocks render <p>.  Use the
+              // first matching child of the wrapper.
+              var t=el.getAttribute('data-block-type');
+              if(t==='heading')return el.querySelector('h1,h2,h3,h4,h5,h6');
+              if(t==='text')return el.querySelector('p');
+              return null;
+            }
+            function commitEdit(save){
+              if(!editingEl||!editableChild)return;
+              var id=editingEl.getAttribute('data-block-id');
+              // .textContent strips ALL HTML — only plain text goes to the server.
+              // This is our client-side XSS/malformed-markup guard.  React on the
+              // server also escapes text on render, so this is defence-in-depth.
+              var newText=String(editableChild.textContent||'').replace(/\\u200B/g,'');
+              editableChild.removeAttribute('contenteditable');
+              editableChild.blur();
+              editingEl.classList.remove('nzb-editing');
+              // Restore draggable on the wrapper
+              editingEl.setAttribute('draggable','true');
+              // Remove the edit hint badge if any
+              var hint=editingEl.querySelector('.nzb-edit-hint');if(hint)hint.remove();
+              if(save && newText!==editingOriginal){
+                post({type:'text-change',blockId:id,text:newText});
+              } else if(!save){
+                // Restore original DOM immediately (parent editor also owns state,
+                // but doing this here avoids a flicker until iframe reloads).
+                editableChild.textContent=editingOriginal;
+              }
+              post({type:'editing-end',blockId:id,saved:!!save});
+              editingEl=null;editableChild=null;editingOriginal=null;
+            }
+            function startEdit(el){
+              if(!isTextEditable(el))return;
+              if(editingEl){commitEdit(true)}
+              var inner=findInnerText(el);if(!inner)return;
+              editingEl=el;editableChild=inner;editingOriginal=String(inner.textContent||'');
+              el.classList.add('nzb-editing');
+              // While editing we disable draggable so text selection works.
+              el.setAttribute('draggable','false');
+              inner.setAttribute('contenteditable','true');
+              inner.setAttribute('spellcheck','true');
+              // Hint badge for clarity
+              var hint=document.createElement('span');hint.className='nzb-edit-hint';hint.textContent=el.getAttribute('data-block-type')==='heading'?'Enter=save · Esc=cancel':'Enter=newline · ⌘/Ctrl+Enter=save · Esc=cancel';
+              el.appendChild(hint);
+              inner.focus();
+              // Place cursor at end
+              try{var r=document.createRange();r.selectNodeContents(inner);r.collapse(false);var sel=window.getSelection();sel.removeAllRanges();sel.addRange(r)}catch(e){}
+              post({type:'editing-start',blockId:el.getAttribute('data-block-id')});
+            }
+            document.addEventListener('dblclick',function(e){
+              var el=e.target.closest('[data-block-id]');if(!el)return;
+              if(!isTextEditable(el))return;
+              e.preventDefault();e.stopPropagation();
+              startEdit(el);
+            },true);
+            document.addEventListener('keydown',function(e){
+              if(!editingEl||!editableChild)return;
+              // Esc → cancel
+              if(e.key==='Escape'){e.preventDefault();commitEdit(false);return}
+              // Cmd/Ctrl+Enter → save
+              if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();commitEdit(true);return}
+              // Enter behavior:  heading = save & exit; text = insert newline
+              if(e.key==='Enter'&&!e.shiftKey){
+                var t=editingEl.getAttribute('data-block-type');
+                if(t==='heading'){e.preventDefault();commitEdit(true);return}
+                // For text, allow default newline (browsers insert <br> or \\n)
+              }
+            },true);
+            document.addEventListener('mousedown',function(e){
+              if(!editingEl)return;
+              // Click OUTSIDE the currently edited block → save & exit.
+              if(!editingEl.contains(e.target)){commitEdit(true)}
+            },true);
+            // Prevent accidental drag while editing (belt-and-braces — the
+            // draggable=false attribute above already covers most cases).
+            document.addEventListener('dragstart',function(e){
+              if(editingEl && (editingEl.contains(e.target) || e.target===editingEl)){e.preventDefault();return false}
+            },true);
+            // ─────────── End Phase 4 ───────────
             // Click \u2192 select
             document.addEventListener('click',function(e){
+              // Ignore clicks that happen inside an actively-edited block.
+              if(editingEl && editingEl.contains(e.target))return;
               var el=e.target.closest('[data-block-id]');if(!el)return;
               e.preventDefault();e.stopPropagation();
               if(lastSel)lastSel.classList.remove('nzb-selected');
               el.classList.add('nzb-selected');lastSel=el;
               post({type:'select',blockId:el.getAttribute('data-block-id'),blockType:el.getAttribute('data-block-type')});
             },true);
-            // Prevent inner links/buttons from swallowing the click in edit mode
             document.addEventListener('mouseover',function(e){var el=e.target.closest('a,button');if(el&&el.closest('[data-block-id]'))el.style.pointerEvents='none'},true);
-            // Native HTML5 drag lifecycle
             document.addEventListener('dragstart',function(e){
+              if(editingEl)return; // never start drag from an editing block
               var el=e.target.closest('[data-block-id]');if(!el||el===document.querySelector('[data-block-id]'))return;
               dragBlockId=el.getAttribute('data-block-id');
               el.classList.add('nzb-dragging');
@@ -103,17 +192,15 @@ export default async function BuilderSitePage({ params, searchParams }) {
               post({type:'dragstart',blockId:dragBlockId});
             });
             document.addEventListener('dragover',function(e){
-              // Palette-drop from parent editor: dataTransfer types include 'text/nz-new-block'
               var newType=null;try{newType=Array.from(e.dataTransfer.types||[]).indexOf('text/nz-new-block')>=0}catch(err){}
               var el=e.target.closest('[data-block-id]');if(!el){clearDropIndicators();return}
               e.preventDefault();
               clearDropIndicators();
               var targetId=el.getAttribute('data-block-id');
-              if(!newType && targetId===dragBlockId)return; // cannot drop onto itself
+              if(!newType && targetId===dragBlockId)return;
               var rect=el.getBoundingClientRect();
               var relY=(e.clientY-rect.top)/rect.height;
               var pos='before';
-              // The middle third of a container-type block means "drop INSIDE".
               var isContainer=(el.getAttribute('data-block-type')==='section'||el.getAttribute('data-block-type')==='container');
               if(isContainer && relY>0.30 && relY<0.70){pos='inside'}
               else if(relY>0.5){pos='after'}
@@ -141,7 +228,6 @@ export default async function BuilderSitePage({ params, searchParams }) {
               document.querySelectorAll('.nzb-dragging').forEach(function(el){el.classList.remove('nzb-dragging')});
               clearDropIndicators();dragBlockId=null;lastDropTarget=null;
             });
-            // Signal ready
             post({type:'canvas-ready'});
           })();` }}/>
         </>

@@ -189,7 +189,13 @@ export default function EditClient({ pageId }) {
         body: JSON.stringify({ tree, note: 'Auto-save' }),
       })
       const j = await r.json()
-      if (j.ok) { dirtyRef.current = false; setAutoSaved(Date.now()); setPreviewTs(Date.now()) }
+      if (j.ok) {
+        dirtyRef.current = false; setAutoSaved(Date.now())
+        // Do NOT reload the iframe while the user is actively editing text inline —
+        // it would blow away their cursor. The iframe already reflects the latest
+        // text via contenteditable, so a reload is redundant.
+        if (!suppressReloadRef.current) setPreviewTs(Date.now())
+      }
       else show(false, j.error || 'Save failed')
     } catch (e) { show(false, 'Save error: ' + e.message) }
     finally { setSaving(false) }
@@ -221,11 +227,16 @@ export default function EditClient({ pageId }) {
 
   // ── postMessage from iframe canvas ───────────────────────────────────────
   // Protocol:
-  //   { source:'nz-builder', type:'select',  blockId, blockType }
-  //   { source:'nz-builder', type:'dragstart', blockId }
-  //   { source:'nz-builder', type:'move',    sourceId, targetId, position }
-  //   { source:'nz-builder', type:'insert-new', blockType, targetId, position }
+  //   { source:'nz-builder', type:'select',         blockId, blockType }
+  //   { source:'nz-builder', type:'dragstart',      blockId }
+  //   { source:'nz-builder', type:'move',           sourceId, targetId, position }
+  //   { source:'nz-builder', type:'insert-new',     blockType, targetId, position }
+  //   { source:'nz-builder', type:'editing-start',  blockId }
+  //   { source:'nz-builder', type:'editing-end',    blockId, saved }
+  //   { source:'nz-builder', type:'text-change',    blockId, text }
   //   { source:'nz-builder', type:'canvas-ready' }
+  const [editingId, setEditingId] = useState(null)
+  const suppressReloadRef = useRef(false)
   useEffect(() => {
     function onMsg(ev) {
       const m = ev.data
@@ -233,6 +244,9 @@ export default function EditClient({ pageId }) {
       if (m.type === 'select') setSelectedId(m.blockId)
       else if (m.type === 'move') applyMove(m.sourceId, m.targetId, m.position)
       else if (m.type === 'insert-new') applyInsertNew(m.blockType, m.targetId, m.position)
+      else if (m.type === 'editing-start') { setEditingId(m.blockId); setSelectedId(m.blockId); suppressReloadRef.current = true }
+      else if (m.type === 'editing-end')   { setEditingId(null); suppressReloadRef.current = false }
+      else if (m.type === 'text-change')   applyTextChange(m.blockId, m.text)
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
@@ -259,6 +273,27 @@ export default function EditClient({ pageId }) {
     if (!inserted) { show(false, `${blockType} cannot be dropped there`); return }
     setTree(inserted)
     setSelectedId(newNode.id)
+    scheduleAutoSave()
+  }, [tree, setTree, scheduleAutoSave])
+
+  // ── Phase 4 · Inline text edit ──────────────────────────────────────────
+  // Updates a heading or text block's `text` prop from the canvas' inline
+  // contenteditable field.  Text is plain-text only (see iframe script), so
+  // there is no XSS surface — but we also cap length as belt-and-braces.
+  const applyTextChange = useCallback((blockId, newText) => {
+    if (!tree || !blockId) return
+    const info = findNode(tree, blockId)
+    if (!info) return
+    const t = info.node.type
+    if (t !== 'heading' && t !== 'text') return   // never accept text updates on other types
+    const cap = t === 'heading' ? 500 : 5000
+    const clean = String(newText || '').slice(0, cap)
+    if (clean === (info.node.props?.text || '')) return
+    const next = clone(tree)
+    const found = findNode(next, blockId)
+    if (!found) return
+    found.node.props = { ...found.node.props, text: clean }
+    setTree(next)             // undo/redo history push happens here
     scheduleAutoSave()
   }, [tree, setTree, scheduleAutoSave])
 
@@ -500,9 +535,18 @@ export default function EditClient({ pageId }) {
             <div className="text-white/50 text-xs text-center py-10">
               <Layout className="w-6 h-6 mx-auto mb-2 opacity-40"/>
               Click any block in the canvas to edit its properties.
+              <div className="mt-2 text-[10px] text-white/40">Double-click a Heading or Text on the canvas to edit inline.</div>
             </div>
           ) : (
-            <Inspector node={selected} onChange={updateSelectedProps} onVisibility={updateSelectedVisibility} onRemove={removeSelected} onDuplicate={duplicateSelected} onMove={moveSelected} isRoot={selected.id === tree?.id}/>
+            <>
+              {editingId === selected.id && (
+                <div className="mb-3 px-2 py-1.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px] inline-flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"/>
+                  Editing inline on canvas · text field disabled here until you exit
+                </div>
+              )}
+              <Inspector node={selected} onChange={updateSelectedProps} onVisibility={updateSelectedVisibility} onRemove={removeSelected} onDuplicate={duplicateSelected} onMove={moveSelected} isRoot={selected.id === tree?.id} editingId={editingId}/>
+            </>
           )}
         </aside>
       </div>
@@ -588,8 +632,10 @@ function Layer({ node, depth, selectedId, onSelect, onDropLayer }) {
 // ────────────────────────────────────────────────────────────────────────────
 // Inspector — typed inputs per block type
 // ────────────────────────────────────────────────────────────────────────────
-function Inspector({ node, onChange, onVisibility, onRemove, onDuplicate, onMove, isRoot }) {
+function Inspector({ node, onChange, onVisibility, onRemove, onDuplicate, onMove, isRoot, editingId }) {
   const p = node.props || {}
+  const isEditingInline = editingId === node.id
+  const disableTextInput = isEditingInline && (node.type === 'heading' || node.type === 'text')
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between pb-2 border-b border-white/10">
@@ -625,14 +671,14 @@ function Inspector({ node, onChange, onVisibility, onRemove, onDuplicate, onMove
         <TextField label="Radius" value={p.radius} onChange={v=>onChange({radius:v})} placeholder="0px"/>
       </>}
       {node.type === 'heading' && <>
-        <TextField label="Text" value={p.text} onChange={v=>onChange({text:v})} multiline/>
+        <TextField label="Text" value={p.text} onChange={v=>onChange({text:v})} multiline disabled={disableTextInput}/>
         <SelectField label="Level" value={String(p.level)} onChange={v=>onChange({level: Number(v)})} options={['1','2','3','4','5','6']}/>
         <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} options={['left','center','right']}/>
         <TextField label="Color" value={p.color} onChange={v=>onChange({color:v})} placeholder="e.g. #A52443"/>
         <TextField label="Font size" value={p.size} onChange={v=>onChange({size:v})} placeholder="e.g. 48px"/>
       </>}
       {node.type === 'text' && <>
-        <TextField label="Text" value={p.text} onChange={v=>onChange({text:v})} multiline rows={5}/>
+        <TextField label="Text" value={p.text} onChange={v=>onChange({text:v})} multiline rows={5} disabled={disableTextInput}/>
         <SelectField label="Align" value={p.align} onChange={v=>onChange({align:v})} options={['left','center','right','justify']}/>
         <TextField label="Color" value={p.color} onChange={v=>onChange({color:v})}/>
         <TextField label="Font size" value={p.size} onChange={v=>onChange({size:v})}/>
@@ -681,13 +727,13 @@ function Inspector({ node, onChange, onVisibility, onRemove, onDuplicate, onMove
 }
 
 // Tiny form primitives
-function TextField({ label, value, onChange, multiline, rows = 2, placeholder }) {
+function TextField({ label, value, onChange, multiline, rows = 2, placeholder, disabled }) {
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">{label}</div>
+      <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">{label}{disabled && <span className="ml-1 text-emerald-300 normal-case tracking-normal">(inline on canvas)</span>}</div>
       {multiline
-        ? <textarea value={value || ''} onChange={e=>onChange(e.target.value)} rows={rows} placeholder={placeholder} className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
-        : <input value={value || ''} onChange={e=>onChange(e.target.value)} placeholder={placeholder} className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443]"/>}
+        ? <textarea value={value || ''} onChange={e=>onChange(e.target.value)} rows={rows} placeholder={placeholder} disabled={disabled} className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] disabled:opacity-50 disabled:cursor-not-allowed"/>
+        : <input value={value || ''} onChange={e=>onChange(e.target.value)} placeholder={placeholder} disabled={disabled} className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] disabled:opacity-50 disabled:cursor-not-allowed"/>}
     </div>
   )
 }
