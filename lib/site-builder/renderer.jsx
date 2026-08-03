@@ -105,21 +105,28 @@ function Divider({ props }) {
 
 const RENDERERS = { section: Section, container: Container, heading: Heading, text: Text, button: Button, image: ImageBlock, spacer: Spacer, divider: Divider }
 
-export function RenderBlock({ node, breakpoint = 'desktop' }) {
+export function RenderBlock({ node, breakpoint = 'desktop', editable = false }) {
   if (!node) return null
   const spec = BLOCKS[node.type]
   if (!spec) return null
   if (node.visibility && node.visibility[breakpoint] === false) return null
   const R = RENDERERS[node.type]
   if (!R) return null
-  const kids = (node.children || []).map(c => <RenderBlock key={c.id} node={c} breakpoint={breakpoint}/>)
-  return <R props={node.props}>{kids}</R>
+  const kids = (node.children || []).map(c => <RenderBlock key={c.id} node={c} breakpoint={breakpoint} editable={editable}/>)
+  const rendered = <R props={node.props}>{kids}</R>
+  if (!editable) return rendered
+  // Edit mode: wrap so the editor script can hit-test clicks & show outlines.
+  return (
+    <div data-block-id={node.id} data-block-type={node.type} style={{ position: 'relative', outline: '1px dashed transparent', outlineOffset: '-1px' }}>
+      {rendered}
+    </div>
+  )
 }
 
-export function RenderTree({ tree }) {
+export function RenderTree({ tree, editable = false }) {
   const clean = sanitizeTree(tree)
   if (!clean) return null
-  return <RenderBlock node={clean}/>
+  return <RenderBlock node={clean} editable={editable}/>
 }
 
 // Utility for the theme CSS injector — Phase 6 will flesh this out.
