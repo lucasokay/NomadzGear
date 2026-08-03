@@ -7,6 +7,7 @@
 
 import { BLOCKS, sanitizeTree } from './blocks'
 import { tokensToCssVars, themeBaseStylesheet } from './theme-tokens'
+import { LegacySlot } from './legacy-slots.jsx'
 
 // Phase 5 · Responsive CSS emitter.
 // Walk the tree and generate a scoped stylesheet with @media queries for every
@@ -219,7 +220,121 @@ function Divider({ props }) {
   return <hr style={{ border: 0, borderTop: `${props.thickness} solid ${props.color}`, margin: `${props.marginY} 0` }}/>
 }
 
-const RENDERERS = { section: Section, container: Container, heading: Heading, text: Text, button: Button, image: ImageBlock, spacer: Spacer, divider: Divider }
+// ─── Phase 7 · Header / Footer / Homepage blocks ─────────────────────────
+function LogoBlock({ props }) {
+  const wrapStyle = inlineStyle({ textAlign: props.align, display: 'flex', alignItems: 'center', justifyContent: props.align === 'center' ? 'center' : props.align === 'right' ? 'flex-end' : 'flex-start', gap: '10px' })
+  const imgStyle = inlineStyle({ width: props.width, height: props.height, objectFit: 'contain' })
+  const inner = (
+    <>
+      {props.url ? <img src={props.url} alt={props.alt || 'Logo'} style={imgStyle}/> : null}
+      {props.showText && props.text ? <span style={{ fontFamily: 'var(--nz-font-heading)', fontWeight: 700, fontSize: '18px', letterSpacing: '0.02em' }}>{props.text}</span> : null}
+    </>
+  )
+  return <div style={wrapStyle}>{props.href ? <a href={props.href} style={{ display:'inline-flex', alignItems:'center', gap:'10px', textDecoration: 'none', color: 'inherit' }}>{inner}</a> : inner}</div>
+}
+
+function NavMenuBlock({ props }) {
+  const wrap = inlineStyle({
+    display: 'flex', gap: props.gap,
+    flexDirection: props.orientation === 'vertical' ? 'column' : 'row',
+    alignItems: props.orientation === 'vertical' ? (props.align === 'right' ? 'flex-end' : props.align === 'center' ? 'center' : 'flex-start') : 'center',
+    justifyContent: props.align === 'right' ? 'flex-end' : props.align === 'center' ? 'center' : 'flex-start',
+    flexWrap: 'wrap',
+  })
+  const link = inlineStyle({
+    color: props.color || 'inherit', textDecoration: 'none',
+    fontSize: props.fontSize || undefined, letterSpacing: props.letterSpacing || undefined, fontWeight: props.weight || undefined,
+    position: 'relative', display: 'inline-flex', alignItems: 'center', gap: '6px',
+  })
+  return (
+    <nav style={wrap} className="nz-nav-menu">
+      {(props.items || []).map((it, i) => (
+        <div key={i} className="nz-nav-item" style={{ position:'relative' }}>
+          <a href={it.href || '#'} style={link}>{it.label}{it.children?.length ? <span style={{ opacity:0.6, fontSize:'10px' }}>▾</span> : null}</a>
+          {it.children?.length > 0 && (
+            <div className="nz-nav-dropdown" style={{ position:'absolute', top:'100%', left:0, minWidth:'180px', background:'var(--nz-color-background,#111)', border:'1px solid var(--nz-color-border,rgba(255,255,255,0.1))', borderRadius:'var(--nz-radius-md,8px)', padding:'8px 0', boxShadow:'var(--nz-shadow-lg, 0 10px 30px rgba(0,0,0,0.4))', display:'none', flexDirection:'column', zIndex: 60, marginTop:'4px' }}>
+              {it.children.map((ch, j) => (
+                <a key={j} href={ch.href || '#'} style={{ padding:'8px 16px', color:'inherit', textDecoration:'none', fontSize:'13px', whiteSpace:'nowrap' }}>{ch.label}</a>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+      {/* Show dropdown on hover via a scoped tag rule */}
+      <style dangerouslySetInnerHTML={{ __html: `.nz-nav-item:hover>.nz-nav-dropdown{display:flex !important}` }}/>
+    </nav>
+  )
+}
+
+function IconWrap({ href, label, children }) {
+  return <a href={href} aria-label={label} style={{ display:'inline-flex', alignItems:'center', justifyContent:'center', color: 'inherit', textDecoration: 'none', width:'36px', height:'36px', borderRadius:'999px' }}>{children}</a>
+}
+function IconBarBlock({ props }) {
+  const wrap = inlineStyle({
+    display: 'flex', gap: props.gap, alignItems: 'center',
+    justifyContent: props.align === 'right' ? 'flex-end' : props.align === 'center' ? 'center' : 'flex-start',
+    color: props.color || 'inherit',
+  })
+  const sz = { width: props.size, height: props.size }
+  return (
+    <div style={wrap}>
+      {props.showSearch && (
+        <IconWrap href={props.searchHref} label="Search">
+          <svg xmlns="http://www.w3.org/2000/svg" style={sz} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        </IconWrap>
+      )}
+      {props.showAccount && (
+        <IconWrap href={props.accountHref} label="Account">
+          <svg xmlns="http://www.w3.org/2000/svg" style={sz} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>
+        </IconWrap>
+      )}
+      {props.showCart && (
+        <IconWrap href={props.cartHref} label="Cart">
+          <svg xmlns="http://www.w3.org/2000/svg" style={sz} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 0-8 0"/></svg>
+        </IconWrap>
+      )}
+    </div>
+  )
+}
+
+function SocialIconsBlock({ props }) {
+  const wrap = inlineStyle({
+    display:'flex', gap: props.gap, alignItems:'center',
+    justifyContent: props.align === 'right' ? 'flex-end' : props.align === 'center' ? 'center' : 'flex-start',
+    color: props.color || 'inherit',
+  })
+  const sz = { width: props.size, height: props.size }
+  const PATH = {
+    instagram: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" style={sz}><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/></svg>,
+    facebook:  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" style={sz}><path d="M22 12a10 10 0 1 0-11.5 9.9v-7H8v-3h2.5V9.5C10.5 7 12 5.7 14.2 5.7c1 0 2.1.2 2.1.2v2.3h-1.2c-1.2 0-1.6.7-1.6 1.5V12h2.7l-.4 3H13.5v7A10 10 0 0 0 22 12z"/></svg>,
+    twitter:   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" style={sz}><path d="M18.244 2H21l-6.522 7.451L22.5 22h-6.02l-4.71-6.163L6.5 22H3.744l6.98-7.978L1.5 2h6.166l4.256 5.626L18.244 2Zm-1.06 18.373h1.663L7.36 3.503H5.6L17.184 20.373Z"/></svg>,
+    youtube:   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" style={sz}><path d="M23 12s0-3.7-.5-5.4a2.8 2.8 0 0 0-2-2C18.7 4 12 4 12 4s-6.7 0-8.5.6a2.8 2.8 0 0 0-2 2C1 8.3 1 12 1 12s0 3.7.5 5.4a2.8 2.8 0 0 0 2 2c1.8.6 8.5.6 8.5.6s6.7 0 8.5-.6a2.8 2.8 0 0 0 2-2C23 15.7 23 12 23 12ZM10 15.5v-7l6 3.5-6 3.5Z"/></svg>,
+    tiktok:    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" style={sz}><path d="M19.6 6.5a5 5 0 0 1-3-4.5H13v13.4a3 3 0 1 1-2-2.8V9a6 6 0 1 0 5 5.9V9.4a8 8 0 0 0 3.6.9V6.7c-.1 0-.1 0 0-.2Z"/></svg>,
+    linkedin:  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" style={sz}><path d="M4 4a2 2 0 1 1 4 0 2 2 0 0 1-4 0Zm0 4h4v12H4V8Zm7 0h4v2c.6-1 2-2 4-2 3 0 4 2 4 5v7h-4v-6c0-1.5-.6-2.5-2-2.5s-2 1-2 2.5V20h-4V8Z"/></svg>,
+    etsy:      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" style={sz}><path d="M9 3h11v3h-2c0-1-.5-1-1-1h-4v6h3c1 0 1-.5 1-1v-1h2v6h-2v-1c0-.5 0-1-1-1h-3v5c0 1 .5 1 1 1h4c1 0 1-.5 1-1V17h2v4H9v-2c1 0 1-.4 1-1V6c0-.6 0-1-1-1V3Z"/></svg>,
+    pinterest: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" style={sz}><path d="M12 2a10 10 0 0 0-3.6 19.3c-.1-.8-.2-2 0-2.9l1-4.4s-.3-.5-.3-1.3c0-1.3.7-2.2 1.6-2.2.8 0 1.2.6 1.2 1.3 0 .8-.5 2-.8 3.1-.2.9.5 1.7 1.4 1.7 1.7 0 3-1.8 3-4.3 0-2.2-1.6-3.8-4-3.8-2.7 0-4.4 2-4.4 4.2 0 .8.3 1.7.7 2.2l.2.5-.4 1.4c-.1.2-.2.3-.4.2-1.5-.7-2.4-2.9-2.4-4.6 0-3.8 2.7-7.2 7.9-7.2 4.1 0 7.3 3 7.3 6.9 0 4.1-2.6 7.4-6.2 7.4a3.3 3.3 0 0 1-2.8-1.4l-.8 2.9c-.3 1-1 2.4-1.5 3.2A10 10 0 1 0 12 2Z"/></svg>,
+  }
+  return (
+    <div style={wrap}>
+      {(props.items || []).map((it, i) => (
+        <a key={i} href={it.href} target="_blank" rel="noopener noreferrer" aria-label={it.platform} style={{ display:'inline-flex', color:'inherit', textDecoration:'none' }}>
+          {PATH[it.platform] || PATH.instagram}
+        </a>
+      ))}
+    </div>
+  )
+}
+
+function LegacySlotBlock({ props }) {
+  // Server component wrapper — the actual legacy component is a Client
+  // Component loaded via next/dynamic, so this stays isomorphic.
+  return <LegacySlot name={props.name}/>
+}
+
+const RENDERERS = {
+  section: Section, container: Container, heading: Heading, text: Text, button: Button, image: ImageBlock, spacer: Spacer, divider: Divider,
+  logo: LogoBlock, 'nav-menu': NavMenuBlock, 'icon-bar': IconBarBlock, 'social-icons': SocialIconsBlock, 'legacy-slot': LegacySlotBlock,
+}
 
 export function RenderBlock({ node, breakpoint = 'desktop', editable = false }) {
   if (!node) return null

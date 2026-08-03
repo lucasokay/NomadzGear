@@ -1912,3 +1912,143 @@ inside `.nz-themed` wrapper on `/site/<slug>` pages).
 - Page-level token overrides
 - Theme presets library beyond the default seed
 
+
+## PHASE 7 · HEADER/FOOTER BUILDER + HOMEPAGE MIGRATION (Feb 2026)
+
+Scope: introduce global Header/Footer as first-class Builder pages, an idempotent
+Homepage migration that converts the live `/` React homepage into a Builder page
+tree, a per-page “Set as Home” assignment, a “Restore Original Homepage” safety
+switch and a dedicated `HOMEPAGE_BUILDER_ENABLED` feature flag.  Isolation is
+strict — legacy React source files are preserved and remain the immediate
+fallback whenever the feature flag is off or no active home is assigned.
+
+**Files added:**
+- `/app/lib/site-builder/homepage-migrate.js` · idempotent
+  `migrateHomepage({ force })` + `restoreLegacyHomepage()` — builds the block
+  trees for home / _header / _footer and wires them into `builder_site`.
+- `/app/lib/site-builder/legacy-slots.jsx` · secure allowlist mapping
+  legacy-slot names to real React components via `next/dynamic`.  Reject-by-default
+  behavior for unknown names.
+- `/app/app/home-legacy.js` · former `/app/app/page.js` content preserved
+  verbatim as the default export (safety fallback) plus new named exports for
+  each homepage section (`HeroCopy`, `FeatureBar`, `ProductCategoryCards`,
+  `ProductsDetailed`, `HowItWorks`, `BottomFeatureStrip`, `CtaBlock`, `FaqBlock`,
+  `ParticleHaze`, `ProcessSection`, `HeroTshirtStatic`).
+
+**Files replaced (safe rewrite):**
+- `/app/app/page.js` · new async server component that decides between
+  Builder home + global header/footer render OR the legacy `<HomeLegacy/>`
+  component.  Preserves site-wide metadata; when Builder is active, prefers the
+  Builder page’s own SEO.
+- `/app/app/admin/site-builder/list-client.js` · new Global Homepage Control
+  panel (feature flag status, Migrate / Restore buttons, Header/Footer/Home
+  slot cards) + Set-as-Home / Unassign controls on each page card.
+
+**Files modified:**
+- `/app/lib/site-builder/blocks.js` · added 5 new block types with sanitizers:
+  `logo`, `nav-menu`, `icon-bar`, `social-icons`, `legacy-slot`.
+- `/app/lib/site-builder/renderer.jsx` · added SSR renderers for the same 5
+  new blocks, including inline-SVG social icons (no external assets) and a
+  `<style>` rule for CSS-only nav-menu dropdown hover behavior.
+- `/app/lib/site-builder/store.js` · `builder_pages.type` field
+  (`'page'|'header'|'footer'`), new `builder_site` singleton collection,
+  `getSite / updateSite / setActiveHomepage / getSiteChrome`.  Slug regex
+  extended to accept `_header` / `_footer`.
+- `/app/lib/site-builder/feature-flag.js` · new `isHomepageBuilderEnabled()` —
+  defaults OFF everywhere unless `HOMEPAGE_BUILDER_ENABLED=true`.
+- `/app/app/site/[slug]/page.js` · public renderer now rejects
+  `type === 'header'` and `type === 'footer'` pages with a 404 so
+  `/site/_header` cannot leak internal chrome.
+- `/app/app/api/[[...path]]/route.js` · new endpoints
+  `/api/admin/builder/site` (GET/PATCH), `/api/admin/builder/homepage/migrate`
+  (POST, idempotent), `/api/admin/builder/homepage/restore` (POST),
+  `/api/admin/builder/pages/:id/set-home` (POST, only accepts published pages).
+- `/app/.env` · added `HOMEPAGE_BUILDER_ENABLED=true` (preview only —
+  production defaults to OFF).
+
+**Database changes:**
+- **New collection `builder_site`** (singleton) — `{ id:'site',
+  activeHomePageId, headerPageId, footerPageId, updatedAt }`.  Nothing else
+  reads or writes it; every mutation is upsert-safe.
+- **New field on `builder_pages`**: `type` (`'page'|'header'|'footer'`).
+  Existing pages continue to work; the code treats missing `type` as `'page'`.
+- Migration inserts three canonical rows: `slug='home'` (type=page),
+  `slug='_header'` (type=header), `slug='_footer'` (type=footer).  Detected
+  by slug on subsequent calls to prevent duplication.
+
+**API changes:**
+- `GET  /api/admin/builder/site` → `{ site, homepageBuilderEnabled }`
+- `PATCH /api/admin/builder/site` → update `activeHomePageId | headerPageId | footerPageId` (any null clears)
+- `POST /api/admin/builder/homepage/migrate` `{ force?: bool }` → creates or re-uses home/header/footer rows.  Idempotent.
+- `POST /api/admin/builder/homepage/restore` → clears all three site pointers, `/` immediately falls back to legacy.
+- `POST /api/admin/builder/pages/:id/set-home` → rejects with 400 unless page is `type=page` AND `status=published`.
+
+**Acceptance test results (cURL, Feb 2026):**
+1. ✅ Migrate — first call creates home/header/footer + wires site singleton (`activeHomePageId`, `headerPageId`, `footerPageId` populated)
+2. ✅ Migrate re-run — reports `created: {home:false, header:false, footer:false}`, DB row counts unchanged (idempotent)
+3. ✅ `/` HTTP 200 · 264 KB · contains `nz-builder-header` + `nz-builder-footer` wrappers + preserved hero copy (`WEAR YOUR STORY`, `START DESIGNING`) + all 8 nav links (HOME, ABOUT US, DESIGN STUDIO, TRANSFERS, SHOP, HOW IT WORKS, FAQ, CONTACT)
+4. ✅ Restore — site pointers all set to null; `/` immediately falls back to `<HomeLegacy/>` (no `nz-builder-header` in output; legacy hero present)
+5. ✅ Re-migrate after restore — pointers re-wired to existing pages; NO duplicate rows created (idempotent proven twice)
+6. ✅ Set-as-Home rejected for draft page: `{"error":"Page must be PUBLISHED before it can be assigned as the homepage."}`
+7. ✅ Set-as-Home succeeds on published `home` page
+8. ✅ `/site/_header` and `/site/_footer` return 404 (internal chrome cannot be accessed publicly)
+9. ✅ `/site/home` (published home page) accessible for admin preview under `/site/`
+
+**Regression test results:**
+- `/` (with flag on) → 200 (Builder tree)
+- `/` (with flag off / no home assigned) → 200 (legacy React homepage)
+- `/shop` · `/studio` · `/checkout` · `/contact` · `/login` → all 200
+- `/api/shop/products` · `/api/pricing` · `/api/gallery` → all 200
+- `/api/admin/stats` · `/api/admin/threads` · `/api/admin/email/health` · `/api/shipping/status` · `/api/admin/builder/themes` → all 200
+- Phase 6 themes still work; single-active theme rule preserved
+- ESLint / react/no-unstable-nested-components clean
+
+**Security review:**
+- `legacy-slot` block accepts ONLY names in a strict server-side allowlist
+  (`particle-haze`, `hero-copy`, `feature-bar`, `product-cards`,
+  `product-cards-detailed`, `process-section`, `how-it-works`,
+  `bottom-feature-strip`, `cta-block`, `faq-block`, `recent-work`,
+  `reviews-section`, `reviews-carousel`, `about-us`, `hoodie-waitlist`).
+  Unknown names render `null`.  Client-side `LegacyMap` mirrors this list —
+  anything not imported here CANNOT be rendered even if the DB is tampered.
+- `nav-menu` items are sanitized: labels max 100 chars, hrefs pass through
+  `safeUrl` (only http/https, mailto, tel, or same-origin relative paths).
+- `social-icons` platform values are constrained to a fixed enum
+  (`instagram`, `facebook`, `twitter`, `youtube`, `tiktok`, `linkedin`,
+  `etsy`, `pinterest`); anything else falls back to `instagram`.
+- `set-home` requires admin auth AND page must be `status:'published'` — a
+  draft cannot silently swap the public `/` route.
+- Draft edits to header/footer never affect the public site: the render
+  path only ever reads `publishedRevisionId`.
+- `builder_site` is a strict singleton with only three known fields
+  (`activeHomePageId`, `headerPageId`, `footerPageId`) — no client can inject
+  extra keys via PATCH.
+- `/site/_header` and `/site/_footer` return 404 so global chrome cannot be
+  crawled or scraped as its own page.
+- `HOMEPAGE_BUILDER_ENABLED` defaults OFF in every environment (including
+  preview if the env var is unset) so a stray migration doesn’t hijack `/`
+  without an explicit opt-in.
+
+**Known limitations (deferred per user scope):**
+- Announcement bar / sticky-header / transparent-header settings are NOT yet
+  editable via a UI panel — they can be replicated by editing the header
+  page directly (add a `section` above the nav container, tweak `position`
+  / `background` etc.).  A dedicated settings panel is a natural Phase 7.1.
+- Newsletter and Payment-icons are not dedicated blocks yet — use existing
+  `text` + `button` + `image` blocks in the footer to build them.
+- Homepage migration is a “structural best effort” — Framer Motion sequences,
+  ParticleHaze, HeroTshirt parallax, `<ReviewsCarousel/>`, `<AboutUs/>` and
+  `<ProcessSection/>` are preserved by delegating to `legacy-slot` blocks.
+  Drag-reorder works at the SECTION level (all 13 sections are reorderable);
+  the internals of each legacy section remain their original React source.
+- Header/Footer per-device layouts share the same responsive block infra
+  from Phase 5 (mobile/tablet overrides on any container/section child).
+- No JSON export/import for site pointers yet — reserved for Phase 9.
+
+**How to verify manually:**
+1. `/admin/site-builder` → click Migrate Homepage.
+2. `/` should render with the Builder header, migrated body, and Builder footer.
+3. Click Edit on `Home` page → drag any section → save + publish → refresh `/`.
+4. Click Restore Original Homepage → `/` falls back to legacy React.
+5. Toggle `HOMEPAGE_BUILDER_ENABLED=false` in `/app/.env` and restart Next.js → `/` always renders legacy regardless of Builder state.
+

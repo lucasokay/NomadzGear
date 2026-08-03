@@ -17,8 +17,9 @@ import { signReviewToken, verifyReviewToken } from '@/lib/review-token'
 import { fetchNewInboxEmails, fetchNewSentEmails, fetchTrashEmails, stripQuotedReply } from '@/lib/imap-poller'
 import { moveMessage, setFlags, resolveFolders } from '@/lib/imap-actions'
 import * as builderStore from '@/lib/site-builder/store'
-import { isBuilderEnabled } from '@/lib/site-builder/feature-flag'
+import { isBuilderEnabled, isHomepageBuilderEnabled } from '@/lib/site-builder/feature-flag'
 import { listBlockTypes } from '@/lib/site-builder/blocks'
+import { migrateHomepage, restoreLegacyHomepage } from '@/lib/site-builder/homepage-migrate'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
 import { v2 as cloudinary } from 'cloudinary'
@@ -3347,6 +3348,52 @@ Rules:
       try {
         const t = await builderStore.unpublishTheme(builderThemeUnpubMatch[1])
         return handleCORS(NextResponse.json({ theme: t }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Phase 7 · SITE SINGLETON (Header/Footer/Home slots) + MIGRATION
+    // ─────────────────────────────────────────────────────────────────────
+    if (route === '/admin/builder/site' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const site = await builderStore.getSite()
+      return handleCORS(NextResponse.json({
+        site,
+        homepageBuilderEnabled: isHomepageBuilderEnabled(),
+      }))
+    }
+    if (route === '/admin/builder/site' && method === 'PATCH') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const patch = await request.json()
+      const site = await builderStore.updateSite(patch, getAdminUser().u)
+      return handleCORS(NextResponse.json({ site }))
+    }
+    if (route === '/admin/builder/homepage/migrate' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const b = await request.json().catch(() => ({}))
+        const out = await migrateHomepage({ force: !!b.force, admin: getAdminUser().u })
+        return handleCORS(NextResponse.json({ ok: true, ...out }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 500 }))
+      }
+    }
+    if (route === '/admin/builder/homepage/restore' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        return handleCORS(NextResponse.json(await restoreLegacyHomepage()))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 500 }))
+      }
+    }
+    const builderSetHomeMatch = route.match(/^\/admin\/builder\/pages\/([\w-]+)\/set-home$/)
+    if (builderSetHomeMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const s = await builderStore.setActiveHomepage(builderSetHomeMatch[1], getAdminUser().u)
+        return handleCORS(NextResponse.json({ ok: true, site: s }))
       } catch (e) {
         return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
       }

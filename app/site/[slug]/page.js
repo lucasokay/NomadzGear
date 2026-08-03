@@ -44,6 +44,9 @@ export default async function BuilderSitePage({ params, searchParams }) {
   } else {
     page = await getPageBySlug(slug)
     if (!page || page.status !== 'published' || !page.publishedRevisionId) notFound()
+    // Phase 7 · Header/footer pages are Builder chrome, not public pages.
+    // Reject direct public access so /site/_header doesn't leak them.
+    if (page.type === 'header' || page.type === 'footer') notFound()
     rev = await getRevision(page.publishedRevisionId)
   }
 
