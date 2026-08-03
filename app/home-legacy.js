@@ -12,6 +12,7 @@ import HoodieWaitlistModal from '@/components/nz/hoodie-waitlist-modal'
 import AboutUs from '@/components/nz/about-us'
 import ReviewsCarousel from '@/components/nz/reviews-carousel'
 import { PRODUCTS, mergePricing } from '@/lib/pricing'
+import { useOverride, useEditMode } from '@/lib/homepage/edit-context'
 
 // Maroon particle haze behind the hero product — dense cinematic powder explosion
 function ParticleHaze() {
@@ -142,6 +143,34 @@ function Home() {
   const heroRef = useRef(null)
   const [mouse, setMouse] = useState({ x: 0, y: 0 })
   const [waitlistOpen, setWaitlistOpen] = useState(false)
+  const editMode = useEditMode()
+  // Editable copy (falls back to hard-coded defaults when no override exists).
+  const heroEyebrow  = useOverride('hero.eyebrow',   'Premium Custom Apparel')
+  const heroHeading1 = useOverride('hero.heading.line1', 'WEAR')
+  const heroHeading2 = useOverride('hero.heading.line2', 'YOUR')
+  const heroHeading3 = useOverride('hero.heading.line3', 'STORY')
+  const heroPara     = useOverride('hero.paragraph', 'Custom apparel made easy. Design premium T-shirts, tote bags, and canvas wallets, professionally printed in St. Louis.')
+  const heroBtn1Txt  = useOverride('hero.button.primary.text',   'START DESIGNING')
+  const heroBtn1Url  = useOverride('hero.button.primary.href',   '/studio')
+  const heroBtn2Txt  = useOverride('hero.button.secondary.text', 'SHOP COLLECTION')
+  const heroBtn2Url  = useOverride('hero.button.secondary.href', '#products')
+  const heroLocation = useOverride('hero.location', 'Printed locally in St. Louis, MO')
+
+  // Feature bar labels (array of 4 { title, body }).
+  const featureBar   = useOverride('featurebar.items', [
+    { title: 'PREMIUM QUALITY', body: 'Durable garments and professional DTF printing.' },
+    { title: 'CUSTOM DESIGNS',  body: 'Upload and position your own artwork.' },
+    { title: 'FAST TURNAROUND', body: 'Locally prepared in St. Louis.' },
+    { title: 'SECURE CHECKOUT', body: 'Protected payment through Stripe.' },
+  ])
+
+  // Product-cards section header + button labels.
+  const collectionEyebrow = useOverride('products.eyebrow', 'The Collection')
+  const collectionHead1   = useOverride('products.heading.line1', 'DESIGN YOUR')
+  const collectionHead2   = useOverride('products.heading.line2', 'SIGNATURE PIECE.')
+  const openStudioText    = useOverride('products.openstudio.text', 'OPEN STUDIO')
+  const openStudioHref    = useOverride('products.openstudio.href', '/studio')
+
   // Hydrate the catalog with the live admin-managed pricing so the "OUR PRODUCTS" cards
   // reflect price edits instantly instead of showing the seed defaults.
   const [liveProducts, setLiveProducts] = useState(PRODUCTS)
@@ -161,7 +190,11 @@ function Home() {
     el.addEventListener('mousemove', onMove); return () => el.removeEventListener('mousemove', onMove)
   }, [])
 
-  const productCards = [
+  // Card overrides — arrays of { title, tagline, href, image }.  Only meta
+  // shown on the cards themselves is editable; the mockup rendering and
+  // pricing pipeline remain untouched.
+  const productCardsOverride = useOverride('products.cards', null)
+  const productCards = productCardsOverride || [
     { id: 'tshirt', title: 'CUSTOM T-SHIRTS', tagline: 'Timeless comfort. Everyday essential.', href: '/studio?product=tshirt', hex: '#7a1220' /* Maroon garment for card */ },
     { id: 'hoodie', title: 'PREMIUM HOODIES', tagline: 'Heavyweight quality. Maximum warmth.', href: null, comingSoon: true },
     { id: 'tote',   title: 'CANVAS TOTE BAGS', tagline: 'Relaxed carry. Modern look.', href: '/studio?product=tote', hex: '#e5d5b0' },
@@ -178,29 +211,41 @@ function Home() {
           {/* Left: Copy */}
           <div className="relative z-10">
             <motion.div initial={{opacity:0,y:16}} animate={{opacity:1,y:0}} transition={{duration:0.7}}
+              data-nz-edit-id="hero.eyebrow" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}
               className="inline-flex items-center gap-2 text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">
-              <span className="w-6 h-px bg-[#A52443]"/> Premium Custom Apparel
+              <span className="w-6 h-px bg-[#A52443]"/> {heroEyebrow}
             </motion.div>
             <motion.h1 initial={{opacity:0,y:24}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.1}}
+              data-nz-edit-id="hero.heading" data-nz-edit-type="text-multiline" data-nz-editable={editMode?'1':undefined}
               className="nz-display mt-5 text-white text-[56px] sm:text-[80px] md:text-[112px] lg:text-[148px] leading-[0.88] sm:leading-[0.86] font-normal">
-              WEAR<br/>YOUR<br/>STORY<span className="text-[#A52443]">.</span>
+              <span data-nz-edit-id="hero.heading.line1" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{heroHeading1}</span><br/>
+              <span data-nz-edit-id="hero.heading.line2" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{heroHeading2}</span><br/>
+              <span data-nz-edit-id="hero.heading.line3" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{heroHeading3}</span><span className="text-[#A52443]">.</span>
             </motion.h1>
             <motion.p initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.25}}
+              data-nz-edit-id="hero.paragraph" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}
               className="mt-5 max-w-lg text-[14px] sm:text-[15px] leading-relaxed text-[#B7B7B7]">
-              Custom apparel made easy. Design premium T-shirts, tote bags, and canvas wallets, professionally printed in St. Louis.
+              {heroPara}
             </motion.p>
             <motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} transition={{duration:0.9, delay:0.35}}
               className="mt-7 flex flex-wrap items-center gap-3">
-              <Link href="/studio" className="nz-primary-btn px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold">
-                START DESIGNING <ArrowRight className="w-4 h-4"/>
+              <Link href={heroBtn1Url}
+                data-nz-edit-id="hero.button.primary" data-nz-edit-type="link" data-nz-editable={editMode?'1':undefined}
+                onClick={editMode ? (e)=>e.preventDefault() : undefined}
+                className="nz-primary-btn px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold">
+                {heroBtn1Txt} <ArrowRight className="w-4 h-4"/>
               </Link>
-              <Link href="#products" className="px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
-                SHOP COLLECTION
+              <Link href={heroBtn2Url}
+                data-nz-edit-id="hero.button.secondary" data-nz-edit-type="link" data-nz-editable={editMode?'1':undefined}
+                onClick={editMode ? (e)=>e.preventDefault() : undefined}
+                className="px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
+                {heroBtn2Txt}
               </Link>
             </motion.div>
             <motion.div initial={{opacity:0}} animate={{opacity:1}} transition={{duration:0.9, delay:0.5}}
+              data-nz-edit-id="hero.location" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}
               className="mt-8 inline-flex items-center gap-2 text-xs text-white/50">
-              <MapPin className="w-3.5 h-3.5 text-[#A52443]"/> Printed locally in St. Louis, MO
+              <MapPin className="w-3.5 h-3.5 text-[#A52443]"/> {heroLocation}
             </motion.div>
           </div>
 
@@ -217,16 +262,22 @@ function Home() {
         <div className="max-w-7xl mx-auto rounded-2xl border border-white/10 bg-[#0D0D0D]/85 backdrop-blur-md px-6 py-6 md:py-7">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-4">
             {[
-              { Icon: Gem,         title: 'PREMIUM QUALITY', body: 'Durable garments and professional DTF printing.' },
-              { Icon: Pencil,      title: 'CUSTOM DESIGNS',  body: 'Upload and position your own artwork.' },
-              { Icon: Truck,       title: 'FAST TURNAROUND', body: 'Locally prepared in St. Louis.' },
-              { Icon: Lock,        title: 'SECURE CHECKOUT', body: 'Protected payment through Stripe.' },
+              { Icon: Gem,         key: 'quality'   },
+              { Icon: Pencil,      key: 'designs'   },
+              { Icon: Truck,       key: 'turnaround'},
+              { Icon: Lock,        key: 'checkout'  },
             ].map((f, i) => (
-              <div key={i} className="flex items-start gap-3">
+              <div key={i} className="flex items-start gap-3" data-nz-edit-id={`featurebar.item.${i}`} data-nz-edit-type="feature-item" data-nz-editable={editMode?'1':undefined}>
                 <FeatureIcon Icon={f.Icon}/>
                 <div>
-                  <div className="text-white font-semibold text-[13px] tracking-[0.14em]">{f.title}</div>
-                  <div className="text-[12px] text-[#B7B7B7] leading-snug mt-1">{f.body}</div>
+                  <div className="text-white font-semibold text-[13px] tracking-[0.14em]"
+                    data-nz-edit-id={`featurebar.item.${i}.title`} data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>
+                    {featureBar[i]?.title || ''}
+                  </div>
+                  <div className="text-[12px] text-[#B7B7B7] leading-snug mt-1"
+                    data-nz-edit-id={`featurebar.item.${i}.body`} data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>
+                    {featureBar[i]?.body || ''}
+                  </div>
                 </div>
               </div>
             ))}
@@ -239,11 +290,20 @@ function Home() {
         <div className="max-w-7xl mx-auto">
           <div className="flex items-end justify-between flex-wrap gap-6 mb-10">
             <div>
-              <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">The Collection</div>
-              <h2 className="mt-3 nz-display text-white text-4xl md:text-6xl leading-[0.9]">DESIGN YOUR<br/>SIGNATURE PIECE.</h2>
+              <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase"
+                data-nz-edit-id="products.eyebrow" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>
+                {collectionEyebrow}
+              </div>
+              <h2 className="mt-3 nz-display text-white text-4xl md:text-6xl leading-[0.9]">
+                <span data-nz-edit-id="products.heading.line1" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{collectionHead1}</span><br/>
+                <span data-nz-edit-id="products.heading.line2" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{collectionHead2}</span>
+              </h2>
             </div>
-            <Link href="/studio" className="hidden md:inline-flex items-center gap-2 text-[12px] tracking-[0.18em] font-semibold text-white/80 hover:text-[#A52443] transition">
-              OPEN STUDIO <ArrowUpRight className="w-4 h-4"/>
+            <Link href={openStudioHref}
+              data-nz-edit-id="products.openstudio" data-nz-edit-type="link" data-nz-editable={editMode?'1':undefined}
+              onClick={editMode ? (e)=>e.preventDefault() : undefined}
+              className="hidden md:inline-flex items-center gap-2 text-[12px] tracking-[0.18em] font-semibold text-white/80 hover:text-[#A52443] transition">
+              {openStudioText} <ArrowUpRight className="w-4 h-4"/>
             </Link>
           </div>
 
@@ -284,8 +344,10 @@ function Home() {
                   {/* Info */}
                   <div className="relative p-5 flex-1 flex flex-col justify-between border-t border-white/5">
                     <div>
-                      <div className="nz-display text-2xl tracking-wide text-white">{p.title}</div>
-                      <div className="mt-1.5 text-[12.5px] text-[#B7B7B7] leading-relaxed">{p.tagline}</div>
+                      <div className="nz-display text-2xl tracking-wide text-white"
+                        data-nz-edit-id={`products.card.${p.id}.title`} data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{p.title}</div>
+                      <div className="mt-1.5 text-[12.5px] text-[#B7B7B7] leading-relaxed"
+                        data-nz-edit-id={`products.card.${p.id}.tagline`} data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{p.tagline}</div>
                     </div>
                     <div className="mt-4 inline-flex items-center gap-1.5 text-[11px] tracking-[0.24em] font-semibold text-[#A52443] group-hover:text-white transition">
                       {isHoodie ? 'NOTIFY ME' : 'SHOP NOW'} <ArrowRight className="w-3.5 h-3.5"/>
@@ -394,20 +456,25 @@ function Home() {
       {/* ============ BOTTOM FEATURE STRIP ============ */}
       <section className="relative px-5 py-10">
         <div className="max-w-7xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-4">
-          {[
-            { Icon: Gem,         title: 'DTF TECHNOLOGY', body: 'Vibrant colors. Long lasting.' },
-            { Icon: Zap,         title: 'FAST TURNAROUND', body: 'Locally prepared in St. Louis.' },
-            { Icon: Pencil,      title: 'CUSTOM DESIGNS', body: 'Bring your ideas to life.' },
-            { Icon: ShieldCheck, title: 'SECURE CHECKOUT', body: '100% safe & secure.' },
-          ].map((f, i) => (
-            <div key={i} className="flex items-start gap-3">
-              <FeatureIcon Icon={f.Icon}/>
-              <div>
-                <div className="text-white font-semibold text-[12px] tracking-[0.16em]">{f.title}</div>
-                <div className="text-[11.5px] text-[#B7B7B7] mt-0.5">{f.body}</div>
+          {(useOverride('bottomstrip.items', [
+            { title: 'DTF TECHNOLOGY',  body: 'Vibrant colors. Long lasting.'      },
+            { title: 'FAST TURNAROUND', body: 'Locally prepared in St. Louis.'    },
+            { title: 'CUSTOM DESIGNS',  body: 'Bring your ideas to life.'         },
+            { title: 'SECURE CHECKOUT', body: '100% safe & secure.'               },
+          ])).map((f, i) => {
+            const Ic = [Gem, Zap, Pencil, ShieldCheck][i] || Gem
+            return (
+              <div key={i} className="flex items-start gap-3" data-nz-edit-id={`bottomstrip.item.${i}`} data-nz-edit-type="feature-item" data-nz-editable={editMode?'1':undefined}>
+                <FeatureIcon Icon={Ic}/>
+                <div>
+                  <div className="text-white font-semibold text-[12px] tracking-[0.16em]"
+                    data-nz-edit-id={`bottomstrip.item.${i}.title`} data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{f.title}</div>
+                  <div className="text-[11.5px] text-[#B7B7B7] mt-0.5"
+                    data-nz-edit-id={`bottomstrip.item.${i}.body`} data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{f.body}</div>
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </section>
 
@@ -424,15 +491,30 @@ function Home() {
             <div className="absolute -top-32 -right-32 w-[420px] h-[420px] rounded-full pointer-events-none"
               style={{background:'radial-gradient(circle,rgba(122,16,40,0.4),transparent 65%)'}}/>
             <div className="relative">
-              <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase">Ready when you are</div>
-              <h3 className="nz-display mt-3 text-white text-4xl md:text-6xl leading-[0.9] max-w-2xl">DESIGN IT NOW.<br/>WEAR IT THIS WEEK.</h3>
-              <p className="mt-5 text-[#B7B7B7] max-w-xl">Open the Nomadz Gear studio and see your artwork on a real product in seconds.</p>
+              <div className="text-[11px] tracking-[0.28em] font-semibold text-[#A52443] uppercase"
+                data-nz-edit-id="cta.eyebrow" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>
+                {useOverride('cta.eyebrow', 'Ready when you are')}
+              </div>
+              <h3 className="nz-display mt-3 text-white text-4xl md:text-6xl leading-[0.9] max-w-2xl">
+                <span data-nz-edit-id="cta.heading.line1" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{useOverride('cta.heading.line1', 'DESIGN IT NOW.')}</span><br/>
+                <span data-nz-edit-id="cta.heading.line2" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>{useOverride('cta.heading.line2', 'WEAR IT THIS WEEK.')}</span>
+              </h3>
+              <p className="mt-5 text-[#B7B7B7] max-w-xl"
+                data-nz-edit-id="cta.paragraph" data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>
+                {useOverride('cta.paragraph', 'Open the Nomadz Gear studio and see your artwork on a real product in seconds.')}
+              </p>
               <div className="mt-7 flex flex-wrap gap-3">
-                <Link href="/studio" className="nz-primary-btn px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold">
-                  OPEN DESIGNER STUDIO <ArrowRight className="w-4 h-4"/>
+                <Link href={useOverride('cta.button.primary.href', '/studio')}
+                  onClick={editMode ? (e)=>e.preventDefault() : undefined}
+                  data-nz-edit-id="cta.button.primary" data-nz-edit-type="link" data-nz-editable={editMode?'1':undefined}
+                  className="nz-primary-btn px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold">
+                  {useOverride('cta.button.primary.text', 'OPEN DESIGNER STUDIO')} <ArrowRight className="w-4 h-4"/>
                 </Link>
-                <a href="#products" className="px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
-                  BROWSE PRODUCTS
+                <a href={useOverride('cta.button.secondary.href', '#products')}
+                  onClick={editMode ? (e)=>e.preventDefault() : undefined}
+                  data-nz-edit-id="cta.button.secondary" data-nz-edit-type="link" data-nz-editable={editMode?'1':undefined}
+                  className="px-6 py-3.5 rounded-full inline-flex items-center gap-2 text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
+                  {useOverride('cta.button.secondary.text', 'BROWSE PRODUCTS')}
                 </a>
               </div>
             </div>

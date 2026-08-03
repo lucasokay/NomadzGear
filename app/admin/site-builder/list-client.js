@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Plus, Edit3, Trash2, ExternalLink, Loader2, Layout, Star, StarOff, Home, RotateCcw, Zap, LayoutTemplate, PanelTop, PanelBottom, Palette } from 'lucide-react'
+import { Plus, Edit3, Trash2, ExternalLink, Loader2, Layout, Star, StarOff, Home, RotateCcw, Zap, LayoutTemplate, PanelTop, PanelBottom, Palette, Eye } from 'lucide-react'
 
 export default function BuilderListClient() {
   const [pages, setPages] = useState([])
@@ -144,6 +144,9 @@ export default function BuilderListClient() {
               {busy === 'migrate' ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Zap className="w-3.5 h-3.5"/>}
               Migrate Homepage (Editable)
             </button>
+            <Link href="/admin/site-builder/live-home" className="nz-orange-btn px-3 py-2 rounded-lg text-xs inline-flex items-center gap-2" title="Open the REAL homepage inside the editor with on-page click-to-edit controls">
+              <Eye className="w-3.5 h-3.5"/>Edit Live Layout
+            </Link>
             <button onClick={migrateForce} disabled={busy === 'migrate'} className="nz-ghost-btn px-3 py-2 rounded-lg text-xs inline-flex items-center gap-2" title="Overwrite existing home/header/footer with a fresh editable copy">
               {busy === 'migrate' ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <RotateCcw className="w-3.5 h-3.5"/>}
               Re-migrate (Force)

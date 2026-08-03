@@ -18,6 +18,7 @@ import { fetchNewInboxEmails, fetchNewSentEmails, fetchTrashEmails, stripQuotedR
 import { moveMessage, setFlags, resolveFolders } from '@/lib/imap-actions'
 import * as builderStore from '@/lib/site-builder/store'
 import * as templatesStore from '@/lib/site-builder/templates'
+import * as homepageOverrides from '@/lib/homepage/overrides'
 import { auditPageTree } from '@/lib/site-builder/audit'
 import { isBuilderEnabled, isHomepageBuilderEnabled } from '@/lib/site-builder/feature-flag'
 import { listBlockTypes, sanitizeTree } from '@/lib/site-builder/blocks'
@@ -3642,6 +3643,62 @@ Rules:
       }))
     }
     // ========================= End Phase 9 API ============================
+
+    // ==========================================================================
+    // Live Home · Real Homepage In-Place Editing (content-override system).
+    // These endpoints power the /admin/site-builder/live-home editor.  They
+    // NEVER touch route.js, shop, orders, stripe, easypost, email, inventory
+    // or custom-designer flows — this is a strict additive read/write layer
+    // against `homepage_overrides` (see /app/lib/homepage/overrides.js).
+    // ==========================================================================
+
+    if (route === '/admin/homepage/overrides' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const url = new URL(request.url)
+      const mode = url.searchParams.get('mode') === 'draft' ? 'draft' : 'published'
+      const out = await homepageOverrides.getOverrides({ mode })
+      return handleCORS(NextResponse.json(out))
+    }
+    if (route === '/admin/homepage/overrides' && method === 'PATCH') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const b = await request.json()
+        const out = await homepageOverrides.patchDraft(b?.patch || {}, getAdminUser().u)
+        return handleCORS(NextResponse.json(out))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    if (route === '/admin/homepage/overrides/publish' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const out = await homepageOverrides.publishDraft(getAdminUser().u)
+      return handleCORS(NextResponse.json(out))
+    }
+    if (route === '/admin/homepage/overrides/reset' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const out = await homepageOverrides.resetDraftToPublished()
+      return handleCORS(NextResponse.json(out))
+    }
+    if (route === '/admin/homepage/overrides/restore-original' && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      const out = await homepageOverrides.restoreOriginal(getAdminUser().u)
+      return handleCORS(NextResponse.json(out))
+    }
+    if (route === '/admin/homepage/overrides/snapshots' && method === 'GET') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      return handleCORS(NextResponse.json({ snapshots: await homepageOverrides.listSnapshots() }))
+    }
+    const snapshotRestoreMatch = route.match(/^\/admin\/homepage\/overrides\/snapshots\/(\d+)\/restore$/)
+    if (snapshotRestoreMatch && method === 'POST') {
+      const g = builderGuard(); if (g) return handleCORS(g)
+      try {
+        const out = await homepageOverrides.restoreSnapshot(parseInt(snapshotRestoreMatch[1], 10))
+        return handleCORS(NextResponse.json(out))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: String(e?.message || e) }, { status: 400 }))
+      }
+    }
+    // ========================= End Live Home API ============================
 
 
 

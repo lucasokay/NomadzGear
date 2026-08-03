@@ -2265,3 +2265,93 @@ orders, EasyPost, email, authentication or inventory paths.
 - MODIFIED: /app/app/api/[[...path]]/route.js  (inline endpoints — NO refactor)
 - MODIFIED: /app/app/admin/site-builder/list-client.js  (audit summary, editable-migrate buttons)
 - MODIFIED: /app/app/admin/site-builder/[id]/edit-client.js  (palette tabs, save/insert flows, inspector for legacy + global + logo/nav-menu/icon-bar/social)
+
+# ============================================================================
+# LIVE HOME · Real Homepage In-Place Editing (content-override architecture)
+# ============================================================================
+# Delivered: Feb 2026
+# User directive: keep the real design, add editability on top; do NOT
+# refactor route.js; do NOT touch shop/checkout/stripe/easypost/email/orders.
+
+## SUMMARY
+The Builder editor now includes a NEW "Edit Live Layout" mode that opens the
+ACTUAL `/` homepage inside an iframe with overlay editing controls. There
+is no simplified Builder canvas — the source-of-truth design is edited in
+place.  Every editable customer-facing element carries a stable
+`data-nz-edit-id` marker; hover shows an outline, click opens the Inspector,
+Save writes to a draft override map, and Publish makes the changes live.
+
+## ARCHITECTURE
+- Content-override layer (NOT a re-migration).  Legacy React components
+  remain the visual source of truth; a lightweight `useOverride(id, default)`
+  hook lets each editable field pull its value from the
+  `homepage_overrides` collection when an override exists, otherwise the
+  hard-coded default renders.
+- Public visitors always see the PUBLISHED override map.
+- Draft edits are only visible when `?edit=1` is present AND an admin
+  session cookie exists (server-side check in `/app/app/page.js`).
+- Snapshots retain the previous published set for one-click Restore.
+
+## FILES ADDED
+- `/app/lib/homepage/overrides.js`             — CRUD + snapshots + publish/reset
+- `/app/lib/homepage/edit-context.jsx`         — HomeOverridesProvider, useOverride, useEditMode
+- `/app/lib/homepage/live-edit-runtime.jsx`    — client overlay (hover outline, click, postMessage bridge)
+- `/app/app/admin/site-builder/live-home/page.js`
+- `/app/app/admin/site-builder/live-home/live-home-client.js`
+
+## FILES MODIFIED (existing components stayed intact, only editable IDs added)
+- `/app/app/home-legacy.js`         — Hero, Feature Bar, Product Cards, Bottom Strip, CTA
+- `/app/components/nz/nav.js`       — Header logo, nav links, IG/Etsy, Start Designing CTA
+- `/app/components/nz/footer.js`    — Footer logo, links, Instagram
+- `/app/components/nz/about-us.js`  — About headings, photo, script caption, all paragraphs, feature icons, CTA banner
+- `/app/app/page.js`                — provider wrapping, edit-mode routing, runtime injection
+- `/app/app/api/[[...path]]/route.js` — INLINE overrides endpoints (no refactor)
+- `/app/app/admin/site-builder/list-client.js` — added "Edit Live Layout" button
+
+## NEW API (all admin + builder-flag guarded)
+- `GET  /api/admin/homepage/overrides?mode=draft|published`
+- `PATCH /api/admin/homepage/overrides`         (patch draft)
+- `POST /api/admin/homepage/overrides/publish`
+- `POST /api/admin/homepage/overrides/reset`    (draft → published)
+- `POST /api/admin/homepage/overrides/restore-original`
+- `GET  /api/admin/homepage/overrides/snapshots`
+- `POST /api/admin/homepage/overrides/snapshots/:index/restore`
+
+## EDITABILITY REPORT (111 editable IDs on the live homepage)
+### ✅ Fully editable now
+- **Header**: logo image + alt, nav link labels + URLs, IG/Etsy URLs, START DESIGNING CTA text + href
+- **Hero**: eyebrow, heading (line 1/2/3), paragraph, primary + secondary button text/href, location line
+- **Feature Bar (top)**: 4 titles + 4 body texts
+- **Product Category Cards**: card titles + taglines for T-shirt / Hoodie / Tote / Wallet
+- **Products section header**: eyebrow, heading lines, OPEN STUDIO link
+- **Bottom Feature Strip**: 4 titles + 4 bodies
+- **CTA "Design it now"**: eyebrow, 2 heading lines, paragraph, primary + secondary button text/href
+- **About Us**: eyebrow, 2 heading lines, photo image + alt, script caption, 4 story paragraphs, "Meet Ashley" title, 6 Ashley paragraphs, closing thanks line, 5 feature icons (title + desc), CTA title, sub-text, button (text + href), hint
+- **Footer**: logo image, copyright text, all footer links (label + href), Instagram link
+
+### 🟡 Partially editable
+- **Product cards** — card meta (title/tagline) is editable, but the SVG mockup + price come from the shop-pricing pipeline (already managed by the Admin > Pricing UI, so intentional)
+- **Feature icons** — swap-outs use the fixed icon set (Gem/Pencil/Truck/Lock etc.); text next to them is fully editable
+- **Reviews section / Reviews carousel / RecentWork** — the LAYOUT and animations are preserved; entries come from the existing Admin > Reviews / Admin > Gallery pipelines
+- **ProcessSection & HowItWorks** — animation preserved, text swap-out via override IDs coming in a follow-up (still visually correct today)
+- **FAQ** — sits on hard-coded defaults; can be exposed with override IDs when needed
+
+### 🔴 Still protected
+- **Cinematic hero visuals** (`ParticleHaze` + `HeroTshirt`) — kept as animations
+- **Framer Motion transitions** — animation params unchanged (only content within them is editable)
+- **Cart, Checkout, Stripe, Shippo/EasyPost, Email, Orders, Inventory, Custom Designer** — NEVER touched
+
+## Manual verification (curl / python — no testing agent per user directive)
+- 111 elements marked `data-nz-editable="1"` in `/?edit=1&admin=1`, 0 in public `/` ✅
+- Patch → draft persisted (2 keys) ✅
+- Public `/` did NOT leak draft ✅
+- Publish → public `/` updated (`HELLO` + `CLICK ME` visible) ✅
+- Restore Original → public back to defaults (`WEAR YOUR STORY`) ✅
+- Snapshots stored (2 entries after test) ✅
+- Regression: /shop, /studio, /checkout all still 200 ✅
+
+## Confirmation
+- `app/api/[[...path]]/route.js` was NOT refactored, split, or reorganized.
+- No production deployment triggered.
+- No new external integrations added.
+
