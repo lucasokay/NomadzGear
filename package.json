@@ -8,7 +8,9 @@
         "dev:webpack": "next dev --hostname 0.0.0.0 --port 3000",
         "build": "next build",
         "postbuild": "node scripts/copy-standalone-assets.js",
-        "start": "node .next/standalone/server.js"
+        "start": "node .next/standalone/server.js",
+        "test": "node tests/email-guard.test.mjs",
+        "test:email-guard": "node tests/email-guard.test.mjs"
     },
     "dependencies": {
         "@hookform/resolvers": "5.1.1",
