@@ -5,8 +5,9 @@ import {
   ArrowLeft, Save, Send, Eye, Loader2, Layout, History, Check, AlertCircle, RefreshCw,
   Plus, Trash2, ChevronUp, ChevronDown, Copy, EyeOff,
   Rows, Box, Heading, Type, MousePointerClick, Image as ImageIcon, ArrowUpDown, Minus,
-  Monitor, Tablet, Smartphone,
+  Monitor, Tablet, Smartphone, Undo2, Redo2, Keyboard,
 } from 'lucide-react'
+import { canNest } from '@/lib/site-builder/blocks-client'
 
 // Block icon map — keys match the type ids in /lib/site-builder/blocks.js.
 const ICONS = { section: Rows, container: Box, heading: Heading, text: Type, button: MousePointerClick, image: ImageIcon, spacer: ArrowUpDown, divider: Minus }
@@ -37,6 +38,44 @@ function findParentOf(root, id, parent = null) {
   return null
 }
 
+// Detach a subtree by id and return { detached, tree } — pure, does not
+// mutate the input.  Used before re-inserting the same subtree elsewhere
+// during a drag operation.  The detached subtree keeps its original id
+// (stable IDs are a Phase 3 requirement).
+function detachNode(root, id) {
+  const next = clone(root)
+  if (next.id === id) return { detached: null, tree: next }
+  const info = findParentOf(next, id)
+  if (!info) return { detached: null, tree: next }
+  const [d] = info.parent.children.splice(info.index, 1)
+  return { detached: d, tree: next }
+}
+
+// Insert `node` relative to `targetId`.
+// position = 'before' | 'after' | 'inside'
+// Returns the new tree, or null if the operation is invalid (e.g. dropping a
+// container INSIDE its own descendant, or a nesting rule violation).
+function insertRelative(root, node, targetId, position) {
+  // Guard against dropping a subtree into itself.
+  if (findNode(node, targetId)) return null
+  const next = clone(root)
+  const targetInfo = findNode(next, targetId)
+  if (!targetInfo) return null
+  if (position === 'inside') {
+    if (!canNest(targetInfo.node.type, node.type)) return null
+    targetInfo.node.children = targetInfo.node.children || []
+    targetInfo.node.children.push(node)
+    return next
+  }
+  // before / after → insert as sibling of target
+  const parentInfo = findParentOf(next, targetId)
+  if (!parentInfo) return null
+  if (!canNest(parentInfo.parent.type, node.type)) return null
+  const at = position === 'before' ? parentInfo.index : parentInfo.index + 1
+  parentInfo.parent.children.splice(at, 0, node)
+  return next
+}
+
 // Default props per block type — mirror /lib/site-builder/blocks.js defaults.
 const DEFAULTS = {
   section:   { paddingY: '80px', paddingX: '24px', maxWidth: '1200px', background: 'transparent', textAlign: 'left' },
@@ -64,19 +103,57 @@ function makeNode(type) {
 // ────────────────────────────────────────────────────────────────────────────
 export default function EditClient({ pageId }) {
   const [page, setPage] = useState(null)
-  const [tree, setTree] = useState(null)
+  const [tree, setTreeRaw] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [autoSaved, setAutoSaved] = useState(null)  // timestamp
+  const [autoSaved, setAutoSaved] = useState(null)
   const [banner, setBanner] = useState(null)
   const [previewTs, setPreviewTs] = useState(0)
   const [revisions, setRevisions] = useState([])
   const [blockCatalog, setBlockCatalog] = useState([])
   const [device, setDevice] = useState('desktop')
+  const [showShortcuts, setShowShortcuts] = useState(false)
   const iframeRef = useRef(null)
   const saveTimerRef = useRef(null)
   const dirtyRef = useRef(false)
+
+  // ── Phase 10-ready undo/redo history — bounded to 200 states.
+  // Every mutation calls `setTree(next)` which pushes the *previous* tree onto
+  // the undo stack.  Redo stack is reset on any new mutation (branch history).
+  const undoStackRef = useRef([])
+  const redoStackRef = useRef([])
+  const HISTORY_MAX = 200
+
+  const setTree = useCallback((next, opts = {}) => {
+    setTreeRaw(prev => {
+      if (prev && !opts.skipHistory) {
+        undoStackRef.current.push(prev)
+        if (undoStackRef.current.length > HISTORY_MAX) undoStackRef.current.shift()
+        redoStackRef.current = []
+      }
+      return typeof next === 'function' ? next(prev) : next
+    })
+  }, [])
+
+  const undo = useCallback(() => {
+    const prev = undoStackRef.current.pop()
+    if (!prev) return false
+    setTreeRaw(cur => { if (cur) redoStackRef.current.push(cur); return prev })
+    dirtyRef.current = true
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = setTimeout(() => triggerAutoSave(), 400)
+    return true
+  }, [])
+  const redo = useCallback(() => {
+    const nxt = redoStackRef.current.pop()
+    if (!nxt) return false
+    setTreeRaw(cur => { if (cur) undoStackRef.current.push(cur); return nxt })
+    dirtyRef.current = true
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = setTimeout(() => triggerAutoSave(), 400)
+    return true
+  }, [])
 
   const show = (ok, text) => { setBanner({ ok, text }); setTimeout(() => setBanner(null), 3200) }
 
@@ -90,7 +167,10 @@ export default function EditClient({ pageId }) {
     const j = await pageRes.json()
     const jb = await blocksRes.json()
     setPage(j.page)
-    setTree((j.draftRevision || j.publishedRevision)?.tree || null)
+    setTreeRaw((j.draftRevision || j.publishedRevision)?.tree || null)
+    // Fresh load clears undo/redo history.
+    undoStackRef.current = []
+    redoStackRef.current = []
     setBlockCatalog(jb.blocks || [])
     setPreviewTs(Date.now())
     const rh = await fetch(`/api/admin/builder/pages/${pageId}/revisions`)
@@ -99,25 +179,27 @@ export default function EditClient({ pageId }) {
 
   useEffect(() => { load() }, [load])
 
-  // ── Auto-save with 900ms debounce ────────────────────────────────────────
+  // ── Auto-save with 900 ms debounce ───────────────────────────────────────
+  const triggerAutoSave = useCallback(async () => {
+    if (!dirtyRef.current) return
+    setSaving(true)
+    try {
+      const r = await fetch(`/api/admin/builder/pages/${pageId}/draft`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tree, note: 'Auto-save' }),
+      })
+      const j = await r.json()
+      if (j.ok) { dirtyRef.current = false; setAutoSaved(Date.now()); setPreviewTs(Date.now()) }
+      else show(false, j.error || 'Save failed')
+    } catch (e) { show(false, 'Save error: ' + e.message) }
+    finally { setSaving(false) }
+  }, [pageId, tree])
+
   const scheduleAutoSave = useCallback(() => {
     dirtyRef.current = true
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    saveTimerRef.current = setTimeout(async () => {
-      if (!dirtyRef.current || !tree) return
-      setSaving(true)
-      try {
-        const r = await fetch(`/api/admin/builder/pages/${pageId}/draft`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tree, note: 'Auto-save' }),
-        })
-        const j = await r.json()
-        if (j.ok) { dirtyRef.current = false; setAutoSaved(Date.now()); setPreviewTs(Date.now()) }
-        else show(false, j.error || 'Save failed')
-      } catch (e) { show(false, 'Save error: ' + e.message) }
-      finally { setSaving(false) }
-    }, 900)
-  }, [pageId, tree])
+    saveTimerRef.current = setTimeout(triggerAutoSave, 900)
+  }, [triggerAutoSave])
 
   // Save immediately (for explicit button)
   const saveNow = async () => {
@@ -138,15 +220,47 @@ export default function EditClient({ pageId }) {
   }
 
   // ── postMessage from iframe canvas ───────────────────────────────────────
+  // Protocol:
+  //   { source:'nz-builder', type:'select',  blockId, blockType }
+  //   { source:'nz-builder', type:'dragstart', blockId }
+  //   { source:'nz-builder', type:'move',    sourceId, targetId, position }
+  //   { source:'nz-builder', type:'insert-new', blockType, targetId, position }
+  //   { source:'nz-builder', type:'canvas-ready' }
   useEffect(() => {
     function onMsg(ev) {
       const m = ev.data
       if (!m || m.source !== 'nz-builder') return
       if (m.type === 'select') setSelectedId(m.blockId)
+      else if (m.type === 'move') applyMove(m.sourceId, m.targetId, m.position)
+      else if (m.type === 'insert-new') applyInsertNew(m.blockType, m.targetId, m.position)
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tree])
+
+  // ── Drag & Drop tree operations ─────────────────────────────────────────
+  const applyMove = useCallback((sourceId, targetId, position) => {
+    if (!tree || !sourceId || !targetId || sourceId === targetId) return
+    // Detach the source subtree first (keeps stable id + children).
+    const { detached, tree: afterDetach } = detachNode(tree, sourceId)
+    if (!detached) { show(false, 'Cannot move that block'); return }
+    const inserted = insertRelative(afterDetach, detached, targetId, position)
+    if (!inserted) { show(false, 'Invalid drop target — nesting rule blocked it'); return }
+    setTree(inserted)
+    setSelectedId(sourceId)   // stable ID preserved
+    scheduleAutoSave()
+  }, [tree, setTree, scheduleAutoSave])
+
+  const applyInsertNew = useCallback((blockType, targetId, position) => {
+    if (!tree || !blockType) return
+    const newNode = makeNode(blockType)
+    const inserted = insertRelative(tree, newNode, targetId, position)
+    if (!inserted) { show(false, `${blockType} cannot be dropped there`); return }
+    setTree(inserted)
+    setSelectedId(newNode.id)
+    scheduleAutoSave()
+  }, [tree, setTree, scheduleAutoSave])
 
   // ── Tree mutations ───────────────────────────────────────────────────────
   const updateSelectedProps = (patch) => {
@@ -237,6 +351,37 @@ export default function EditClient({ pageId }) {
   const selected = useMemo(() => selectedId && tree ? findNode(tree, selectedId)?.node : null, [tree, selectedId])
   const deviceWidth = { desktop: '100%', tablet: '768px', mobile: '390px' }[device]
 
+  // ── Keyboard shortcuts ──────────────────────────────────────────────────
+  useEffect(() => {
+    function onKey(e) {
+      // Skip when the user is typing in an input / textarea / contenteditable.
+      const tgt = e.target
+      const inField = tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable || tgt.tagName === 'SELECT')
+      if (inField) return
+      const meta = e.metaKey || e.ctrlKey
+      // Undo / Redo
+      if (meta && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); return }
+      if (meta && ((e.shiftKey && (e.key === 'z' || e.key === 'Z')) || e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return }
+      // Save
+      if (meta && (e.key === 's' || e.key === 'S')) { e.preventDefault(); saveNow(); return }
+      // Duplicate
+      if (meta && (e.key === 'd' || e.key === 'D') && selectedId) { e.preventDefault(); duplicateSelected(); return }
+      // Delete
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId && selectedId !== tree?.id) { e.preventDefault(); removeSelected(); return }
+      // Move up / down within siblings
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && selectedId) {
+        e.preventDefault(); moveSelected(e.key === 'ArrowUp' ? 'up' : 'down'); return
+      }
+      // Escape → deselect
+      if (e.key === 'Escape') { setSelectedId(null); return }
+      // Show shortcuts overlay
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) { e.preventDefault(); setShowShortcuts(true); return }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, tree, undo, redo])
+
   if (!page) return <div className="nz-card p-8 text-center text-white/50"><Loader2 className="w-5 h-5 animate-spin inline mr-2"/>Loading…</div>
 
   return (
@@ -250,11 +395,16 @@ export default function EditClient({ pageId }) {
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <div className="flex items-center gap-0.5 border border-white/10 rounded-lg p-0.5 bg-white/5">
+            <button onClick={undo} className="p-1.5 rounded hover:bg-white/10 text-white/70 disabled:opacity-30" title="Undo (Cmd+Z)"><Undo2 className="w-3.5 h-3.5"/></button>
+            <button onClick={redo} className="p-1.5 rounded hover:bg-white/10 text-white/70 disabled:opacity-30" title="Redo (Cmd+Shift+Z)"><Redo2 className="w-3.5 h-3.5"/></button>
+          </div>
+          <div className="flex items-center gap-0.5 border border-white/10 rounded-lg p-0.5 bg-white/5">
             {['desktop','tablet','mobile'].map(d => {
               const Ic = d==='desktop'?Monitor:d==='tablet'?Tablet:Smartphone
               return <button key={d} onClick={()=>setDevice(d)} className={`px-2 py-1 rounded ${device===d?'bg-[#7A1028]/40 text-white':'text-white/60'}`} title={d}><Ic className="w-3.5 h-3.5"/></button>
             })}
           </div>
+          <button onClick={()=>setShowShortcuts(true)} className="p-1.5 rounded hover:bg-white/10 text-white/70 border border-white/10" title="Keyboard shortcuts (?)"><Keyboard className="w-3.5 h-3.5"/></button>
           <div className="text-[10px] text-white/50 min-w-[120px] text-right">
             {saving ? <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin"/>Saving…</span>
               : autoSaved ? <span className="text-emerald-300">Saved · {new Date(autoSaved).toLocaleTimeString()}</span>
@@ -268,18 +418,54 @@ export default function EditClient({ pageId }) {
         </div>
       </div>
 
+      {showShortcuts && (
+        <div onClick={()=>setShowShortcuts(false)} className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div onClick={e=>e.stopPropagation()} className="nz-card p-6 max-w-md w-full">
+            <div className="flex items-center justify-between mb-4">
+              <div><div className="text-[10px] uppercase tracking-widest text-[#A52443]">Keyboard</div><h3 className="text-lg font-semibold">Shortcuts</h3></div>
+              <button onClick={()=>setShowShortcuts(false)} className="text-white/50 hover:text-white">✕</button>
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+              <div className="text-white/60">Undo</div><div className="font-mono text-right">Cmd/Ctrl + Z</div>
+              <div className="text-white/60">Redo</div><div className="font-mono text-right">Cmd/Ctrl + Shift + Z</div>
+              <div className="text-white/60">Save now</div><div className="font-mono text-right">Cmd/Ctrl + S</div>
+              <div className="text-white/60">Duplicate</div><div className="font-mono text-right">Cmd/Ctrl + D</div>
+              <div className="text-white/60">Delete block</div><div className="font-mono text-right">Delete · Backspace</div>
+              <div className="text-white/60">Move up / down</div><div className="font-mono text-right">Alt + ↑ · Alt + ↓</div>
+              <div className="text-white/60">Deselect</div><div className="font-mono text-right">Esc</div>
+              <div className="text-white/60">This overlay</div><div className="font-mono text-right">?</div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {banner && <div className={`px-3 py-1.5 rounded text-sm inline-flex items-center gap-2 ${banner.ok?'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300':'bg-amber-500/10 border border-amber-500/30 text-amber-300'}`}>{banner.ok?<Check className="w-4 h-4"/>:<AlertCircle className="w-4 h-4"/>}{banner.text}</div>}
 
       {/* 3-column editor */}
       <div className="grid grid-cols-12 gap-3 h-[calc(100vh-220px)] min-h-[560px]">
         {/* Palette */}
         <aside className="col-span-2 nz-card p-3 overflow-y-auto">
-          <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Add block</div>
+          <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Drag or click to add</div>
           <div className="grid grid-cols-2 gap-1.5">
             {blockCatalog.map(b => {
               const Ic = ICONS[b.type] || Box
               return (
-                <button key={b.type} onClick={()=>addBlock(b.type)} className="border border-white/10 rounded-lg py-2 px-2 hover:bg-white/[0.06] hover:border-[#A52443]/40 text-left group" title={`Add ${b.label} after selected block`}>
+                <button
+                  key={b.type}
+                  onClick={()=>addBlock(b.type)}
+                  draggable
+                  onDragStart={(e) => {
+                    // Native HTML5 drag payload — the iframe canvas script reads
+                    // both mime types to identify a palette-drop vs a move.
+                    try {
+                      e.dataTransfer.effectAllowed = 'copy'
+                      e.dataTransfer.setData('text/nz-new-block', b.type)
+                      e.dataTransfer.setData('text/plain', 'nz:new:' + b.type)
+                    } catch(_) { /* noop */ }
+                  }}
+                  className="border border-white/10 rounded-lg py-2 px-2 hover:bg-white/[0.06] hover:border-[#A52443]/40 text-left group cursor-grab active:cursor-grabbing"
+                  title={`Drag onto the canvas, or click to add after selected block`}
+                >
                   <Ic className="w-4 h-4 text-white/70 group-hover:text-[#A52443]"/>
                   <div className="text-[10px] text-white/70 mt-1 truncate">{b.label}</div>
                 </button>
@@ -288,7 +474,10 @@ export default function EditClient({ pageId }) {
           </div>
           <div className="mt-4 pt-3 border-t border-white/10">
             <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Layers</div>
-            {tree && <Layer node={tree} depth={0} selectedId={selectedId} onSelect={setSelectedId}/>}
+            {tree && <Layer node={tree} depth={0} selectedId={selectedId} onSelect={setSelectedId} onDropLayer={(kind, args) => {
+              if (kind === 'move')       applyMove(args.sourceId, args.targetId, args.position)
+              else if (kind === 'insert-new') applyInsertNew(args.blockType, args.targetId, args.position)
+            }}/>}
           </div>
         </aside>
 
@@ -338,17 +527,60 @@ export default function EditClient({ pageId }) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Layers panel (mini-tree in the left sidebar)
+// Layers panel (mini-tree in the left sidebar) — with drag & drop reorder.
+// Uses HTML5 native drag so it works on every browser without extra deps
+// and provides keyboard access via Alt+↑/↓ on the selected block (see main
+// component's keyboard handler).
 // ────────────────────────────────────────────────────────────────────────────
-function Layer({ node, depth, selectedId, onSelect }) {
+function Layer({ node, depth, selectedId, onSelect, onDropLayer }) {
   const Ic = ICONS[node.type] || Box
   const active = selectedId === node.id
+  const [dropPos, setDropPos] = useState(null)  // 'before' | 'after' | 'inside'
   return (
     <div>
-      <button onClick={()=>onSelect(node.id)} className={`w-full text-left flex items-center gap-1 py-0.5 pl-${Math.min(depth*2, 8)} text-[11px] rounded ${active?'bg-[#7A1028]/25 text-white':'text-white/70 hover:bg-white/[0.04]'}`} style={{ paddingLeft: depth * 8 + 6 }}>
+      <button
+        onClick={()=>onSelect(node.id)}
+        draggable={depth > 0}       // root section itself is never draggable
+        onDragStart={(e) => {
+          if (depth === 0) return
+          try {
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData('text/nz-block-id', node.id)
+            e.dataTransfer.setData('text/plain', 'nz:move:' + node.id)
+          } catch(_) { /* noop */ }
+        }}
+        onDragOver={(e) => {
+          const hasBlock = Array.from(e.dataTransfer.types || []).some(t => t === 'text/nz-block-id' || t === 'text/nz-new-block')
+          if (!hasBlock) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'move'
+          const rect = e.currentTarget.getBoundingClientRect()
+          const relY = (e.clientY - rect.top) / rect.height
+          const isContainer = node.type === 'section' || node.type === 'container'
+          let pos = 'before'
+          if (isContainer && relY > 0.30 && relY < 0.70) pos = 'inside'
+          else if (relY > 0.5) pos = 'after'
+          setDropPos(pos)
+        }}
+        onDragLeave={() => setDropPos(null)}
+        onDrop={(e) => {
+          e.preventDefault()
+          const srcId = e.dataTransfer.getData('text/nz-block-id')
+          const newType = e.dataTransfer.getData('text/nz-new-block')
+          const pos = dropPos || 'after'
+          setDropPos(null)
+          if (newType)     onDropLayer('insert-new', { blockType: newType, targetId: node.id, position: pos })
+          else if (srcId)  onDropLayer('move',       { sourceId: srcId,   targetId: node.id, position: pos })
+        }}
+        className={`w-full text-left flex items-center gap-1 py-0.5 text-[11px] rounded relative ${active?'bg-[#7A1028]/25 text-white':'text-white/70 hover:bg-white/[0.04]'} ${depth > 0 ? 'cursor-grab active:cursor-grabbing' : ''}`}
+        style={{ paddingLeft: depth * 8 + 6 }}
+      >
+        {dropPos === 'before' && <span className="absolute -top-px left-0 right-0 h-0.5 bg-emerald-400 rounded-full pointer-events-none"/>}
+        {dropPos === 'after'  && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-emerald-400 rounded-full pointer-events-none"/>}
+        {dropPos === 'inside' && <span className="absolute inset-0 rounded ring-1 ring-emerald-400 bg-emerald-400/10 pointer-events-none"/>}
         <Ic className="w-3 h-3"/>{node.type}
       </button>
-      {(node.children || []).map(c => <Layer key={c.id} node={c} depth={depth + 1} selectedId={selectedId} onSelect={onSelect}/>)}
+      {(node.children || []).map(c => <Layer key={c.id} node={c} depth={depth + 1} selectedId={selectedId} onSelect={onSelect} onDropLayer={onDropLayer}/>)}
     </div>
   )
 }
