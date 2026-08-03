@@ -8,6 +8,7 @@
 import { BLOCKS, sanitizeTree } from './blocks'
 import { tokensToCssVars, themeBaseStylesheet } from './theme-tokens'
 import { LegacySlot } from './legacy-slots.jsx'
+import { shopKey as _shopKey, catKey as _catKey } from './shop-data.js'
 
 // Phase 5 · Responsive CSS emitter.
 // Walk the tree and generate a scoped stylesheet with @media queries for every
@@ -331,20 +332,173 @@ function LegacySlotBlock({ props }) {
   return <LegacySlot name={props.name}/>
 }
 
+// ─── Phase 8 · Shop blocks (SSR, pre-fetched data) ────────────────────────
+// The `shopData` prop is a `{ products, categories }` map generated at page
+// level by /app/lib/site-builder/shop-data.js#prefetchShopData().  If it's
+// missing, the block gracefully renders an empty state rather than crashing.
+
+function ProductCard({ p, opts }) {
+  const priceStr = typeof p.basePrice === 'number' ? `$${p.basePrice.toFixed(2)}` : ''
+  const salePriceStr = (typeof p.salePrice === 'number' && p.salePrice > 0 && p.salePrice < p.basePrice) ? `$${p.salePrice.toFixed(2)}` : ''
+  const soldOut = p.status === 'sold_out'
+  const cardBg = opts.cardStyle === 'card' ? 'var(--nz-color-card-bg, #0D0D0D)' : 'transparent'
+  const border = opts.cardStyle === 'card' ? '1px solid var(--nz-color-border, rgba(255,255,255,0.1))' : 'none'
+  const badges = []
+  if (opts.showBadge) {
+    if (p.newArrival) badges.push({ label: 'NEW',        bg: 'var(--nz-color-success, #10b981)' })
+    if (p.bestSeller) badges.push({ label: 'BEST SELLER',bg: 'var(--nz-color-secondary, #A52443)' })
+    if (soldOut)      badges.push({ label: 'SOLD OUT',   bg: 'var(--nz-color-danger, #ef4444)' })
+    if (salePriceStr) badges.push({ label: 'SALE',       bg: 'var(--nz-color-warning, #f59e0b)' })
+  }
+  const img = (Array.isArray(p.images) && p.images[0]) || p.image || '/products/real/tshirt_maroon_front.png'
+  const href = `/shop/products/${p.slug || p.id}`
+  return (
+    <a href={href} style={{ textDecoration: 'none', color: 'inherit', display: 'flex', flexDirection: 'column', gap: 'var(--nz-space-sm)', background: cardBg, border, borderRadius: 'var(--nz-radius-lg, 16px)', overflow: 'hidden', boxShadow: opts.cardStyle === 'card' ? 'var(--nz-shadow-sm)' : 'none' }}>
+      <div style={{ position: 'relative', width: '100%', aspectRatio: '1/1', background: 'var(--nz-color-muted, #f5f5f5)', overflow: 'hidden' }}>
+        <img src={img} alt={p.title || 'Product'} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}/>
+        {badges.length > 0 && (
+          <div style={{ position: 'absolute', top: '8px', left: '8px', display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+            {badges.map((b, i) => (
+              <span key={i} style={{ background: b.bg, color: '#fff', fontSize: '10px', letterSpacing: '0.14em', fontWeight: 700, padding: '3px 8px', borderRadius: 'var(--nz-radius-sm, 4px)' }}>{b.label}</span>
+            ))}
+          </div>
+        )}
+      </div>
+      <div style={{ padding: opts.cardStyle === 'card' ? 'var(--nz-space-md, 16px)' : '8px 0', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+        {opts.showTitle && <div style={{ fontWeight: 600, fontSize: '15px', lineHeight: 1.3 }}>{p.title || p.name || 'Untitled'}</div>}
+        {opts.showPrice && priceStr && (
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
+            {salePriceStr ? (
+              <>
+                <span style={{ color: 'var(--nz-color-secondary, #A52443)', fontWeight: 700 }}>{salePriceStr}</span>
+                <span style={{ color: 'var(--nz-color-muted-foreground, #666)', textDecoration: 'line-through', fontSize: '13px' }}>{priceStr}</span>
+              </>
+            ) : (
+              <span style={{ color: 'var(--nz-color-secondary, #A52443)', fontWeight: 700 }}>{priceStr}</span>
+            )}
+          </div>
+        )}
+        {opts.showAddToCart && !soldOut && (
+          <span className="nz-btn nz-btn-primary" style={{ fontSize: '12px', textAlign: 'center', marginTop: '4px', padding: '10px 16px' }}>Add to Cart</span>
+        )}
+        {opts.showAddToCart && soldOut && (
+          <span className="nz-btn nz-btn-outline" style={{ fontSize: '12px', textAlign: 'center', marginTop: '4px', padding: '10px 16px', opacity: 0.6 }}>Sold Out</span>
+        )}
+      </div>
+    </a>
+  )
+}
+
+function SectionHeader({ title, subtitle, viewAllHref, viewAllLabel }) {
+  if (!title && !subtitle && !viewAllHref) return null
+  return (
+    <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 'var(--nz-space-md, 16px)', marginBottom: 'var(--nz-space-lg, 24px)', flexWrap: 'wrap' }}>
+      <div>
+        {title    && <h2 style={{ margin: 0 }}>{title}</h2>}
+        {subtitle && <p style={{ margin: '6px 0 0 0', color: 'var(--nz-color-muted-foreground)' }}>{subtitle}</p>}
+      </div>
+      {viewAllHref && <a href={viewAllHref} className="nz-btn nz-btn-outline" style={{ fontSize: '12px' }}>{viewAllLabel || 'View all'} →</a>}
+    </div>
+  )
+}
+
+function ProductGridBlock({ props, shopData }) {
+  const key = _shopKey(props.source, props.categorySlug, props.manualIds, props.limit)
+  const items = (shopData?.products?.[key]) || []
+  const cols = Math.max(1, Math.min(6, props.columns))
+  return (
+    <section style={{ padding: 'var(--nz-space-lg) var(--nz-space-md)', maxWidth: 'var(--nz-container)', margin: '0 auto', width: '100%' }}>
+      <SectionHeader title={props.title} subtitle={props.subtitle} viewAllHref={props.viewAllHref} viewAllLabel={props.viewAllLabel}/>
+      {items.length === 0 ? (
+        <div style={{ padding: 'var(--nz-space-xl)', textAlign: 'center', color: 'var(--nz-color-muted-foreground)', border: '1px dashed var(--nz-color-border)', borderRadius: 'var(--nz-radius-lg)' }}>
+          No matching products in the Shop right now.
+        </div>
+      ) : (
+        <div className={`nz-shop-grid nz-shop-grid-${cols}`} style={{ display: 'grid', gap: 'var(--nz-space-md)', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {items.map(p => <ProductCard key={p.id || p.slug} p={p} opts={props}/>)}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function FeaturedProductsBlock({ props, shopData }) {
+  const key = _shopKey('featured', '', [], props.limit)
+  const items = (shopData?.products?.[key]) || []
+  const cols = Math.max(1, Math.min(6, props.columns))
+  return (
+    <section style={{ padding: 'var(--nz-space-lg) var(--nz-space-md)', maxWidth: 'var(--nz-container)', margin: '0 auto', width: '100%' }}>
+      <SectionHeader title={props.title} subtitle={props.subtitle} viewAllHref={props.viewAllHref} viewAllLabel={props.viewAllLabel}/>
+      {items.length === 0 ? (
+        <div style={{ padding: 'var(--nz-space-xl)', textAlign: 'center', color: 'var(--nz-color-muted-foreground)', border: '1px dashed var(--nz-color-border)', borderRadius: 'var(--nz-radius-lg)' }}>
+          Mark products as “Featured” in <a href="/admin/shop" style={{color:'var(--nz-color-secondary)'}}>Admin → Shop</a> to see them here.
+        </div>
+      ) : (
+        <div className={`nz-shop-grid nz-shop-grid-${cols}`} style={{ display: 'grid', gap: 'var(--nz-space-md)', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {items.map(p => <ProductCard key={p.id || p.slug} p={p} opts={props}/>)}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function CollectionGridBlock({ props, shopData }) {
+  const key = _catKey(props.manualIds, props.limit)
+  const items = (shopData?.categories?.[key]) || []
+  const cols = Math.max(1, Math.min(6, props.columns))
+  return (
+    <section style={{ padding: 'var(--nz-space-lg) var(--nz-space-md)', maxWidth: 'var(--nz-container)', margin: '0 auto', width: '100%' }}>
+      <SectionHeader title={props.title} subtitle={props.subtitle}/>
+      {items.length === 0 ? (
+        <div style={{ padding: 'var(--nz-space-xl)', textAlign: 'center', color: 'var(--nz-color-muted-foreground)', border: '1px dashed var(--nz-color-border)', borderRadius: 'var(--nz-radius-lg)' }}>
+          No active categories in the Shop.  Create some in <a href="/admin/shop/categories" style={{color:'var(--nz-color-secondary)'}}>Admin → Shop → Categories</a>.
+        </div>
+      ) : (
+        <div className={`nz-collection-grid nz-collection-grid-${cols}`} style={{ display: 'grid', gap: 'var(--nz-space-md)', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {items.map(c => {
+            const href = `/shop?category=${encodeURIComponent(c.slug || '')}`
+            const image = c.image || c.heroImage || ''
+            return (
+              <a key={c.id} href={href} style={{ textDecoration: 'none', color: 'inherit', display: 'flex', flexDirection: 'column', gap: '8px', background: 'var(--nz-color-card-bg, #0D0D0D)', border: '1px solid var(--nz-color-border)', borderRadius: 'var(--nz-radius-lg)', overflow: 'hidden', boxShadow: 'var(--nz-shadow-sm)' }}>
+                {props.showImage && (
+                  <div style={{ position:'relative', width:'100%', aspectRatio:'4/3', background:'var(--nz-color-muted, #222)', overflow:'hidden' }}>
+                    {image ? <img src={image} alt={c.name || ''} style={{ width:'100%', height:'100%', objectFit:'cover', display:'block' }}/> : null}
+                  </div>
+                )}
+                <div style={{ padding: 'var(--nz-space-md)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {props.showTitle       && <div style={{ fontWeight: 600, fontSize: '17px' }}>{c.name}</div>}
+                  {props.showDescription && c.description && <div style={{ color: 'var(--nz-color-muted-foreground)', fontSize: '13px', lineHeight: 1.5 }}>{c.description}</div>}
+                  {props.showButton      && <span className="nz-btn nz-btn-primary" style={{ fontSize: '12px', marginTop: '4px', alignSelf: 'flex-start', padding: '8px 14px' }}>{props.buttonText || 'Shop now'}</span>}
+                </div>
+              </a>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
 const RENDERERS = {
   section: Section, container: Container, heading: Heading, text: Text, button: Button, image: ImageBlock, spacer: Spacer, divider: Divider,
   logo: LogoBlock, 'nav-menu': NavMenuBlock, 'icon-bar': IconBarBlock, 'social-icons': SocialIconsBlock, 'legacy-slot': LegacySlotBlock,
+  'product-grid': ProductGridBlock, 'featured-products': FeaturedProductsBlock, 'collection-grid': CollectionGridBlock,
 }
 
-export function RenderBlock({ node, breakpoint = 'desktop', editable = false }) {
+// Which block types need `shopData` threaded down at render time.
+const SHOP_BLOCK_TYPES = new Set(['product-grid', 'featured-products', 'collection-grid'])
+
+export function RenderBlock({ node, breakpoint = 'desktop', editable = false, shopData = null }) {
   if (!node) return null
   const spec = BLOCKS[node.type]
   if (!spec) return null
   if (node.visibility && node.visibility[breakpoint] === false && !editable) return null
   const R = RENDERERS[node.type]
   if (!R) return null
-  const kids = (node.children || []).map(c => <RenderBlock key={c.id} node={c} breakpoint={breakpoint} editable={editable}/>)
-  const rendered = <R props={node.props}>{kids}</R>
+  const kids = (node.children || []).map(c => <RenderBlock key={c.id} node={c} breakpoint={breakpoint} editable={editable} shopData={shopData}/>)
+  // Shop blocks need the pre-fetched data map; everything else just gets props+children.
+  const extra = SHOP_BLOCK_TYPES.has(node.type) ? { shopData } : {}
+  const rendered = <R props={node.props} {...extra}>{kids}</R>
   // Every block wrapper gets a unique `nzb-{id}` class so the responsive
   // stylesheet emitted at page level can target it via media queries.
   const wrapperClass = `nzb-${node.id}`
@@ -359,10 +513,10 @@ export function RenderBlock({ node, breakpoint = 'desktop', editable = false }) 
   )
 }
 
-export function RenderTree({ tree, editable = false }) {
+export function RenderTree({ tree, editable = false, shopData = null }) {
   const clean = sanitizeTree(tree)
   if (!clean) return null
-  return <RenderBlock node={clean} editable={editable}/>
+  return <RenderBlock node={clean} editable={editable} shopData={shopData}/>
 }
 
 // Utility for the theme CSS injector — Phase 6.

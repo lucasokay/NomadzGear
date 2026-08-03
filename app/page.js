@@ -11,6 +11,7 @@ import { isBuilderEnabled, isHomepageBuilderEnabled } from '@/lib/site-builder/f
 import { getSiteChrome, getActiveTheme, ensureDefaultTheme } from '@/lib/site-builder/store'
 import { RenderTree, themeCssVars, themeBaseline, generateResponsiveStylesheet } from '@/lib/site-builder/renderer'
 import { sanitizeTree } from '@/lib/site-builder/blocks'
+import { prefetchShopData } from '@/lib/site-builder/shop-data'
 import HomeLegacy from './home-legacy'
 
 export const dynamic = 'force-dynamic'
@@ -63,6 +64,19 @@ export default async function RootPage() {
   const responsiveHeaderCss = headerTree ? generateResponsiveStylesheet(sanitizeTree(headerTree), theme) : ''
   const responsiveFooterCss = footerTree ? generateResponsiveStylesheet(sanitizeTree(footerTree), theme) : ''
 
+  // Phase 8 · pre-fetch shop data for any product-grid / featured-products /
+  // collection-grid blocks found in the tree.  Merged across header + body +
+  // footer so a single trip to Mongo covers everything on the page.
+  const [shopHome, shopHeader, shopFooter] = await Promise.all([
+    prefetchShopData(cleanTree),
+    headerTree ? prefetchShopData(sanitizeTree(headerTree)) : Promise.resolve({ products: {}, categories: {} }),
+    footerTree ? prefetchShopData(sanitizeTree(footerTree)) : Promise.resolve({ products: {}, categories: {} }),
+  ])
+  const shopData = {
+    products:   { ...shopHome.products,   ...shopHeader.products,   ...shopFooter.products },
+    categories: { ...shopHome.categories, ...shopHeader.categories, ...shopFooter.categories },
+  }
+
   return (
     <div className="nz-themed" style={{ minHeight: '100vh', background: 'var(--nz-color-background,#0a0a0a)', color: 'var(--nz-color-foreground,#ffffff)', fontFamily: 'var(--nz-font-body, Inter, sans-serif)' }}>
       {cssVars && <style dangerouslySetInnerHTML={{ __html: `:root{${cssVars}}` }}/>}
@@ -70,9 +84,9 @@ export default async function RootPage() {
       {responsiveCss && <style dangerouslySetInnerHTML={{ __html: responsiveCss }}/>}
       {responsiveHeaderCss && <style dangerouslySetInnerHTML={{ __html: responsiveHeaderCss }}/>}
       {responsiveFooterCss && <style dangerouslySetInnerHTML={{ __html: responsiveFooterCss }}/>}
-      {headerTree && <header className="nz-builder-header"><RenderTree tree={headerTree} editable={false}/></header>}
-      <main><RenderTree tree={home.revision.tree} editable={false}/></main>
-      {footerTree && <footer className="nz-builder-footer"><RenderTree tree={footerTree} editable={false}/></footer>}
+      {headerTree && <header className="nz-builder-header"><RenderTree tree={headerTree} editable={false} shopData={shopData}/></header>}
+      <main><RenderTree tree={home.revision.tree} editable={false} shopData={shopData}/></main>
+      {footerTree && <footer className="nz-builder-footer"><RenderTree tree={footerTree} editable={false} shopData={shopData}/></footer>}
     </div>
   )
 }

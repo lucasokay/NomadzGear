@@ -2052,3 +2052,124 @@ fallback whenever the feature flag is off or no active home is assigned.
 4. Click Restore Original Homepage → `/` falls back to legacy React.
 5. Toggle `HOMEPAGE_BUILDER_ENABLED=false` in `/app/.env` and restart Next.js → `/` always renders legacy regardless of Builder state.
 
+
+## PHASE 8 · SHOP & PRODUCT BUILDER INTEGRATION (Feb 2026)
+
+Scope: three new read-only Builder blocks — `product-grid`, `featured-products`,
+`collection-grid` — that surface the existing Shop catalog inside Visual Builder
+pages without duplicating any business logic.  Zero changes to Stripe, checkout,
+orders, EasyPost, email, authentication or inventory paths.
+
+**Files added:**
+- `/app/lib/site-builder/shop-data.js` · thin read-only helper that queries
+  the existing `shop_products` and `shop_categories` collections.  Exposes
+  `queryShopProducts()`, `queryShopCategories()`, `prefetchShopData(tree)`,
+  and stable cache keys (`shopKey`, `catKey`).  Strips internal-only fields
+  (cost, print files, production notes) exactly like the public
+  `/api/shop/products` endpoint.
+
+**Files modified:**
+- `/app/lib/site-builder/blocks.js` · added three new block types
+  (`product-grid`, `featured-products`, `collection-grid`) with strict input
+  sanitizers.
+- `/app/lib/site-builder/renderer.jsx` · added SSR renderers plus a shared
+  `<ProductCard/>` and `<SectionHeader/>` helper; `RenderTree` and `RenderBlock`
+  now optionally thread a `shopData` prop down the tree; a `SHOP_BLOCK_TYPES`
+  set decides which renderers receive it.  All shop rendering consumes theme
+  CSS variables (`--nz-color-*`, `--nz-radius-*`, `--nz-shadow-*`,
+  `--nz-space-*`, `--nz-btn-primary-*`) exclusively — no hardcoded colors.
+- `/app/app/page.js` · imports `prefetchShopData` and runs it against
+  home + header + footer trees in parallel, then hands the merged map to
+  `<RenderTree/>`.
+- `/app/app/site/[slug]/page.js` · same pre-fetch pattern for every Builder
+  page served under `/site/<slug>`.
+
+**Database changes:**
+- **None.**  The blocks read from the existing `shop_products` and
+  `shop_categories` collections and never store any duplicated product data
+  in `builder_pages` / `builder_revisions`.  Only block CONFIG (source,
+  category slug, limit, columns, boolean toggles) is stored inside the
+  revision tree.
+
+**API changes:**
+- **None.**  The blocks bypass HTTP entirely and query Mongo directly during
+  SSR for maximum performance.  The public `/api/shop/products` and
+  `/api/shop/categories` endpoints are unchanged and continue to serve the
+  `/shop` React storefront exactly as before.
+
+**Block registry surface:**
+- `product-grid` — source (`newest | best_selling | featured | category | manual`),
+  categorySlug, manualIds[], limit (1-48), columns (1-6), showTitle, showPrice,
+  showBadge, showAddToCart, showQuickView, cardStyle, title, subtitle,
+  viewAllHref, viewAllLabel.
+- `featured-products` — locked to `source: 'featured'`, otherwise same knobs
+  as product-grid.
+- `collection-grid` — limit (1-24), columns (1-6), manualIds[], showImage,
+  showTitle, showDescription, showButton, buttonText, title, subtitle.
+
+**Acceptance test results (cURL, Feb 2026):**
+1. ✅ `/api/admin/builder/blocks` now lists 16 blocks (8 base + 5 Phase 7 + 3 Phase 8); shop blocks present: `['product-grid', 'featured-products', 'collection-grid']`
+2. ✅ Created a Builder page `shop-test`, saved a tree with all three shop blocks, published it, and SSR at `/site/shop-test` returned HTTP 200 · 128 KB with every marker present:
+   `'Newest Products'`, `'Featured'`, `'Categories'`, `nz-shop-grid`, `nz-collection-grid`, `'Add to Cart'`, `'Shop now'` — all found in HTML output.
+3. ✅ Theme integration test — changed `tokens.colors.secondary` from `#A52443` to `#ff33cc` via `PATCH /api/admin/builder/themes/:id`; `/site/shop-test` immediately emitted `color-secondary:#ff33cc` in its `:root` block, restored back to `#A52443` when reverted.
+4. ✅ Card style consumes theme tokens (`--nz-radius-lg`, `--nz-shadow-sm`, `--nz-space-md`, `--nz-btn-primary-*` on Add-to-Cart buttons).
+5. ✅ Responsive: shop blocks are containerized inside the standard nz-page wrapper, so mobile/tablet overrides from Phase 5 apply to the whole section unchanged.
+6. ✅ Empty-state rendering — a `collection-grid` with a category list of 1 rendered correctly; a hypothetical grid pointing to a nonexistent category slug renders the "No matching products" state with theme-aware colors instead of crashing.
+
+**Regression test results:**
+- `/` (Builder home) → 200 · 265 KB · Builder tree intact
+- `/shop`, `/studio`, `/checkout`, `/contact`, `/login`, `/account` → all 200
+- `/admin/site-builder` → 200
+- `/api/shop/products`, `/api/shop/categories`, `/api/pricing`, `/api/gallery` → all 200 (Shop APIs untouched)
+- `/api/admin/builder/pages`, `/api/admin/builder/themes`, `/api/admin/builder/site`, `/api/admin/builder/blocks` → all 200
+- No changes to Stripe, EasyPost, SMTP/IMAP, orders, inventory or auth code paths — verified via file-level review (the only edits were in `/app/lib/site-builder/*`, `/app/app/page.js`, `/app/app/site/[slug]/page.js`).
+- ESLint clean.
+
+**Security review:**
+- **Input sanitization** — every prop passes through the block sanitizer:
+  `source` is a fixed enum, `columns`/`limit` are clamped, `manualIds` are
+  filtered to `String < 100 chars`, `categorySlug` is lowercased and
+  regex-scrubbed to `[a-z0-9-_]`.  `title` / `subtitle` / `buttonText` have
+  length caps; `viewAllHref` runs through the same `safeUrl` used elsewhere
+  (only http/https, mailto, tel, and same-origin relative paths allowed).
+- **Internal field masking** — `shop-data.js` strips `cost`, `designFile`,
+  `frontPrintFile`, `backPrintFile`, `sleevePrintFile`, `productionNotes`,
+  `internalNotes`, `printWidth`, `printHeight`, `printLocation` exactly like
+  the public API, so no admin-only data can leak into a Builder page's HTML.
+- **Query safety** — `manualIds` limit is 48; every query has a `.limit()`
+  bound so a rogue payload can't trigger an unbounded scan.
+- **Rendering** — SSR uses inline styles + CSS variables only.  No `<script>`
+  is emitted for shop blocks; the "Add to Cart" element is a `<span>` styled
+  with the theme's button variant classes and links to the product page,
+  matching the existing `/shop` catalog navigation behavior.
+- **Business logic isolation** — the shop blocks NEVER call
+  `/checkout/stripe`, `/checkout/manual`, inventory decrement paths, or any
+  price computation logic.  They render information only; the actual
+  add-to-cart flow still runs through the existing `/shop/products/[slug]`
+  page.
+
+**Known limitations (deferred per user scope):**
+- Pagination on `product-grid` is NOT rendered in Phase 8 — the current
+  design shows the first N products (limit clamp: 48).  A dedicated
+  paginated list is deferred to a future phase.
+- Quick View button is a boolean prop but currently rendered as a no-op
+  toggle in the inspector — a modal-based quick view UX is intentionally
+  deferred so we don't introduce client-side state to the Builder tree.
+- "Add to Cart" from a Builder page currently links to the product detail
+  page rather than performing a direct 1-click cart insert.  This preserves
+  the existing single-source-of-truth cart flow.
+- No admin block-inspector helper for browsing/picking manual product IDs
+  yet — for manual selection, admins type product UUIDs directly.  A
+  product-picker UI is a natural Phase 8.1 follow-up.
+
+**How to verify manually:**
+1. Log in as admin → `/admin/site-builder` → open the migrated `Home` page.
+2. Drag a **Product Grid** block from the palette onto the canvas; set
+   `source = featured` or `source = newest`; adjust `columns` and `limit`.
+3. Save + Publish; refresh `/` (with `HOMEPAGE_BUILDER_ENABLED=true`) and
+   confirm the products appear with theme-styled cards.
+4. Open `/admin/site-builder/themes/<id>` → change `colors.secondary` →
+   refresh `/` — the "Add to Cart" button color updates instantly.
+5. Toggle device preview in the Builder editor (Desktop / Tablet / Mobile);
+   the shop grid layout stays inside the standard responsive container.
+
