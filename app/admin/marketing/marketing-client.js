@@ -2,7 +2,7 @@
 import { useEffect, useState, useMemo } from 'react'
 import { Tag, Gift, Users, DollarSign, Loader2, Check, X, Sparkles, Plus, Trash2, Power, Send, Search } from 'lucide-react'
 
-const emptyForm = { code: '', discountPct: 15, description: '', perCustomer: true }
+const emptyForm = { code: '', discountPct: 15, description: '', perCustomer: false, allowGuests: true }
 
 export default function MarketingClient({ initial }) {
   const [data, setData] = useState(initial)
@@ -43,6 +43,7 @@ export default function MarketingClient({ initial }) {
           discountPct: Number(form.discountPct) / 100,
           description: form.description || `${form.discountPct}% off`,
           perCustomer: form.perCustomer,
+          allowGuests: form.allowGuests,
         })
       })
       const j = await r.json()
@@ -56,6 +57,12 @@ export default function MarketingClient({ initial }) {
 
   const toggleActive = async (c) => {
     await fetch(`/api/admin/coupons/${c.code}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ active: c.active === false }) })
+    await refresh()
+  }
+  const toggleGuestAccess = async (c) => {
+    if (c.perCustomer) return // grant-required cannot allow guests
+    const nextAllow = !(c.allowGuests !== false && c.allowGuests !== undefined ? c.allowGuests : !c.perCustomer)
+    await fetch(`/api/admin/coupons/${c.code}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ allowGuests: nextAllow }) })
     await refresh()
   }
   const removeCoupon = async (c) => {
@@ -124,15 +131,35 @@ export default function MarketingClient({ initial }) {
             <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Discount %</div>
             <input required type="number" min="1" max="90" value={form.discountPct} onChange={e=>setForm({...form, discountPct:Number(e.target.value)})} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
           </div>
-          <div className="md:col-span-2">
+          <div className="md:col-span-3">
             <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Description (optional)</div>
             <input value={form.description} onChange={e=>setForm({...form, description:e.target.value})} placeholder="VIP customer perk" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443]"/>
           </div>
-          <div>
-            <label className="flex items-center gap-2 text-xs text-white/70 cursor-pointer mb-2.5">
-              <input type="checkbox" checked={form.perCustomer} onChange={e=>setForm({...form, perCustomer:e.target.checked})} className="accent-[#7A1028]"/> One per customer
+          <div className="md:col-span-6 grid md:grid-cols-3 gap-3 items-stretch">
+            <label className="flex items-start gap-2 text-xs text-white/80 cursor-pointer rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 hover:border-[#A52443]/40">
+              <input type="checkbox" checked={form.perCustomer} onChange={e=>{
+                const v = e.target.checked
+                setForm({...form, perCustomer: v, allowGuests: v ? false : form.allowGuests })
+              }} className="accent-[#7A1028] mt-0.5"/>
+              <span>
+                <span className="block font-semibold">Grant required (per customer)</span>
+                <span className="text-white/50 text-[10.5px]">Admin must send this code to each customer. Signed-in only. One use per customer.</span>
+              </span>
             </label>
-            <button type="submit" disabled={busy} className="w-full nz-orange-btn rounded-lg px-4 py-2.5 text-xs">{busy ? <Loader2 className="w-4 h-4 animate-spin inline"/> : 'Create'}</button>
+            <label className={`flex items-start gap-2 text-xs cursor-pointer rounded-lg border px-3 py-2.5 ${form.perCustomer ? 'border-white/5 bg-white/[0.02] text-white/40 cursor-not-allowed' : 'border-white/10 bg-white/[0.03] text-white/80 hover:border-[#A52443]/40'}`}>
+              <input type="checkbox" disabled={form.perCustomer} checked={form.allowGuests && !form.perCustomer} onChange={e=>setForm({...form, allowGuests: e.target.checked})} className="accent-[#7A1028] mt-0.5"/>
+              <span>
+                <span className="block font-semibold">Allow guests</span>
+                <span className={`${form.perCustomer ? 'text-white/30' : 'text-white/50'} text-[10.5px]`}>
+                  {form.perCustomer
+                    ? 'Disabled — grant-required coupons are signed-in only.'
+                    : (form.allowGuests
+                        ? 'Anyone can use this code at checkout — no sign-in needed.'
+                        : 'Signed-in customers only. No grant required. Unlimited uses per user.')}
+                </span>
+              </span>
+            </label>
+            <button type="submit" disabled={busy} className="w-full nz-orange-btn rounded-lg px-4 py-2.5 text-xs">{busy ? <Loader2 className="w-4 h-4 animate-spin inline"/> : 'Create coupon'}</button>
           </div>
         </form>
       )}
@@ -171,25 +198,36 @@ export default function MarketingClient({ initial }) {
           <div className="p-6 text-center text-white/40 text-sm">No coupons yet.</div>
         ) : (
           <div className="divide-y divide-white/5">
-            {(data.coupons || []).map(c => (
+            {(data.coupons || []).map(c => {
+              const guestOK = !c.perCustomer && (c.allowGuests !== undefined ? !!c.allowGuests : true)
+              const scopeLabel = c.perCustomer ? 'Grant · signed-in' : (guestOK ? 'Public · guests OK' : 'Signed-in only')
+              const scopeStyle = c.perCustomer ? 'text-amber-300 border-amber-500/30 bg-amber-500/10' : (guestOK ? 'text-teal-300 border-teal-500/30 bg-teal-500/10' : 'text-sky-300 border-sky-500/30 bg-sky-500/10')
+              return (
               <div key={c.code} className="px-5 py-3 grid grid-cols-12 items-center gap-3">
                 <div className="col-span-3 flex items-center gap-2 min-w-0">
                   <div className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0" style={{background:'linear-gradient(135deg,#7A1028,#A52443)'}}><Gift className="w-4 h-4 text-black"/></div>
                   <div className="min-w-0">
                     <div className="font-semibold tracking-widest truncate">{c.code}</div>
-                    <div className="text-[10px] text-white/50">{c.active !== false ? 'Active' : 'Inactive'}</div>
+                    <div className={`text-[10px] ${c.active === false ? 'text-red-300' : 'text-teal-300'}`}>{c.active !== false ? 'Active' : 'Inactive'}</div>
                   </div>
                 </div>
-                <div className="col-span-4 text-sm text-white/70 truncate">{c.description || '—'}</div>
+                <div className="col-span-3 text-sm text-white/70 truncate">{c.description || '—'}</div>
                 <div className="col-span-1 text-sm font-medium">{Math.round((c.discountPct || 0) * 100)}%</div>
-                <div className="col-span-2 text-[11px] text-white/50">{c.perCustomer ? 'One / customer' : 'Unlimited'}</div>
+                <div className="col-span-3 flex flex-wrap items-center gap-1">
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full border ${scopeStyle}`}>{scopeLabel}</span>
+                  {!c.perCustomer && (
+                    <button onClick={()=>toggleGuestAccess(c)} className="text-[10px] px-2 py-0.5 rounded-full border border-white/10 text-white/50 hover:border-[#A52443]/50 hover:text-white" title="Toggle guest access">
+                      {guestOK ? 'Require sign-in' : 'Allow guests'}
+                    </button>
+                  )}
+                </div>
                 <div className="col-span-2 flex justify-end gap-1">
                   <button onClick={()=>setGrantOpen(c)} className="nz-ghost-btn rounded-lg px-2.5 py-1.5 text-[11px] inline-flex items-center gap-1" title="Grant to a specific customer + email"><Send className="w-3 h-3"/>Send</button>
                   <button onClick={()=>toggleActive(c)} className="nz-ghost-btn rounded-lg px-2.5 py-1.5 text-[11px] inline-flex items-center gap-1" title={c.active === false ? 'Activate' : 'Deactivate'}><Power className="w-3 h-3"/></button>
                   <button onClick={()=>removeCoupon(c)} className="nz-ghost-btn rounded-lg px-2.5 py-1.5 text-[11px] text-red-300 hover:bg-red-500/10 inline-flex items-center gap-1" title="Delete"><Trash2 className="w-3 h-3"/></button>
                 </div>
               </div>
-            ))}
+            )})}
           </div>
         )}
       </div>

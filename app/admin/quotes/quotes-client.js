@@ -74,6 +74,7 @@ export function CreateQuoteModal({ onClose, onCreated, initialCustomer = null, t
   const [override, setOverride] = useState('') // manual total override
   const [note, setNote] = useState(''), [adminNote, setAdminNote] = useState('')
   const [expiresAt, setExpiresAt] = useState('')
+  const [pickup, setPickup] = useState(false)  // Item 1: local pickup toggle for the quote
   const [attachments, setAttachments] = useState([])
   const [uploading, setUploading] = useState(false)
   const [sendNow, setSendNow] = useState(true)
@@ -93,6 +94,7 @@ export function CreateQuoteModal({ onClose, onCreated, initialCustomer = null, t
       setTax(q.tax || ''); setFees(q.fees || ''); setDeposit(q.deposit || '')
       setNote(q.note || ''); setAdminNote(q.adminNote || '')
       setExpiresAt(q.expiresAt || ''); setAttachments(q.attachments || [])
+      setPickup(!!(q.delivery?.pickup || q.pickup))
       setSendNow(false)
     }).catch(()=>{})
   }, [quoteId])
@@ -148,7 +150,7 @@ export function CreateQuoteModal({ onClose, onCreated, initialCustomer = null, t
     if (uploading) { setErr('Wait for the upload to finish before sending.'); return }
     setBusy(true); setErr('')
     try {
-      const payload = { customerName: name, customerEmail: email, customerPhone: phone, items, totals, expiresAt: expiresAt || null, note, adminNote, attachments, threadEmail: threadEmail || null }
+      const payload = { customerName: name, customerEmail: email, customerPhone: phone, items, totals, expiresAt: expiresAt || null, note, adminNote, attachments, threadEmail: threadEmail || null, delivery: { pickup } }
       let r
       if (quoteId) {
         r = await fetch(`/api/admin/quotes/${quoteId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
@@ -211,6 +213,21 @@ export function CreateQuoteModal({ onClose, onCreated, initialCustomer = null, t
               <PriceInput label="Additional fees ($)" value={fees} onChange={setFees}/>
               <PriceInput label="Deposit / Amount paid ($)" value={deposit} onChange={setDeposit}/>
               <PriceInput label="Manual total override" value={override} onChange={setOverride} hint={`Auto: ${money(totals.autoTotal)}`} accent/>
+            </div>
+          </div>
+
+          {/* Delivery — Item 1: pickup vs shipping switch on the quote */}
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+            <div className="text-[10px] uppercase tracking-widest text-white/50 mb-2">Delivery method</div>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={()=>setPickup(false)} className={`text-left rounded-lg border px-3 py-2.5 text-xs ${!pickup ? 'border-[#A52443]/60 bg-[#7A1028]/15 text-white' : 'border-white/10 text-white/60 hover:border-white/20'}`}>
+                <div className="font-semibold">Ship to customer</div>
+                <div className="text-[10px] text-white/50 mt-0.5">Stripe collects a US shipping address at checkout.</div>
+              </button>
+              <button type="button" onClick={()=>setPickup(true)} className={`text-left rounded-lg border px-3 py-2.5 text-xs ${pickup ? 'border-[#A52443]/60 bg-[#7A1028]/15 text-white' : 'border-white/10 text-white/60 hover:border-white/20'}`}>
+                <div className="font-semibold">Local pickup (St. Louis)</div>
+                <div className="text-[10px] text-white/50 mt-0.5">Stripe skips shipping · billing address is still collected for sales tax.</div>
+              </button>
             </div>
           </div>
 

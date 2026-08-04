@@ -32,6 +32,24 @@ export default function SettingsClient({ initial }) {
 
       <div className="space-y-4">
         <div className="nz-card p-5">
+          <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Sales Tax</div>
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={s.applySalesTax !== false}
+              onChange={e => update('applySalesTax', e.target.checked)}
+              className="mt-1 accent-[#7A1028] w-4 h-4"
+            />
+            <span>
+              <span className="block text-sm font-semibold">Apply sales tax to checkouts</span>
+              <span className="block text-[11px] text-white/50 mt-0.5">
+                When ON, every Stripe checkout (main cart, quote pay links, custom mockups, custom checkout) uses <b>Stripe Tax</b> to add jurisdiction-correct sales tax on top of the totals. When OFF, no tax is charged.
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <div className="nz-card p-5">
           <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Payment recipients</div>
           <div className="grid md:grid-cols-3 gap-3">
             {['venmo','cashapp','zelle'].map(k => (

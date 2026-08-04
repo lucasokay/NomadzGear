@@ -13,6 +13,13 @@ const dancing = Dancing_Script({ subsets: ['latin'], display: 'swap', variable: 
 export const metadata = {
   title: 'Nomadz Gear — Premium Custom Apparel & DTF Printing · St. Louis',
   description: 'Premium custom apparel and DTF printing in St. Louis, Missouri. Design t-shirts, canvas tote bags, and canvas wallets with our live designer studio and get an instant quote.',
+  // Explicit icons block so browsers pick up the new /icon.png with a cache-busting
+  // query and refresh the tab favicon (Chrome, Safari, Firefox mobile + desktop).
+  icons: {
+    icon: [{ url: '/icon.png?v=3', type: 'image/png', sizes: '512x512' }],
+    apple: [{ url: '/apple-icon.png?v=3', type: 'image/png', sizes: '180x180' }],
+    shortcut: [{ url: '/icon.png?v=3' }],
+  },
 }
 
 export default function RootLayout({ children }) {

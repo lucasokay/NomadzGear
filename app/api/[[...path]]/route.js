@@ -101,6 +101,17 @@ async function handleRoute(request, { params }) {
       return verifyToken(token)
     }
 
+    // Helper: read the global "Apply Sales Tax" toggle from settings (default = true).
+    // When false, every Stripe checkout session is created with automatic_tax disabled,
+    // so guests / manual quotes are billed without sales tax added by Stripe Tax.
+    const getApplySalesTax = async () => {
+      try {
+        const s = await db.collection('settings').findOne({ id: 'main' })
+        // Explicit false disables. Everything else (including undefined) enables.
+        return s?.applySalesTax === false ? false : true
+      } catch { return true }
+    }
+
     // Ensure default coupons exist (lazy, idempotent)
     await ensureDefaultCoupons(db)
 
@@ -163,10 +174,16 @@ async function handleRoute(request, { params }) {
       if (!coupon) return null
       const u = getCustomer()
       let grant = null
+      // Guest access: allowGuests defaults to true when perCustomer is false (public coupon),
+      // false when perCustomer is true (grant required = signed-in only).
+      const allowGuests = coupon.allowGuests !== undefined ? !!coupon.allowGuests : !coupon.perCustomer
       if (coupon.perCustomer) {
         if (!u) return null
         grant = await db.collection('coupon_grants').findOne({ code, customerId: u.cid })
         if (!grant || grant.used) return null
+      } else if (!allowGuests && !u) {
+        // Sign-in required but no per-customer grant
+        return null
       }
       const pct = Number(coupon.discountPct || 0)
       const discount = subtotal > 0 ? +(subtotal * pct).toFixed(2) : 0
@@ -459,6 +476,7 @@ async function handleRoute(request, { params }) {
           stripeCustomerId = cust.id
         }
 
+        const applySalesTax = await getApplySalesTax()
         const sessionParams = {
           mode: 'payment',
           line_items,
@@ -467,7 +485,8 @@ async function handleRoute(request, { params }) {
           cancel_url: `${base}/order/cancel`,
           metadata: { orderId, orderCode, name: contact.name || '', phone: contact.phone || '', couponCode: resolvedCoupon?.code || '' },
           // Phase 8: automatic sales tax via Stripe Tax (uses customer address).
-          automatic_tax: { enabled: true },
+          // Item 5: admin can globally disable sales tax via /admin/settings.
+          automatic_tax: { enabled: applySalesTax },
         }
         if (stripeCustomerId) {
           sessionParams.customer = stripeCustomerId
@@ -517,7 +536,7 @@ async function handleRoute(request, { params }) {
         stripeCustomerId: stripeCustomerId || null,
         // Phase 8 · Stripe Tax — final tax values are stored by the webhook /
         // /checkout/stripe/verify handler after Stripe confirms payment.
-        automaticTaxEnabled: true,
+        automaticTaxEnabled: applySalesTax,
         tax: null,
         status: 'pending_payment',
         // Phase 5A shipping fields (Phase 5B will add tracking + label URL)
@@ -1112,12 +1131,15 @@ async function handleRoute(request, { params }) {
       const coupon = await db.collection('coupons').findOne({ code, active: { $ne: false } })
       if (!coupon) return handleCORS(NextResponse.json({ valid: false, error: 'This code isn’t valid.' }))
       const u = getCustomer()
+      const allowGuests = coupon.allowGuests !== undefined ? !!coupon.allowGuests : !coupon.perCustomer
       // WELCOME10 (and other perCustomer=true coupons) require a matching one-time grant per customer
       if (coupon.perCustomer) {
         if (!u) return handleCORS(NextResponse.json({ valid: false, error: 'Please sign in to use this code.' }))
         const grant = await db.collection('coupon_grants').findOne({ code, customerId: u.cid })
         if (!grant) return handleCORS(NextResponse.json({ valid: false, error: 'This code isn’t available for your account.' }))
         if (grant.used) return handleCORS(NextResponse.json({ valid: false, error: 'You’ve already used this code.' }))
+      } else if (!allowGuests && !u) {
+        return handleCORS(NextResponse.json({ valid: false, error: 'Please sign in to use this code.' }))
       }
       const discountPct = Number(coupon.discountPct || 0)
       const discount = subtotal > 0 ? +(subtotal * discountPct).toFixed(2) : 0
@@ -1662,6 +1684,8 @@ async function handleRoute(request, { params }) {
         createdAt: new Date().toISOString(),
       }
       if (!doc.imageDataUrl) return handleCORS(NextResponse.json({ error: 'Please upload a mockup image.' }, { status: 400 }))
+      // Enforce 100MB max (matches upload-mockup / admin uploads)
+      if (doc.imageDataUrl.length > 100 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'File too large (max 100MB).' }, { status: 400 }))
       if (!doc.customerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(doc.customerEmail)) return handleCORS(NextResponse.json({ error: 'A valid email is required so we can send the payment link.' }, { status: 400 }))
       if (!doc.customerName) return handleCORS(NextResponse.json({ error: 'Please enter your full name.' }, { status: 400 }))
       if (!doc.customerPhone) return handleCORS(NextResponse.json({ error: 'Please enter your phone number.' }, { status: 400 }))
@@ -1703,22 +1727,31 @@ async function handleRoute(request, { params }) {
       if (!price || price <= 0) return handleCORS(NextResponse.json({ error: 'Set a quoted price first' }, { status: 400 }))
       if (!m.customerEmail) return handleCORS(NextResponse.json({ error: 'No customer email on file' }, { status: 400 }))
       const base = process.env.NEXT_PUBLIC_BASE_URL
+      // Item 4/5 · Respect global sales-tax toggle. Item 1 · Respect pickup flag on the mockup.
+      const applySalesTax = await getApplySalesTax()
+      const isPickup = m.delivery?.pickup === true || m.pickup === true
       try {
-        const session = await stripe.checkout.sessions.create({
+        const params = {
           mode: 'payment',
           line_items: [{
             price_data: {
               currency: 'usd',
               product_data: { name: `Nomadz Gear Custom Order (Mockup ${m.id.slice(0,8)})`, description: `${m.productId} · ${m.colorId} · qty ${m.quantity}` },
               unit_amount: Math.round(price * 100),
+              tax_behavior: 'exclusive',
+              tax_code: resolveProductTaxCode({ type: 'custom_mockup' }),
             },
             quantity: 1,
           }],
           customer_email: m.customerEmail,
           success_url: `${base}/order/success?session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${base}/`,
-          metadata: { mockupId: m.id, kind: 'custom_mockup' },
-        })
+          metadata: { mockupId: m.id, kind: 'custom_mockup', pickup: isPickup ? '1' : '0' },
+          automatic_tax: { enabled: applySalesTax },
+          billing_address_collection: 'required',
+        }
+        if (!isPickup) params.shipping_address_collection = { allowed_countries: ['US'] }
+        const session = await stripe.checkout.sessions.create(params)
         // Email the payment link
         const bodyHtml = `
           <p>Hi ${(m.customerName || 'there').split(' ')[0]},</p>
@@ -1990,7 +2023,7 @@ Rules:
     if (route === '/admin/quotes' && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const body = await request.json()
-      const { customerName, customerEmail, customerPhone, items = [], totals = {}, expiresAt, note, adminNote, attachments = [], sendNow = true, threadEmail = null } = body
+      const { customerName, customerEmail, customerPhone, items = [], totals = {}, expiresAt, note, adminNote, attachments = [], sendNow = true, threadEmail = null, delivery = null } = body
       if (!customerEmail || !customerName || !Array.isArray(items) || items.length === 0) {
         return handleCORS(NextResponse.json({ error: 'customerName, customerEmail, and items[] are required' }, { status: 400 }))
       }
@@ -2014,6 +2047,7 @@ Rules:
         id: quoteId, code: quoteCode,
         customerName, customerEmail: customerEmail.toLowerCase(), customerPhone: customerPhone || null,
         items, totals: t, expiresAt: expiresAt || null,
+        delivery: delivery && typeof delivery === 'object' ? { pickup: !!delivery.pickup } : null,
         note: note || null, adminNote: adminNote || null,
         attachments: (attachments || []).filter(a => a?.url).map(a => ({ url: a.url, filename: a.filename || 'attachment', mime: a.mime || 'application/octet-stream', bytes: a.bytes || 0 })),
         threadEmail: threadEmail ? String(threadEmail).toLowerCase() : (customerEmail ? customerEmail.toLowerCase() : null),
@@ -2097,7 +2131,7 @@ Rules:
       const q = await db.collection('quotes').findOne({ id: qid })
       if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
       const body = await request.json()
-      const allowed = ['customerName','customerEmail','customerPhone','items','totals','note','adminNote','expiresAt','attachments','status','paymentStatus']
+      const allowed = ['customerName','customerEmail','customerPhone','items','totals','note','adminNote','expiresAt','attachments','status','paymentStatus','delivery']
       const $set = { updatedAt: new Date().toISOString() }
       for (const k of allowed) if (k in body) $set[k] = body[k]
       if ($set.customerEmail) $set.customerEmail = String($set.customerEmail).toLowerCase()
@@ -2297,28 +2331,44 @@ Rules:
       const totalUsd = Number(q.totals?.total || 0)
       if (!(totalUsd > 0)) return handleCORS(NextResponse.json({ error: 'Quote total must be > $0 to send a payment link' }, { status: 400 }))
       const base = process.env.NEXT_PUBLIC_BASE_URL
+      // Item 4 · Enable Stripe Tax on quote checkouts unless the admin has globally
+      // disabled sales tax (Item 5). Item 1 · If the quote is marked as pickup, we
+      // don't collect a shipping address; otherwise we ask Stripe to collect one so
+      // Stripe Tax has a jurisdiction to compute against.
+      const applySalesTax = await getApplySalesTax()
+      const isPickup = q.delivery?.pickup === true || q.pickup === true
       let session
       try {
-        session = await stripe.checkout.sessions.create({
+        const params = {
           mode: 'payment',
           line_items: [{
             price_data: {
               currency: 'usd',
               product_data: { name: `Nomadz Gear · Quote ${q.code}`, description: (q.items || []).slice(0,3).map(i => i.name).join(' · ').slice(0, 200) || 'Custom quote' },
               unit_amount: Math.round(totalUsd * 100),
+              tax_behavior: 'exclusive',
+              tax_code: resolveProductTaxCode({ type: q.taxType || 'quote' }),
             },
             quantity: 1,
           }],
           customer_email: q.customerEmail,
           success_url: `${base}/quote/paid?session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${base}/`,
-          metadata: { quoteId: q.id, quoteCode: q.code, kind: 'quote' },
-        })
+          metadata: { quoteId: q.id, quoteCode: q.code, kind: 'quote', pickup: isPickup ? '1' : '0' },
+          automatic_tax: { enabled: applySalesTax },
+        }
+        // Stripe Tax needs a jurisdiction — always require an address so we can compute correctly.
+        // For pickup we ask for billing address only; for shipped we let Stripe collect the shipping address too.
+        params.billing_address_collection = 'required'
+        if (!isPickup) {
+          params.shipping_address_collection = { allowed_countries: ['US'] }
+        }
+        session = await stripe.checkout.sessions.create(params)
       } catch (err) {
         return handleCORS(NextResponse.json({ error: 'Stripe error', detail: err?.message }, { status: 400 }))
       }
       const paymentLink = session.url
-      await db.collection('quotes').updateOne({ id: q.id }, { $set: { stripeSessionId: session.id, paymentLink, paymentLinkSentAt: new Date().toISOString(), status: 'link_sent' } })
+      await db.collection('quotes').updateOne({ id: q.id }, { $set: { stripeSessionId: session.id, paymentLink, paymentLinkSentAt: new Date().toISOString(), status: 'link_sent', deliveryMethod: isPickup ? 'local_pickup' : 'shipping', automaticTaxEnabled: applySalesTax } })
 
       // Build a branded pay-now email — includes Stripe link + Venmo / Cash App / Zelle backup
       const firstName = (q.customerName || '').split(' ')[0] || 'there'
@@ -2525,24 +2575,33 @@ Rules:
       if (!paymentLink) {
         try {
           const base = process.env.NEXT_PUBLIC_BASE_URL
-          const session = await stripe.checkout.sessions.create({
+          // Item 4/5 · honor global sales-tax toggle. Item 1 · respect quote pickup flag.
+          const applySalesTax = await getApplySalesTax()
+          const isPickup = q.delivery?.pickup === true || q.pickup === true
+          const params = {
             mode: 'payment',
             line_items: [{
               price_data: {
                 currency: 'usd',
                 product_data: { name: `Nomadz Gear · Quote ${q.code}`, description: (q.items || []).slice(0,3).map(i => i.name).join(' · ').slice(0, 200) || 'Custom quote' },
                 unit_amount: Math.round(balance * 100),
+                tax_behavior: 'exclusive',
+                tax_code: resolveProductTaxCode({ type: q.taxType || 'quote' }),
               },
               quantity: 1,
             }],
             customer_email: q.customerEmail,
             success_url: `${base}/quote/paid?session_id={CHECKOUT_SESSION_ID}`,
             cancel_url: `${base}/q/${q.code}`,
-            metadata: { quoteId: q.id, quoteCode: q.code, kind: 'quote' },
-          })
+            metadata: { quoteId: q.id, quoteCode: q.code, kind: 'quote', pickup: isPickup ? '1' : '0' },
+            automatic_tax: { enabled: applySalesTax },
+            billing_address_collection: 'required',
+          }
+          if (!isPickup) params.shipping_address_collection = { allowed_countries: ['US'] }
+          const session = await stripe.checkout.sessions.create(params)
           paymentLink = session.url
           await db.collection('quotes').updateOne({ id: q.id }, {
-            $set: { stripeSessionId: session.id, paymentLink, paymentLinkSentAt: new Date().toISOString() },
+            $set: { stripeSessionId: session.id, paymentLink, paymentLinkSentAt: new Date().toISOString(), deliveryMethod: isPickup ? 'local_pickup' : 'shipping', automaticTaxEnabled: applySalesTax },
             $push: { activity: { at: new Date().toISOString(), kind: 'pay_link_generated', by: 'customer', text: 'Customer clicked Pay Now from the quote page' } }
           })
         } catch (err) {
@@ -3871,6 +3930,69 @@ Rules:
       return handleCORS(NextResponse.json({ ok: true, ...upd }))
     }
 
+    // Item 7 · Admin uploads a file (print-ready, invoice, proof, etc.) to an order.
+    // Accepts { dataUrl, filename } — pushes into order.adminAttachments[].
+    const ordAttachMatch = route.match(/^\/admin\/orders\/([\w-]+)\/attachments$/)
+    if (ordAttachMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const orderId = ordAttachMatch[1]
+      const order = await db.collection('orders').findOne({ id: orderId })
+      if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
+      const body = await request.json().catch(() => ({}))
+      const dataUrl = String(body.dataUrl || '')
+      const filename = String(body.filename || 'file').slice(0, 200)
+      if (!dataUrl.startsWith('data:')) return handleCORS(NextResponse.json({ error: 'Invalid file data.' }, { status: 400 }))
+      if (dataUrl.length > 100 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'File too large (max 100MB).' }, { status: 400 }))
+      if (!process.env.CLOUDINARY_CLOUD_NAME) return handleCORS(NextResponse.json({ error: 'Cloudinary is not configured.' }, { status: 500 }))
+      try {
+        const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80)
+        const res = await cloudinary.uploader.upload(dataUrl, {
+          folder: `nomadz-gear/order-attachments/${order.code || orderId}`,
+          resource_type: 'auto',
+          use_filename: true,
+          unique_filename: true,
+          public_id: safeName.replace(/\.[a-zA-Z0-9]+$/, ''),
+        })
+        const attachment = {
+          id: uuidv4(),
+          url: res.secure_url,
+          publicId: res.public_id,
+          resourceType: res.resource_type,
+          format: res.format,
+          bytes: res.bytes,
+          filename,
+          uploadedAt: new Date().toISOString(),
+          uploadedBy: 'admin',
+        }
+        await db.collection('orders').updateOne(
+          { id: orderId },
+          { $push: { adminAttachments: attachment }, $set: { updatedAt: new Date().toISOString() } }
+        )
+        return handleCORS(NextResponse.json({ ok: true, attachment }))
+      } catch (e) {
+        console.error('Order attachment upload failed', e)
+        return handleCORS(NextResponse.json({ error: 'Upload failed. ' + (e?.message || '') }, { status: 500 }))
+      }
+    }
+
+    // Item 7 · Delete an admin attachment from an order (also removes from Cloudinary).
+    const ordAttachDelMatch = route.match(/^\/admin\/orders\/([\w-]+)\/attachments\/([\w-]+)$/)
+    if (ordAttachDelMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const [ , orderId, attId ] = ordAttachDelMatch
+      const order = await db.collection('orders').findOne({ id: orderId })
+      if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
+      const target = (order.adminAttachments || []).find(a => a.id === attId)
+      if (target?.publicId) {
+        try { await cloudinary.uploader.destroy(target.publicId, { resource_type: target.resourceType || 'image', invalidate: true }) } catch (_) {}
+      }
+      await db.collection('orders').updateOne(
+        { id: orderId },
+        { $pull: { adminAttachments: { id: attId } }, $set: { updatedAt: new Date().toISOString() } }
+      )
+      return handleCORS(NextResponse.json({ ok: true }))
+    }
+
     // Settings
     if (route === '/admin/settings' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
@@ -4410,12 +4532,15 @@ Rules:
       const code = String(body.code || '').trim().toUpperCase()
       const discountPct = Math.max(0.01, Math.min(0.9, Number(body.discountPct || 0)))
       const description = String(body.description || `${Math.round(discountPct*100)}% off`).trim()
-      const perCustomer = body.perCustomer !== false // default true
+      // Default coupons to PUBLIC (guests allowed, unlimited usage) unless caller opts into perCustomer.
+      const perCustomer = body.perCustomer === true // default false
+      // allowGuests: caller may override, otherwise derive from perCustomer.
+      const allowGuests = body.allowGuests !== undefined ? !!body.allowGuests : !perCustomer
       if (!code || !/^[A-Z0-9_-]{3,32}$/.test(code)) return handleCORS(NextResponse.json({ error: 'Code must be 3–32 chars, letters/numbers/-/_' }, { status: 400 }))
       if (!discountPct) return handleCORS(NextResponse.json({ error: 'Discount % must be between 1 and 90' }, { status: 400 }))
       const existing = await db.collection('coupons').findOne({ code })
       if (existing) return handleCORS(NextResponse.json({ error: 'A coupon with this code already exists' }, { status: 409 }))
-      const doc = { id: uuidv4(), code, discountPct, description, perCustomer, active: true, createdAt: new Date().toISOString() }
+      const doc = { id: uuidv4(), code, discountPct, description, perCustomer, allowGuests, active: true, createdAt: new Date().toISOString() }
       await db.collection('coupons').insertOne(doc)
       return handleCORS(NextResponse.json({ ok: true, coupon: doc }))
     }
@@ -4431,6 +4556,7 @@ Rules:
       if (body.discountPct !== undefined) patch.discountPct = Math.max(0.01, Math.min(0.9, Number(body.discountPct)))
       if (body.description !== undefined) patch.description = String(body.description || '')
       if (body.perCustomer !== undefined) patch.perCustomer = !!body.perCustomer
+      if (body.allowGuests !== undefined) patch.allowGuests = !!body.allowGuests
       if (!Object.keys(patch).length) return handleCORS(NextResponse.json({ error: 'Nothing to update' }, { status: 400 }))
       await db.collection('coupons').updateOne({ code }, { $set: patch })
       return handleCORS(NextResponse.json({ ok: true }))
@@ -4556,23 +4682,32 @@ Rules:
       if (pm === 'stripe') {
         if (!stripe) return handleCORS(NextResponse.json({ error: 'Stripe not configured' }, { status: 500 }))
         const base = process.env.NEXT_PUBLIC_BASE_URL
+        // Item 4/5 · Respect global sales-tax toggle. Item 1 · Respect pickup flag on the custom order.
+        const applySalesTax = await getApplySalesTax()
+        const isPickup = order.delivery?.pickup === true || order.pickup === true || order.deliveryMethod === 'local_pickup'
         try {
-          const session = await stripe.checkout.sessions.create({
+          const params = {
             mode: 'payment',
             line_items: [{
               price_data: {
                 currency: 'usd',
                 product_data: { name: `Nomadz Gear Custom Order ${order.code}`, description: 'Admin-approved custom checkout' },
                 unit_amount: Math.round(Number(order.totals.total) * 100),
+                tax_behavior: 'exclusive',
+                tax_code: resolveProductTaxCode({ type: 'custom' }),
               },
               quantity: 1,
             }],
             customer_email: u.email,
             success_url: `${base}/order/success?session_id={CHECKOUT_SESSION_ID}`,
             cancel_url: `${base}/account`,
-            metadata: { orderId: order.id, orderCode: order.code, custom: 'true' },
-          })
-          await db.collection('orders').updateOne({ id: order.id }, { $set: { stripeSessionId: session.id, status: 'pending_payment', updatedAt: new Date().toISOString() } })
+            metadata: { orderId: order.id, orderCode: order.code, custom: 'true', pickup: isPickup ? '1' : '0' },
+            automatic_tax: { enabled: applySalesTax },
+            billing_address_collection: 'required',
+          }
+          if (!isPickup) params.shipping_address_collection = { allowed_countries: ['US'] }
+          const session = await stripe.checkout.sessions.create(params)
+          await db.collection('orders').updateOne({ id: order.id }, { $set: { stripeSessionId: session.id, status: 'pending_payment', deliveryMethod: isPickup ? 'local_pickup' : 'shipping', automaticTaxEnabled: applySalesTax, updatedAt: new Date().toISOString() } })
           return handleCORS(NextResponse.json({ url: session.url }))
         } catch (err) {
           return handleCORS(NextResponse.json({ error: 'Stripe error', detail: err?.message }, { status: 400 }))

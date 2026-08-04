@@ -468,6 +468,8 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
                   </div>
                 </div>
 
+                <AdminAttachments order={open} onChange={reload}/>
+
                 <div className="nz-glass rounded-xl p-4 text-sm">
                   <div className="flex justify-between text-white/70"><span>Subtotal</span><span>${(open.totals?.subtotal||0).toFixed(2)}</span></div>
                   {(open.totals?.discount || 0) > 0 && (
@@ -1106,6 +1108,84 @@ function Section({ title, children }) {
     <div>
       <div className="text-[10px] uppercase tracking-widest text-white/50 font-semibold mb-2">{title}</div>
       {children}
+    </div>
+  )
+}
+
+// Item 7 · Lets the admin attach files (print-ready PDF/PNG, receipts, proofs) to any order.
+function AdminAttachments({ order, onChange }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const attachments = order?.adminAttachments || []
+
+  const upload = async (files) => {
+    if (!files || files.length === 0) return
+    setBusy(true); setError(null)
+    try {
+      for (const file of files) {
+        if (file.size > 100 * 1024 * 1024) { setError(`${file.name}: too large (max 100MB)`); continue }
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result || ''))
+          reader.onerror = reject
+          reader.readAsDataURL(file)
+        })
+        const r = await fetch(`/api/admin/orders/${order.id}/attachments`, {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ dataUrl, filename: file.name }),
+        })
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) { setError(j.error || `${file.name}: upload failed`); break }
+      }
+      onChange && await onChange()
+    } catch (e) { setError(e.message || 'Upload failed') }
+    setBusy(false)
+  }
+
+  const remove = async (attId) => {
+    if (!confirm('Delete this attachment? This also removes it from Cloudinary.')) return
+    setBusy(true)
+    try {
+      await fetch(`/api/admin/orders/${order.id}/attachments/${attId}`, { method: 'DELETE' })
+      onChange && await onChange()
+    } finally { setBusy(false) }
+  }
+
+  const fmtBytes = (b) => {
+    if (!b) return ''
+    if (b < 1024) return `${b} B`
+    if (b < 1024 * 1024) return `${(b/1024).toFixed(1)} KB`
+    return `${(b/1024/1024).toFixed(1)} MB`
+  }
+
+  return (
+    <div className="nz-glass rounded-xl p-4 border border-white/10">
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold">Admin attachments</div>
+        <label className={`nz-ghost-btn rounded-full px-3 py-1.5 text-[11px] inline-flex items-center gap-1.5 cursor-pointer ${busy ? 'opacity-50 pointer-events-none' : ''}`}>
+          {busy ? <Loader2 className="w-3 h-3 animate-spin"/> : <Plus className="w-3 h-3"/>}
+          {busy ? 'Uploading…' : 'Upload file'}
+          <input type="file" multiple onChange={e => { upload(Array.from(e.target.files || [])); e.target.value = '' }} className="hidden" disabled={busy}/>
+        </label>
+      </div>
+      <div className="text-[10.5px] text-white/45 mb-2">Attach print-ready files, invoices or proofs to this order. Max 100MB per file. Files are stored privately on Cloudinary.</div>
+      {error && <div className="mb-2 text-[11px] text-red-300 bg-red-500/10 border border-red-500/30 rounded px-2 py-1.5">{error}</div>}
+      {attachments.length === 0 ? (
+        <div className="text-[11px] text-white/40 italic">No attachments yet.</div>
+      ) : (
+        <div className="space-y-1.5">
+          {attachments.map(a => (
+            <div key={a.id} className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] border border-white/5 px-2.5 py-1.5">
+              <a href={a.url} target="_blank" rel="noopener noreferrer" className="text-xs text-[#A52443] hover:underline truncate flex-1 inline-flex items-center gap-1.5">
+                <ExternalLink className="w-3 h-3 flex-shrink-0"/>
+                <span className="truncate">{a.filename}</span>
+              </a>
+              <span className="text-[10px] text-white/40 whitespace-nowrap">{fmtBytes(a.bytes)}</span>
+              <button onClick={() => remove(a.id)} disabled={busy} className="text-white/40 hover:text-red-400 disabled:opacity-30" aria-label="Delete attachment"><Trash2 className="w-3.5 h-3.5"/></button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

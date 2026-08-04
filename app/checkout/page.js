@@ -52,7 +52,7 @@ function MiniPreview({ item }) {
 }
 
 export default function CheckoutPage() {
-  const { items, remove, clear, subtotal, shipping: cartShipping, total } = useCart()
+  const { items, remove, update, updateAll, clear, subtotal, shipping: cartShipping, total } = useCart()
   const { customer } = useCustomer()
   const [contact, setContact] = useState({ name: '', email: '', phone: '' })
   // Delivery: for items where pickup === false, customer must fill a shipping address.
@@ -349,7 +349,19 @@ export default function CheckoutPage() {
                 </div>
               )}
               <div className="nz-card p-5">
-                <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Your Items ({items.length})</div>
+                <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
+                  <div className="text-xs uppercase tracking-widest text-white/50">Your Items ({items.length})</div>
+                  <label className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] cursor-pointer transition ${items.length > 0 && items.every(i => i.pickup) ? 'border-[#A52443]/60 bg-[#7A1028]/15 text-white' : 'border-white/15 bg-white/[0.02] text-white/70 hover:border-white/25'}`}>
+                    <input
+                      type="checkbox"
+                      className="accent-[#7A1028]"
+                      disabled={items.length === 0}
+                      checked={items.length > 0 && items.every(i => !!i.pickup)}
+                      onChange={e => updateAll({ pickup: e.target.checked })}
+                    />
+                    <span>Local pickup for all items (St. Louis, MO)</span>
+                  </label>
+                </div>
                 <div className="space-y-3">
                   {items.map(it => (
                     <div key={it.id} className="flex gap-4 p-3 rounded-xl bg-white/[0.03] border border-white/5">
@@ -363,25 +375,29 @@ export default function CheckoutPage() {
                                 <div className="text-xs text-white/60 mt-0.5">
                                   {[it.colorName, it.size, `Qty ${it.quantity}`].filter(Boolean).join(' · ')}
                                 </div>
-                                <div className="text-xs text-white/50 mt-0.5">
-                                  {it.pickup ? 'Local pickup' : 'Ship'} · {it.sku ? `SKU ${it.sku}` : 'Pre-designed'}
+                                <div className="text-xs text-white/50 mt-0.5 inline-flex items-center gap-2">
+                                  <span>{it.pickup ? 'Local pickup' : 'Ship'} · {it.sku ? `SKU ${it.sku}` : 'Pre-designed'}</span>
+                                  <button onClick={() => update(it.id, { pickup: !it.pickup })} className="text-[10px] px-1.5 py-0.5 rounded border border-white/15 text-white/70 hover:border-[#A52443] hover:text-white transition">{it.pickup ? 'Ship instead' : 'Pick up'}</button>
                                 </div>
                               </>
                             ) : (
                             <>
                             <div className="text-xs text-white/60 mt-0.5">{it.colorName} · {it.size} · {it.location} · Qty {it.quantity}</div>
-                            <div className="text-xs text-white/50 mt-0.5">
-                              {it.rush ? 'Rush' : 'Standard'} · {it.pickup ? 'Local pickup' : 'Ship'}
-                              {(() => {
-                                const fc = (it.frontLayers || it.layers || []).length
-                                const bc = (it.backLayers || []).length
-                                const total = fc + bc
-                                const hasUpload = !!it.uploadedMockup
-                                const parts = []
-                                if (total > 0) parts.push(`${total} design${total !== 1 ? 's' : ''}${bc > 0 ? ` (${fc} front · ${bc} back)` : ''}`)
-                                if (hasUpload) parts.push('📎 Customer mockup')
-                                return parts.length ? <span className="ml-1">· {parts.join(' · ')}</span> : null
-                              })()}
+                            <div className="text-xs text-white/50 mt-0.5 inline-flex items-center gap-2 flex-wrap">
+                              <span>
+                                {it.rush ? 'Rush' : 'Standard'} · {it.pickup ? 'Local pickup' : 'Ship'}
+                                {(() => {
+                                  const fc = (it.frontLayers || it.layers || []).length
+                                  const bc = (it.backLayers || []).length
+                                  const total = fc + bc
+                                  const hasUpload = !!it.uploadedMockup
+                                  const parts = []
+                                  if (total > 0) parts.push(`${total} design${total !== 1 ? 's' : ''}${bc > 0 ? ` (${fc} front · ${bc} back)` : ''}`)
+                                  if (hasUpload) parts.push('📎 Customer mockup')
+                                  return parts.length ? <span className="ml-1">· {parts.join(' · ')}</span> : null
+                                })()}
+                              </span>
+                              <button onClick={() => update(it.id, { pickup: !it.pickup })} className="text-[10px] px-1.5 py-0.5 rounded border border-white/15 text-white/70 hover:border-[#A52443] hover:text-white transition">{it.pickup ? 'Ship instead' : 'Pick up'}</button>
                             </div>
                             </>
                             )}
