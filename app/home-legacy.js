@@ -175,7 +175,9 @@ function Home() {
   const heroBtn1Txt  = useOverride('hero.button.primary.text',   'START DESIGNING')
   const heroBtn1Url  = useOverride('hero.button.primary.href',   '/studio')
   const heroBtn2Txt  = useOverride('hero.button.secondary.text', 'SHOP COLLECTION')
-  const heroBtn2Url  = useOverride('hero.button.secondary.href', '#products')
+  const heroBtn2Url  = useOverride('hero.button.secondary.href', '/shop')
+  const heroBtn3Txt  = useOverride('hero.button.tertiary.text',  'UPLOAD YOUR DESIGN')
+  const heroBtn3Url  = useOverride('hero.button.tertiary.href',  '/transfers')
   const heroLocation = useOverride('hero.location', 'Printed locally in St. Louis, MO')
 
   // Feature bar labels (array of 4 { title, body }).
@@ -262,6 +264,12 @@ function Home() {
                 onClick={editMode ? (e)=>e.preventDefault() : undefined}
                 className="px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
                 {heroBtn2Txt}
+              </Link>
+              <Link href={heroBtn3Url}
+                data-nz-edit-id="hero.button.tertiary" data-nz-edit-type="link" data-nz-editable={editMode?'1':undefined}
+                onClick={editMode ? (e)=>e.preventDefault() : undefined}
+                className="px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold border border-[#A52443]/60 bg-[#A52443]/10 text-white hover:bg-[#A52443]/25 hover:border-[#A52443] transition">
+                {heroBtn3Txt} <ArrowRight className="w-4 h-4"/>
               </Link>
             </motion.div>
             <motion.div initial={{opacity:0}} animate={{opacity:1}} transition={{duration:0.9, delay:0.5}}
@@ -698,8 +706,11 @@ export function HeroCopy() {
             <Link href="/studio" className="nz-primary-btn px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold">
               START DESIGNING <ArrowRight className="w-4 h-4"/>
             </Link>
-            <Link href="#products" className="px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
+            <Link href="/shop" className="px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold border border-white/25 text-white hover:border-[#A52443] hover:text-[#A52443] transition">
               SHOP COLLECTION
+            </Link>
+            <Link href="/transfers" className="px-5 sm:px-6 py-3 sm:py-3.5 rounded-full inline-flex items-center gap-2 text-[12px] sm:text-[13px] tracking-[0.18em] font-semibold border border-[#A52443]/60 bg-[#A52443]/10 text-white hover:bg-[#A52443]/25 hover:border-[#A52443] transition">
+              UPLOAD YOUR DESIGN <ArrowRight className="w-4 h-4"/>
             </Link>
           </motion.div>
           <motion.div initial={{opacity:0}} animate={{opacity:1}} transition={{duration:0.9, delay:0.5}}

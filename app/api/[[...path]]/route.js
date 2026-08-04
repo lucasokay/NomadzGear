@@ -109,7 +109,7 @@ async function handleRoute(request, { params }) {
     // Idempotent — writes reviewRequestSentAt on the order and refuses to fire
     // twice for the same order unless reviewRequestForceResend is explicitly set
     // by the admin resend endpoint.
-    const REVIEW_ELIGIBLE_STATUSES = new Set(['delivered', 'picked_up'])
+    const REVIEW_ELIGIBLE_STATUSES = new Set(['delivered', 'picked_up', 'shipped', 'completed'])
     const triggerReviewRequest = async (order, triggerSource = 'unknown') => {
       try {
         if (!order || !order.id) return { ok: false, error: 'No order' }
@@ -1288,15 +1288,16 @@ async function handleRoute(request, { params }) {
     }
 
     // Admin: manually (re)send a review request email for a specific order.
-    // Phase 9: Only permitted when the order is `delivered` or `picked_up`.
+    // Phase 9: Only permitted when the order is `delivered`, `picked_up`,
+    // `shipped`, or `completed`.
     const adminReviewSendMatch = route.match(/^\/admin\/orders\/([\w-]+)\/send-review-request$/)
     if (adminReviewSendMatch && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const order = await db.collection('orders').findOne({ id: adminReviewSendMatch[1] })
       if (!order) return handleCORS(NextResponse.json({ error: 'Order not found' }, { status: 404 }))
       const st = String(order.status || '').toLowerCase()
-      if (!['delivered', 'picked_up'].includes(st)) {
-        return handleCORS(NextResponse.json({ ok: false, error: `Review request can only be sent for delivered or picked-up orders (current status: ${st || 'none'}).` }, { status: 409 }))
+      if (!['delivered', 'picked_up', 'shipped', 'completed'].includes(st)) {
+        return handleCORS(NextResponse.json({ ok: false, error: `Review request can only be sent for shipped, completed, delivered or picked-up orders (current status: ${st || 'none'}).` }, { status: 409 }))
       }
       // Force resend even if already sent
       await db.collection('orders').updateOne({ id: order.id }, { $set: { reviewRequestForceResend: true } })
@@ -1308,7 +1309,7 @@ async function handleRoute(request, { params }) {
     if (route === '/admin/review-requests' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const orders = await db.collection('orders')
-        .find({ $or: [ { status: { $in: ['delivered', 'picked_up'] } }, { reviewRequestSentAt: { $ne: null } } ] })
+        .find({ $or: [ { status: { $in: ['delivered', 'picked_up', 'shipped', 'completed'] } }, { reviewRequestSentAt: { $ne: null } } ] })
         .sort({ deliveredAt: -1, paidAt: -1, createdAt: -1 })
         .limit(200)
         .toArray()
@@ -3857,9 +3858,9 @@ Rules:
             sendOrderStatusEmail({ order, statusLabel: label, note: body.customerNote || body.internalNotes || '' }).catch(() => {})
           }
         }
-        // Phase 9: Review request fires only when the order actually reaches delivered
-        // or picked_up (regardless of whether the status-change email was sent).
-        if (order && (body.status === 'delivered' || body.status === 'picked_up')) {
+        // Phase 9: Review request fires only when the order actually reaches a
+        // review-eligible status (delivered / picked_up / shipped / completed).
+        if (order && ['delivered', 'picked_up', 'shipped', 'completed'].includes(body.status)) {
           triggerReviewRequest({ ...order, status: body.status }, 'admin_status_update').catch(() => {})
         }
         // Phase 5B — restore variant inventory on cancel/refund (idempotent)
