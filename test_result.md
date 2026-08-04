@@ -2355,3 +2355,126 @@ Save writes to a draft override map, and Publish makes the changes live.
 - No production deployment triggered.
 - No new external integrations added.
 
+
+# ============================================================================
+# LIVE HOME EDITOR · Full Expansion (numeric knobs, image upload, animation,
+# music controls, migration error surfacing, IMAP standalone fix)
+# ============================================================================
+# Delivered: Feb 2026
+
+## What was completed
+### Migration error surfacing
+- `/app/app/admin/site-builder/list-client.js` — the migrate and force-migrate
+  handlers now read the raw response text, JSON-parse it defensively, and
+  render the EXACT backend error text (with HTTP status) in the banner.
+  Previous behaviour showed only "Migration failed" for any non-2xx.
+- Root cause of the historical "Migration failed" toast: the client
+  swallowed the response body and always displayed the generic string.
+  The backend endpoint itself was and remains healthy (verified: POST
+  /api/admin/builder/homepage/migrate {variant:'editable'} returns 200 with
+  `{ok:true, created:{home:false, header:false, footer:false}}` on
+  subsequent calls — proving idempotency).
+
+### Production Hostinger IMAP standalone fix
+- `/app/scripts/copy-standalone-assets.js` — added
+  `lib/inbox-poller-daemon.cjs` to the targets list so the production
+  `next build && postbuild` pipeline copies it into
+  `.next/standalone/lib/inbox-poller-daemon.cjs`.
+- Verified by running the copy script against a stub standalone directory:
+  the file appears at the expected path.
+- `instrumentation.js` continues to use `eval('require')(...)` with a
+  try/catch, so a missing daemon degrades gracefully — but the copy fix
+  removes the "Cannot find module /app/lib/inbox-poller-daemon.cjs" error
+  from production start-up.
+
+### Live-Home editor · new capabilities
+- New Inspector supports numeric (range + input), boolean, color, select,
+  and image-upload fields (Cloudinary upload via existing
+  `POST /api/admin/upload-image`).  Tabs are chosen from the block edit
+  type so admins only see relevant controls (Media / Position / Animation /
+  Effects / Playback / Position / Content / Style).
+- "Reset element" action clears the selected element's overrides by PATCHing
+  every prefixed key with `value:null`.
+- Store (`/app/lib/homepage/overrides.js`) already tolerates number and
+  boolean types — no change needed.
+- Homepage components made animation- and asset-controllable:
+  - `ParticleHaze`     — count / dust-count / speed / opacity / colour /
+                          enabled switch (override IDs: `hero.particles.*`).
+  - `HeroTshirt`       — src / alt / scale / rotate / offsetX / offsetY /
+                          parallax multiplier / float on-off / float speed /
+                          float distance / spin on-off / spin speed / spin
+                          clockwise (override IDs: `hero.tshirt.*`).
+  - `MusicWidget`      — enabled / youtubeId / volume / autoplay / start
+                          muted / loop / show-control / corner position
+                          (override IDs: `music.*`).  Never forces autoplay
+                          when the browser blocks it.
+  - Product cards      — badge text and per-card image src/alt
+                          (`products.card.<id>.image.*`, `products.card.<id>.badge`)
+                          plus swap-in card colour for the ProductMockup.
+- Visible editable ID count on `/?edit=1`: **120** (up from 111).
+
+## What was tested (curl + python — testing agents NOT invoked per user request)
+- Migration API — first call returns `ok:true`, `created.home:true`;
+  second call returns `ok:true`, `created.home:false`.  Idempotent ✅
+- Numeric override — PATCH `hero.tshirt.scale=1.35` → publish → public `/`
+  HTML contains `scale(1.35)` in the inline transform.  ✅
+- Boolean override — PATCH `hero.tshirt.spinEnabled=true` accepted, stored
+  as boolean.  ✅
+- Image override — PATCH `products.card.tshirt.image.src` with a Cloudinary
+  URL → publish → public HTML references the new URL.  ✅
+- Colour override — PATCH `hero.particles.color=#00ffff` → publish →
+  public HTML contains the new hex in the SVG fill.  ✅
+- Reset via null — PATCH `{...value:null}` drops keys from draft; GET
+  overrides confirms the keys are gone.  ✅
+- Restore-original clears draft + published maps (verified DB directly).  ✅
+- Regression suite — `/`, `/shop`, `/studio`, `/checkout`, `/contact`,
+  `/transfers`, `/api/shop/products`, `/api/shop/categories`, `/api/reviews`,
+  `/api/gallery`, `/api/pricing` all 200. ✅
+- Standalone copy script — creates `.next/standalone/lib/inbox-poller-daemon.cjs`
+  when run against the built output. ✅
+
+## Editability report (post-expansion)
+- ✅ Fully editable (120 IDs): Hero heading + eyebrow + paragraph +
+  buttons + location, Feature bar (top + bottom), Product card meta
+  (title / tagline / badge / image / mockup color), CTA copy + buttons,
+  About Us (eyebrow, headings, photo, script caption, 4 story + 6 Ashley
+  paragraphs, thanks, 5 feature icons, CTA banner), Header (logo, nav
+  labels + URLs, IG/Etsy/START DESIGNING), Footer (logo, copyright, 5
+  links, Instagram), Music widget (playback + position + youtube id),
+  Hero t-shirt (transform + animation), Hero particles (count + speed +
+  colour + opacity).
+- 🟡 Partially editable: HowItWorks / FAQ / ProcessSection / Reviews
+  layout — content still hard-coded (override IDs coming next iteration).
+- 🔴 Still protected — cinematic Framer Motion transitions themselves,
+  Cart, Checkout, Stripe, Shippo/EasyPost, Email, Orders, Inventory,
+  Custom Designer.
+
+## Files changed
+- `/app/scripts/copy-standalone-assets.js`
+- `/app/app/admin/site-builder/list-client.js`
+- `/app/app/admin/site-builder/live-home/live-home-client.js`
+- `/app/app/home-legacy.js`
+- `/app/components/nz/music-widget.js`
+
+## Manual production step required
+1. Trigger a redeploy of https://nomadzgear.com via Emergent (or push a new
+   commit).  On production start-up, look for the standalone daemon:
+   `ls /app/.next/standalone/lib/inbox-poller-daemon.cjs` — should exist.
+2. Verify production start-up logs no longer contain
+   `Cannot find module /app/lib/inbox-poller-daemon.cjs`.
+3. Send a test email to `ashley@nomadzgear.com` from an external address
+   and confirm it appears in Admin → Communications → Inbox within the
+   configured poll interval.
+4. Reply from the admin UI, confirm the message shows in Sent and the
+   Delivery Log records the outbound reply.
+
+## What remains
+- Add editable IDs to HowItWorks, FAQ, RecentWork, ReviewsSection headers
+  (the components exist and are still on hard-coded defaults today).
+- Section-level style overrides (padding, background, border-radius,
+  min-height) — infrastructure in place but Inspector UI not yet exposed.
+- Undo/Redo stack for edits (draft/publish + snapshots restore is
+  functional today).
+- Responsive per-breakpoint overrides (desktop/tablet/mobile) — the device
+  preview switcher works, but overrides currently apply universally.
+

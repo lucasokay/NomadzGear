@@ -39,8 +39,12 @@ function copyRecursive(src, dst) {
 }
 
 const targets = [
-  { src: path.join(ROOT, 'public'),          dst: path.join(STANDALONE, 'public') },
-  { src: path.join(ROOT, '.next', 'static'), dst: path.join(STANDALONE, '.next', 'static') },
+  { src: path.join(ROOT, 'public'),                        dst: path.join(STANDALONE, 'public') },
+  { src: path.join(ROOT, '.next', 'static'),               dst: path.join(STANDALONE, '.next', 'static') },
+  // Phase 9 · Hostinger IMAP poller is a plain CommonJS daemon that Next.js's
+  // standalone output DOES NOT trace (dynamic require in instrumentation).
+  // Ship it explicitly so production start-up finds /app/lib/inbox-poller-daemon.cjs.
+  { src: path.join(ROOT, 'lib', 'inbox-poller-daemon.cjs'), dst: path.join(STANDALONE, 'lib', 'inbox-poller-daemon.cjs') },
 ]
 
 for (const { src, dst } of targets) {
@@ -48,4 +52,4 @@ for (const { src, dst } of targets) {
   copyRecursive(src, dst)
 }
 
-console.log('[copy-standalone-assets] Done ✔  public/ and .next/static/ are now bundled with the standalone server.')
+console.log('[copy-standalone-assets] Done ✔  public/, .next/static/ and lib/inbox-poller-daemon.cjs are now bundled with the standalone server.')

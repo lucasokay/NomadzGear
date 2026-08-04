@@ -55,6 +55,50 @@ export default function LiveHomeClient() {
     try { iframeRef.current?.contentWindow?.postMessage({ source: 'nz-live-edit', ...payload }, '*') } catch (_) { /* noop */ }
   }
 
+  // Upload image via existing Cloudinary endpoint, returns secure_url.
+  const uploadImage = useCallback(async (file) => {
+    // Convert to data URL — Cloudinary accepts base64.
+    const dataUrl = await new Promise((resolve, reject) => {
+      const fr = new FileReader()
+      fr.onload = () => resolve(fr.result); fr.onerror = () => reject(new Error('read failed'))
+      fr.readAsDataURL(file)
+    })
+    const r = await fetch('/api/admin/upload-image', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUrl }),
+    })
+    const j = await r.json()
+    if (!r.ok || !j.url) throw new Error(j.error || 'Upload failed')
+    return j.url
+  }, [])
+
+  // Reset a single element by clearing every draft entry whose key starts
+  // with the editId prefix.  Supports "content" fields (editId directly)
+  // AND compound "link"/"image" fields (editId.text / editId.href / editId.src /
+  // editId.alt) AND animation knobs (editId.<subkey>).
+  const resetField = useCallback(async (editId, editType) => {
+    if (!confirm(`Reset "${editId}" back to the original hard-coded value?`)) return
+    // Build a patch of nulls for every key that starts with the prefix.
+    const keysInDraft = Object.keys(draft).filter(k => k === editId || k.startsWith(editId + '.'))
+    const keysInOv    = Object.keys(overrides).filter(k => k === editId || k.startsWith(editId + '.'))
+    const patch = {}
+    for (const k of new Set([...keysInDraft, ...keysInOv])) patch[k] = { type: 'text', value: null }
+    if (!Object.keys(patch).length) { show(true, 'Already at default'); return }
+    try {
+      await fetch('/api/admin/homepage/overrides', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ patch }),
+      })
+      // Also clear from local unsaved draft.
+      const next = { ...draft }
+      for (const k of keysInDraft) delete next[k]
+      setDraft(next)
+      await loadOverrides()
+      setReloadTick(t => t + 1)
+      show(true, `Reset ${editId} (draft)`)
+    } catch (e) { show(false, 'Reset failed: ' + e.message) }
+  }, [draft, overrides, loadOverrides])
+
   // Apply a change to the local draft + optimistically update the iframe DOM.
   const applyChange = (editId, editType, value) => {
     // Store the override value in the right shape for the API.
@@ -70,8 +114,14 @@ export default function LiveHomeClient() {
       if (value.alt != null) next[`${editId}.alt`] = { type: 'text',  value: value.alt }
     } else if (editType === 'html') {
       next[editId] = { type: 'html', value: value.html || '' }
+    } else if (editType === 'number') {
+      // Animation / dimension knobs — store as number so overrides.js keeps them numeric.
+      next[editId] = { type: 'number', value: Number(value.value) }
+    } else if (editType === 'boolean') {
+      next[editId] = { type: 'boolean', value: !!value.value }
     } else {
-      next[editId] = { type: 'text', value: value.text || '' }
+      // Plain text (default) — also used for select/color values.
+      next[editId] = { type: 'text', value: value.text != null ? value.text : (value.value != null ? String(value.value) : '') }
     }
     setDraft(next)
     // Live-update the iframe DOM so the admin sees instant feedback.
@@ -189,7 +239,7 @@ export default function LiveHomeClient() {
               </div>
             </div>
           ) : (
-            <FieldEditor selected={selected} onApply={applyChange} draft={draft} overrides={overrides}/>
+            <FieldEditor selected={selected} onApply={applyChange} draft={draft} overrides={overrides} uploadImage={uploadImage} resetField={resetField}/>
           )}
 
           {snapshots.length > 0 && (
@@ -217,34 +267,61 @@ export default function LiveHomeClient() {
 }
 
 // ─── Field-type-aware Inspector body ─────────────────────────────────────────
-function FieldEditor({ selected, onApply, draft, overrides }) {
+// Type-specific tab layouts.  Anything not listed defaults to a single
+// "Content" tab (safe fallback for unknown edit types).
+const TABS_BY_TYPE = {
+  text:           ['Content'],
+  html:           ['Content'],
+  link:           ['Content', 'Style'],
+  image:          ['Content', 'Style'],
+  'hero-tshirt':  ['Media', 'Position', 'Animation', 'Hover'],
+  'hero-particles': ['Effects'],
+  'music-widget': ['Content', 'Playback', 'Position'],
+  'feature-item': ['Content'],
+  section:        ['Style'],
+}
+
+function FieldEditor({ selected, onApply, draft, overrides, uploadImage, resetField }) {
   const { editId, editType, currentValue } = selected
-  const t = FIELD_TYPES.includes(editType) ? editType : 'text'
-  // Header showing the field's stable id.
+  const tabs = TABS_BY_TYPE[editType] || ['Content']
+  const [tab, setTab] = useState(tabs[0])
+  // Reset chosen tab when selection changes so we always land on the first
+  // panel a given block exposes.
+  useEffect(() => { setTab(tabs[0]) }, [editId, editType]) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className="space-y-3">
       <div className="pb-2 border-b border-white/5">
-        <div className="text-[10px] uppercase tracking-widest text-[#A52443]">Editing</div>
+        <div className="text-[10px] uppercase tracking-widest text-[#A52443]">Editing · {editType}</div>
         <div className="text-sm font-semibold break-all">{editId}</div>
-        <div className="text-[10px] text-white/40 mt-0.5">type: {t}</div>
       </div>
+      {tabs.length > 1 && (
+        <div className="flex flex-wrap gap-0.5 text-[10px] border border-white/10 rounded p-0.5 bg-white/[0.02]">
+          {tabs.map(t => (
+            <button key={t} onClick={()=>setTab(t)} className={`flex-1 px-1.5 py-1 rounded ${tab===t?'bg-[#7A1028]/40 text-white':'text-white/60'}`}>{t}</button>
+          ))}
+        </div>
+      )}
 
-      {t === 'text' && (
+      {/* Content panels */}
+      {tab === 'Content' && editType === 'text' && (
         <TextField label="Content" value={currentValue?.text || ''} multiline onChange={(v)=>onApply(editId, 'text', { text: v })}/>
       )}
-      {t === 'html' && (
+      {tab === 'Content' && editType === 'html' && (
         <TextField label="HTML content" value={currentValue?.html || ''} multiline onChange={(v)=>onApply(editId, 'html', { html: v })}/>
       )}
-      {t === 'link' && (
+      {tab === 'Content' && editType === 'link' && (
         <>
-          <TextField label="Label"  value={currentValue?.text || ''} onChange={(v)=>onApply(editId, 'link', { text: v })}/>
-          <TextField label="URL / anchor" value={currentValue?.href || ''} onChange={(v)=>onApply(editId, 'link', { href: v })} mono/>
+          <TextField label="Label" value={currentValue?.text || ''} onChange={(v)=>onApply(editId, 'link', { text: v })}/>
+          <TextField label="URL / anchor" value={currentValue?.href || ''} onChange={(v)=>onApply(editId, 'link', { href: v })} mono
+            validate={(v)=> /^(https?:|\/|#|mailto:|tel:)/i.test(v) || !v ? null : 'URL must start with http(s), /, #, mailto: or tel:'}/>
         </>
       )}
-      {t === 'image' && (
+      {tab === 'Content' && editType === 'image' && (
         <>
           <TextField label="Image URL" value={currentValue?.src || ''} onChange={(v)=>onApply(editId, 'image', { src: v })} mono/>
           <TextField label="Alt text"  value={currentValue?.alt || ''} onChange={(v)=>onApply(editId, 'image', { alt: v })}/>
+          <UploadImageButton onUpload={(url) => onApply(editId, 'image', { src: url })} uploadImage={uploadImage}/>
           {currentValue?.src && (
             <div className="mt-2 rounded border border-white/10 overflow-hidden bg-black/40">
               <img src={currentValue.src} alt="" className="w-full h-32 object-contain"/>
@@ -252,33 +329,232 @@ function FieldEditor({ selected, onApply, draft, overrides }) {
           )}
         </>
       )}
-      {!FIELD_TYPES.includes(editType) && (
-        <div className="rounded-lg border border-yellow-500/40 bg-yellow-500/10 p-2 text-[11px] text-yellow-200">
-          <div className="font-semibold uppercase tracking-widest text-[10px] mb-1">{editType}</div>
-          <div>This element has an editable ID but doesn&apos;t map to a first-class field type yet.  Edit its parent block for now.</div>
-        </div>
+      {tab === 'Content' && editType === 'feature-item' && (
+        <>
+          <TextField label="Title" value={draft[`${editId}.title`]?.value || overrides[`${editId}.title`]?.value || ''} onChange={(v)=>onApply(`${editId}.title`, 'text', { text: v })}/>
+          <TextField label="Body"  value={draft[`${editId}.body`]?.value || overrides[`${editId}.body`]?.value || draft[`${editId}.desc`]?.value || overrides[`${editId}.desc`]?.value || ''} onChange={(v)=>onApply(`${editId}.body`, 'text', { text: v })} multiline/>
+        </>
       )}
 
-      <div className="text-[10px] text-white/40 pt-2 border-t border-white/5">
-        {draft[editId] || draft[`${editId}.text`] || draft[`${editId}.href`] || draft[`${editId}.src`] ? '● unsaved change on this field' : (overrides[editId] || overrides[`${editId}.text`] || overrides[`${editId}.href`] || overrides[`${editId}.src`] ? '● draft override saved' : '● showing hard-coded default')}
+      {/* Media (hero-tshirt) */}
+      {tab === 'Media' && editType === 'hero-tshirt' && (
+        <>
+          <StyleNumericSlider editId="hero.tshirt.src" label="Image URL (data:text)" isText onApply={onApply} draft={draft} overrides={overrides} default_="/hero-tshirt.png"/>
+          <UploadImageButton label="Upload new t-shirt PNG" onUpload={(url) => onApply('hero.tshirt.src', 'text', { text: url })} uploadImage={uploadImage}/>
+          <StyleNumericSlider editId="hero.tshirt.alt" label="Alt text" isText onApply={onApply} draft={draft} overrides={overrides} default_="Nomadz Gear premium 2-tone t-shirt"/>
+        </>
+      )}
+      {/* Position (hero-tshirt) */}
+      {tab === 'Position' && editType === 'hero-tshirt' && (
+        <>
+          <StyleNumericSlider editId="hero.tshirt.scale"    label="Scale"        min={0.3} max={2.5} step={0.05} default_={1} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.tshirt.rotate"   label="Rotation°"    min={-180} max={180} step={1} default_={0} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.tshirt.offsetX"  label="X offset px"  min={-400} max={400} step={2} default_={0} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.tshirt.offsetY"  label="Y offset px"  min={-400} max={400} step={2} default_={0} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.tshirt.parallax" label="Mouse parallax" min={0} max={3} step={0.05} default_={1} onApply={onApply} draft={draft} overrides={overrides}/>
+        </>
+      )}
+      {/* Animation (hero-tshirt) */}
+      {tab === 'Animation' && editType === 'hero-tshirt' && (
+        <>
+          <ToggleField label="Enable float" editId="hero.tshirt.floatEnabled" default_={true} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.tshirt.floatSpeed"    label="Float duration (s)" min={2} max={60} step={0.5} default_={14} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.tshirt.floatDistance" label="Float distance (px)" min={0} max={60} step={1} default_={10} onApply={onApply} draft={draft} overrides={overrides}/>
+          <ToggleField label="Enable 360° spin" editId="hero.tshirt.spinEnabled" default_={false} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.tshirt.spinSpeed" label="Spin duration (s)" min={2} max={120} step={1} default_={40} onApply={onApply} draft={draft} overrides={overrides}/>
+          <ToggleField label="Clockwise" editId="hero.tshirt.spinClockwise" default_={true} onApply={onApply} draft={draft} overrides={overrides}/>
+        </>
+      )}
+      {tab === 'Hover' && editType === 'hero-tshirt' && (
+        <div className="text-[11px] text-white/60 rounded border border-white/10 p-2 bg-white/[0.02]">Hover interactions are driven by Framer Motion&apos;s intrinsic transition curves.  Adjust <b>Float</b> or <b>Spin</b> on the Animation tab to control perceived motion — dedicated per-hover controls will land in the next iteration.</div>
+      )}
+
+      {/* Effects (hero-particles) */}
+      {tab === 'Effects' && editType === 'hero-particles' && (
+        <>
+          <ToggleField        label="Particles enabled"   editId="hero.particles.enabled"  default_={true} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.particles.count"      label="Particle count"      min={0} max={200} step={2} default_={60} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.particles.dustCount"  label="Big dust count"      min={0} max={60}  step={1} default_={18} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.particles.speed"      label="Speed multiplier"    min={0.2} max={4} step={0.1} default_={1} onApply={onApply} draft={draft} overrides={overrides}/>
+          <StyleNumericSlider editId="hero.particles.opacity"    label="Opacity multiplier"  min={0} max={1} step={0.05} default_={1} onApply={onApply} draft={draft} overrides={overrides}/>
+          <ColorField         label="Particle color" editId="hero.particles.color" default_="#E85D7C" onApply={onApply} draft={draft} overrides={overrides}/>
+        </>
+      )}
+
+      {/* Music */}
+      {tab === 'Content' && editType === 'music-widget' && (
+        <>
+          <ToggleField label="Music enabled" editId="music.enabled" default_={true} onApply={onApply} draft={draft} overrides={overrides}/>
+          <TextField   label="YouTube video ID" value={draft['music.youtubeId']?.value || overrides['music.youtubeId']?.value || 'neV3EPgvZ3g'} onChange={(v)=>onApply('music.youtubeId', 'text', { text: v.trim() })} mono/>
+        </>
+      )}
+      {tab === 'Playback' && editType === 'music-widget' && (
+        <>
+          <StyleNumericSlider editId="music.volume" label="Volume (0-100)" min={0} max={100} step={1} default_={25} onApply={onApply} draft={draft} overrides={overrides}/>
+          <ToggleField label="Autoplay"     editId="music.autoplay"    default_={true}  onApply={onApply} draft={draft} overrides={overrides}/>
+          <ToggleField label="Start muted"  editId="music.startMuted"  default_={true}  onApply={onApply} draft={draft} overrides={overrides}/>
+          <ToggleField label="Loop"          editId="music.loop"        default_={true}  onApply={onApply} draft={draft} overrides={overrides}/>
+        </>
+      )}
+      {tab === 'Position' && editType === 'music-widget' && (
+        <>
+          <ToggleField label="Show control button" editId="music.showControl" default_={true} onApply={onApply} draft={draft} overrides={overrides}/>
+          <SelectField label="Corner position"    editId="music.position" default_="bottom-left" options={['bottom-left','bottom-right','top-left','top-right']} onApply={onApply} draft={draft} overrides={overrides}/>
+        </>
+      )}
+
+      {/* Style (link buttons & sections) */}
+      {tab === 'Style' && (
+        <>
+          {editType === 'link' && (
+            <div className="rounded border border-white/10 p-2 bg-white/[0.02] text-[11px] text-white/70">Deep button styling (colors, borders, radius) inherits from your Global Design System. Adjust it from <b>Admin → Site Builder → Manage themes</b> for consistency across the site.</div>
+          )}
+          {editType === 'image' && (
+            <>
+              <SelectField label="Object fit" editId={`${editId}.objectFit`} default_="cover" options={['cover','contain','fill','none','scale-down']} onApply={onApply} draft={draft} overrides={overrides}/>
+              <StyleNumericSlider editId={`${editId}.borderRadius`} label="Border radius (px)" min={0} max={80} step={1} default_={0} onApply={onApply} draft={draft} overrides={overrides}/>
+              <StyleNumericSlider editId={`${editId}.opacity`}      label="Opacity"            min={0} max={1} step={0.05} default_={1} onApply={onApply} draft={draft} overrides={overrides}/>
+            </>
+          )}
+          {editType === 'section' && (
+            <div className="rounded border border-white/10 p-2 bg-white/[0.02] text-[11px] text-white/70">Section padding, margins and background overrides land in the next iteration. Individual elements inside the section stay independently editable.</div>
+          )}
+        </>
+      )}
+
+      {/* Reset + status footer */}
+      <div className="flex items-center gap-2 pt-2 border-t border-white/5">
+        <button onClick={()=>resetField(editId, editType)} className="nz-ghost-btn px-2 py-1 rounded text-[10px]">Reset element</button>
+        <span className="text-[10px] text-white/40 flex-1">
+          {draft[editId] || draft[`${editId}.text`] || draft[`${editId}.href`] || draft[`${editId}.src`] ? '● unsaved change' : (overrides[editId] || overrides[`${editId}.text`] || overrides[`${editId}.href`] || overrides[`${editId}.src`] ? '● draft override saved' : '● hard-coded default')}
+        </span>
       </div>
     </div>
   )
 }
 
-function TextField({ label, value, onChange, multiline, mono }) {
+function TextField({ label, value, onChange, multiline, mono, validate }) {
   const [local, setLocal] = useState(value || '')
+  const [err, setErr] = useState(null)
   useEffect(() => { setLocal(value || '') }, [value])
+  const commit = () => {
+    if (validate) {
+      const e = validate(local)
+      setErr(e)
+      if (e) return
+    }
+    onChange(local)
+  }
   return (
     <div>
       <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">{label}</div>
       {multiline ? (
-        <textarea value={local} onChange={e=>setLocal(e.target.value)} onBlur={()=>onChange(local)}
-          className={`w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] ${mono?'font-mono':''}`} rows={4}/>
+        <textarea value={local} onChange={e=>setLocal(e.target.value)} onBlur={commit}
+          className={`w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] ${mono?'font-mono':''} ${err?'border-red-500':''}`} rows={4}/>
       ) : (
-        <input value={local} onChange={e=>setLocal(e.target.value)} onBlur={()=>onChange(local)}
-          className={`w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] ${mono?'font-mono':''}`}/>
+        <input value={local} onChange={e=>setLocal(e.target.value)} onBlur={commit}
+          className={`w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] ${mono?'font-mono':''} ${err?'border-red-500':''}`}/>
+      )}
+      {err && <div className="text-[10px] text-red-400 mt-0.5">{err}</div>}
+    </div>
+  )
+}
+
+function currentNum(editId, draft, overrides, def) {
+  const d = draft[editId]?.value; if (d != null) return Number(d)
+  const o = overrides[editId]?.value; if (o != null) return Number(o)
+  return def
+}
+function currentBool(editId, draft, overrides, def) {
+  const d = draft[editId]?.value; if (d != null) return !!d
+  const o = overrides[editId]?.value; if (o != null) return !!o
+  return def
+}
+function currentStr(editId, draft, overrides, def) {
+  const d = draft[editId]?.value; if (d != null) return String(d)
+  const o = overrides[editId]?.value; if (o != null) return String(o)
+  return def
+}
+
+function StyleNumericSlider({ editId, label, min = 0, max = 100, step = 1, default_ = 0, isText, onApply, draft, overrides }) {
+  const val = isText ? currentStr(editId, draft, overrides, default_) : currentNum(editId, draft, overrides, default_)
+  const [local, setLocal] = useState(val)
+  useEffect(() => { setLocal(val) }, [val])
+  const commit = (v) => {
+    if (isText) onApply(editId, 'text', { text: v })
+    else onApply(editId, 'number', { value: Number(v) })
+  }
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] uppercase tracking-widest text-white/50">{label}</span>
+        <span className="text-[10px] font-mono text-white/80">{isText ? '' : String(local)}</span>
+      </div>
+      {isText ? (
+        <input value={local} onChange={e=>setLocal(e.target.value)} onBlur={()=>commit(local)}
+          className="w-full bg-white/5 border border-white/10 rounded-md px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443] font-mono"/>
+      ) : (
+        <div className="flex items-center gap-2">
+          <input type="range" min={min} max={max} step={step} value={local} onChange={e=>{setLocal(e.target.value); commit(e.target.value)}}
+            className="flex-1 accent-[#A52443]"/>
+          <input type="number" value={local} min={min} max={max} step={step} onChange={e=>setLocal(e.target.value)} onBlur={()=>commit(local)}
+            className="w-16 bg-white/5 border border-white/10 rounded-md px-1.5 py-0.5 text-[10px] font-mono outline-none focus:border-[#A52443]"/>
+        </div>
       )}
     </div>
+  )
+}
+function ToggleField({ editId, label, default_ = false, onApply, draft, overrides }) {
+  const val = currentBool(editId, draft, overrides, default_)
+  return (
+    <label className="inline-flex items-center gap-2 cursor-pointer text-xs">
+      <input type="checkbox" checked={val} onChange={e=>onApply(editId, 'boolean', { value: e.target.checked })} className="accent-[#A52443]"/>
+      <span>{label}</span>
+    </label>
+  )
+}
+function ColorField({ editId, label, default_ = '#ffffff', onApply, draft, overrides }) {
+  const val = currentStr(editId, draft, overrides, default_)
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">{label}</div>
+      <div className="flex items-center gap-2">
+        <input type="color" value={val} onChange={e=>onApply(editId, 'text', { text: e.target.value })} className="w-10 h-8 bg-transparent border border-white/10 rounded"/>
+        <input value={val} onChange={e=>onApply(editId, 'text', { text: e.target.value })} className="flex-1 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs font-mono outline-none focus:border-[#A52443]"/>
+      </div>
+    </div>
+  )
+}
+function SelectField({ editId, label, default_ = '', options = [], onApply, draft, overrides }) {
+  const val = currentStr(editId, draft, overrides, default_)
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">{label}</div>
+      <select value={val} onChange={e=>onApply(editId, 'text', { text: e.target.value })}
+        className="w-full bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs outline-none focus:border-[#A52443]">
+        {options.map(o => <option key={o} value={o} className="bg-neutral-900">{o}</option>)}
+      </select>
+    </div>
+  )
+}
+
+function UploadImageButton({ label = 'Upload image', onUpload, uploadImage }) {
+  const [busy, setBusy] = useState(false)
+  const onFile = async (file) => {
+    if (!file) return
+    setBusy(true)
+    try {
+      const url = await uploadImage(file)
+      if (url) onUpload(url)
+    } catch (e) {
+      alert('Upload failed: ' + (e?.message || e))
+    } finally { setBusy(false) }
+  }
+  return (
+    <label className={`inline-flex items-center gap-2 nz-ghost-btn px-2 py-1 rounded text-[10px] cursor-pointer ${busy?'opacity-50 pointer-events-none':''}`}>
+      {busy ? <Loader2 className="w-3 h-3 animate-spin"/> : <Upload className="w-3 h-3"/>}
+      {busy ? 'Uploading…' : label}
+      <input type="file" accept="image/*" hidden onChange={e=>onFile(e.target.files?.[0])}/>
+    </label>
   )
 }

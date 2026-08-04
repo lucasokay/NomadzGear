@@ -56,10 +56,20 @@ export default function BuilderListClient() {
     setBusy('migrate'); setMsg('')
     try {
       const r = await fetch('/api/admin/builder/homepage/migrate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ variant: 'editable' }) })
-      const j = await r.json()
-      if (j.ok) { setMsg(`Migrated (editable) · home=${j.created?.home ? 'created' : 'existing'} · header=${j.created?.header ? 'created' : 'existing'} · footer=${j.created?.footer ? 'created' : 'existing'}`); await load() }
-      else setMsg(j.error || 'Migration failed')
-    } catch (e) { setMsg('Migration failed') }
+      const raw = await r.text()
+      let j
+      try { j = JSON.parse(raw) } catch { j = null }
+      if (r.ok && j?.ok) {
+        setMsg(`Migrated (editable) · home=${j.created?.home ? 'created' : 'existing'} · header=${j.created?.header ? 'created' : 'existing'} · footer=${j.created?.footer ? 'created' : 'existing'}`)
+        await load()
+      } else {
+        // Surface the REAL backend error text.  If it's HTML (e.g. a 500 page)
+        // trim it to the first 300 chars so the UI stays readable.
+        const err = j?.error || raw?.slice(0, 300) || `HTTP ${r.status}`
+        setMsg(`Migration failed (HTTP ${r.status}): ${err}`)
+        console.error('[migrate] backend response:', r.status, raw)
+      }
+    } catch (e) { setMsg(`Migration failed: ${e?.message || String(e)}`) }
     finally { setBusy(null) }
   }
 
@@ -68,10 +78,16 @@ export default function BuilderListClient() {
     setBusy('migrate'); setMsg('')
     try {
       const r = await fetch('/api/admin/builder/homepage/migrate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ variant: 'editable', force: true }) })
-      const j = await r.json()
-      if (j.ok) { setMsg('Re-migrated (editable, forced)'); await load() }
-      else setMsg(j.error || 'Migration failed')
-    } catch (e) { setMsg('Migration failed') }
+      const raw = await r.text()
+      let j
+      try { j = JSON.parse(raw) } catch { j = null }
+      if (r.ok && j?.ok) { setMsg('Re-migrated (editable, forced)'); await load() }
+      else {
+        const err = j?.error || raw?.slice(0, 300) || `HTTP ${r.status}`
+        setMsg(`Migration failed (HTTP ${r.status}): ${err}`)
+        console.error('[migrateForce] backend response:', r.status, raw)
+      }
+    } catch (e) { setMsg(`Migration failed: ${e?.message || String(e)}`) }
     finally { setBusy(null) }
   }
 

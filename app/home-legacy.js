@@ -19,25 +19,35 @@ function ParticleHaze() {
   // Generate particles only on client to avoid SSR/CSR hydration mismatch (Math.random differs)
   const [particles, setParticles] = useState([])
   const [bigDust, setBigDust] = useState([])
+  const editMode = useEditMode()
+  // Override knobs — safe numeric ranges enforced by clamp().
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Number(n) || 0))
+  const partCount = clamp(useOverride('hero.particles.count',    60), 0, 200)
+  const dustCount = clamp(useOverride('hero.particles.dustCount', 18), 0, 60)
+  const partSpeed = clamp(useOverride('hero.particles.speed',      1), 0.2, 4)   // scales the animation duration inversely
+  const partOpacity = clamp(useOverride('hero.particles.opacity',  1), 0, 1)     // multiplies per-particle opacity
+  const partColor = useOverride('hero.particles.color', '#E85D7C')
+  const enabled   = useOverride('hero.particles.enabled', true)
   useEffect(() => {
-    const p = Array.from({ length: 60 }, () => ({
+    if (!enabled) { setParticles([]); setBigDust([]); return }
+    const p = Array.from({ length: Math.floor(partCount) }, () => ({
       cx: 120 + Math.random() * 700,
       cy: 100 + Math.random() * 700,
       r: 0.8 + Math.random() * 2.4,
-      d: 3 + Math.random() * 5,
-      op: 0.45 + Math.random() * 0.5,
+      d: (3 + Math.random() * 5) / partSpeed,
+      op: (0.45 + Math.random() * 0.5) * partOpacity,
     }))
-    const b = Array.from({ length: 18 }, () => ({
+    const b = Array.from({ length: Math.floor(dustCount) }, () => ({
       cx: 200 + Math.random() * 550,
       cy: 150 + Math.random() * 550,
       r: 12 + Math.random() * 30,
-      d: 6 + Math.random() * 6,
-      op: 0.15 + Math.random() * 0.25,
+      d: (6 + Math.random() * 6) / partSpeed,
+      op: (0.15 + Math.random() * 0.25) * partOpacity,
     }))
     setParticles(p); setBigDust(b)
-  }, [])
+  }, [enabled, partCount, dustCount, partSpeed, partOpacity])
   return (
-    <>
+    <div data-nz-edit-id="hero.particles" data-nz-edit-type="hero-particles" data-nz-editable={editMode?'1':undefined} className="absolute inset-0 pointer-events-none">
       {/* Multi-layer radial maroon glow — strong core, soft halo */}
       <div className="absolute inset-0 pointer-events-none"
         style={{ background: 'radial-gradient(circle at 55% 50%, rgba(165,36,67,0.55) 0%, rgba(122,16,40,0.42) 20%, rgba(67,8,18,0.28) 42%, transparent 68%)' }}/>
@@ -71,7 +81,7 @@ function ParticleHaze() {
         ))}
         {/* Client-only small bright particles */}
         {particles.map((p, i) => (
-          <circle key={i} cx={p.cx} cy={p.cy} r={p.r} fill="#E85D7C" opacity={p.op}>
+          <circle key={i} cx={p.cx} cy={p.cy} r={p.r} fill={partColor} opacity={p.op}>
             <animate attributeName="opacity" values="0.2;1;0.2" dur={`${p.d}s`} repeatCount="indefinite"/>
             <animate attributeName="cy" values={`${p.cy};${p.cy - 25};${p.cy}`} dur={`${p.d}s`} repeatCount="indefinite"/>
           </circle>
@@ -80,46 +90,58 @@ function ParticleHaze() {
       {/* Rim light on the right */}
       <div className="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-[70%] pointer-events-none"
         style={{background:'linear-gradient(90deg, transparent, rgba(232,93,124,0.35))', filter:'blur(8px)'}}/>
-    </>
+    </div>
   )
 }
 
 // Homepage-only hero t-shirt: transparent PNG with natural cinematic float
 function HeroTshirt({ mouse }) {
+  const editMode = useEditMode()
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Number(n) || 0))
+  const src        = useOverride('hero.tshirt.src', '/hero-tshirt.png')
+  const alt        = useOverride('hero.tshirt.alt', 'Nomadz Gear premium 2-tone t-shirt')
+  const scale      = clamp(useOverride('hero.tshirt.scale', 1), 0.3, 2.5)
+  const offsetX    = clamp(useOverride('hero.tshirt.offsetX', 0), -400, 400)
+  const offsetY    = clamp(useOverride('hero.tshirt.offsetY', 0), -400, 400)
+  const rotate     = clamp(useOverride('hero.tshirt.rotate', 0), -180, 180)
+  const parallax   = clamp(useOverride('hero.tshirt.parallax', 1), 0, 3)
+  const floatOn    = useOverride('hero.tshirt.floatEnabled', true)
+  const floatSpeed = clamp(useOverride('hero.tshirt.floatSpeed', 14), 2, 60)     // seconds per cycle
+  const floatDist  = clamp(useOverride('hero.tshirt.floatDistance', 10), 0, 60)  // px
+  const spinOn     = useOverride('hero.tshirt.spinEnabled', false)
+  const spinSpeed  = clamp(useOverride('hero.tshirt.spinSpeed', 40), 2, 120)     // seconds per full turn
+  const spinDir    = useOverride('hero.tshirt.spinClockwise', true)
   return (
     <motion.div
       initial={{ opacity: 0, scale: 0.94, y: 20 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
-      style={{ transform: `translate3d(${mouse.x * 18}px, ${mouse.y * 10}px, 0)` }}
+      style={{ transform: `translate3d(${mouse.x * 18 * parallax + offsetX}px, ${mouse.y * 10 * parallax + offsetY}px, 0)` }}
       className="absolute inset-0 flex items-center justify-center transition-transform duration-500 ease-out will-change-transform"
     >
-      {/* Outer motion loop: gentle float + subtle sway. Amplitudes are tiny so nothing feels rubber-like. */}
+      {/* Outer motion loop: gentle float + subtle sway. */}
       <motion.div
-        animate={{
-          y:      [0, -10, 0, 8, 0],
-          x:      [0, 4, 0, -4, 0],
+        animate={floatOn ? {
+          y:      [0, -floatDist, 0, floatDist * 0.8, 0],
+          x:      [0, floatDist * 0.4, 0, -floatDist * 0.4, 0],
           rotate: [-0.6, 0.3, 0.6, 0.2, -0.6],
-        }}
-        transition={{ duration: 14, ease: 'easeInOut', repeat: Infinity }}
+        } : { y: 0, x: 0, rotate: 0 }}
+        transition={{ duration: floatSpeed, ease: 'easeInOut', repeat: floatOn ? Infinity : 0 }}
         className="relative w-full max-w-[720px] aspect-square motion-reduce:animate-none"
-        style={{ filter: 'drop-shadow(0 55px 90px rgba(122,16,40,0.65)) drop-shadow(0 25px 45px rgba(0,0,0,0.75))' }}
+        style={{ filter: 'drop-shadow(0 55px 90px rgba(122,16,40,0.65)) drop-shadow(0 25px 45px rgba(0,0,0,0.75))', transform: `scale(${scale}) rotate(${rotate}deg)` }}
       >
-        {/* Inner cloth-wave loop: micro-scale + micro-skew (no distortion of logo since axis is centered) */}
         <motion.div
-          animate={{
-            scaleY: [1, 1.004, 1, 0.997, 1],
-            skewX:  [0, 0.15, 0, -0.15, 0],
-          }}
-          transition={{ duration: 10, ease: 'easeInOut', repeat: Infinity }}
+          animate={spinOn ? { rotate: spinDir ? [0, 360] : [0, -360] } : { scaleY: [1, 1.004, 1, 0.997, 1], skewX: [0, 0.15, 0, -0.15, 0] }}
+          transition={{ duration: spinOn ? spinSpeed : 10, ease: spinOn ? 'linear' : 'easeInOut', repeat: Infinity }}
           className="w-full h-full motion-reduce:animate-none"
           style={{ transformOrigin: '50% 45%' }}
         >
           <img
-            src="/hero-tshirt.png"
-            alt="Nomadz Gear premium 2-tone t-shirt"
+            src={src}
+            alt={alt}
             width={1254}
             height={1254}
+            data-nz-edit-id="hero.tshirt" data-nz-edit-type="hero-tshirt" data-nz-editable={editMode?'1':undefined}
             className="w-full h-full object-contain select-none pointer-events-none"
             draggable="false"
             fetchPriority="high"
@@ -323,21 +345,25 @@ function Home() {
                   <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"
                     style={{ background: 'radial-gradient(ellipse at top, rgba(122,16,40,0.30), transparent 60%)' }}/>
                   {/* Product visual */}
-                  <div className="relative w-full aspect-[4/5] flex items-center justify-center overflow-hidden">
+                  <div className="relative w-full aspect-[4/5] flex items-center justify-center overflow-hidden"
+                    data-nz-edit-id={`products.card.${p.id}.visual`} data-nz-edit-type="section" data-nz-editable={editMode?'1':undefined}>
                     <div className="absolute inset-0" style={{ background: 'radial-gradient(circle at 50% 55%, rgba(122,16,40,0.35), transparent 55%)' }}/>
                     {isHoodie ? (
                       <>
-                        <img src="/hoodie-coming-soon.jpg" alt="Premium Hoodie coming soon" className="absolute inset-0 w-full h-full object-cover"/>
+                        <img src={useOverride(`products.card.${p.id}.image.src`, '/hoodie-coming-soon.jpg')} alt={useOverride(`products.card.${p.id}.image.alt`,'Premium Hoodie coming soon')}
+                          data-nz-edit-id={`products.card.${p.id}.image`} data-nz-edit-type="image" data-nz-editable={editMode?'1':undefined}
+                          className="absolute inset-0 w-full h-full object-cover"/>
                         <div className="absolute inset-0" style={{background:'linear-gradient(180deg, transparent 40%, rgba(0,0,0,0.75) 100%)'}}/>
                         <div className="absolute inset-0" style={{background:'radial-gradient(circle at 50% 55%, rgba(122,16,40,0.28), transparent 60%)'}}/>
                         {/* Coming soon badge */}
-                        <div className="absolute top-3 right-3 bg-[#7A1028] text-white text-[10px] tracking-[0.24em] font-bold px-2.5 py-1 rounded-full shadow-lg">
-                          COMING SOON
+                        <div className="absolute top-3 right-3 bg-[#7A1028] text-white text-[10px] tracking-[0.24em] font-bold px-2.5 py-1 rounded-full shadow-lg"
+                          data-nz-edit-id={`products.card.${p.id}.badge`} data-nz-edit-type="text" data-nz-editable={editMode?'1':undefined}>
+                          {useOverride(`products.card.${p.id}.badge`, 'COMING SOON')}
                         </div>
                       </>
                     ) : (
                       <div className="w-[78%] h-[86%] relative">
-                        <ProductMockup productId={p.id} color={p.hex} showPrintArea={false}/>
+                        <ProductMockup productId={p.id} color={useOverride(`products.card.${p.id}.color`, p.hex)} showPrintArea={false}/>
                       </div>
                     )}
                   </div>
