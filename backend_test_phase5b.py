@@ -11,7 +11,7 @@ import hashlib
 from datetime import datetime, timedelta
 
 # Configuration
-BASE_URL = "https://nomadz-builder-phase.preview.emergentagent.com/api"
+BASE_URL = "https://homepage-routing.preview.emergentagent.com/api"
 ADMIN_USERNAME = "nomadzgear"
 ADMIN_PASSWORD = "Miray2026!"
 

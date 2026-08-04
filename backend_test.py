@@ -16,7 +16,7 @@ import json
 import sys
 import re
 
-BASE_URL = "https://nomadz-builder-phase.preview.emergentagent.com"
+BASE_URL = "https://homepage-routing.preview.emergentagent.com"
 ADMIN_USERNAME = "nomadzgear"
 ADMIN_PASSWORD = "Miray2026!"
 
