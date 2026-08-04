@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { Mail, Lock, User, Loader2, ArrowRight, UserPlus, Eye, EyeOff, Gift } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
+import { setCustomerCache } from '@/lib/customer'
 
 function RegisterForm() {
   const router = useRouter()
@@ -25,7 +26,12 @@ function RegisterForm() {
         body: JSON.stringify({ ...form, email: form.email.trim().toLowerCase() })
       })
       const j = await r.json()
-      if (r.ok) { router.push(next); router.refresh() }
+      if (r.ok) {
+        // Sync the shared client cache immediately so nav & account switch to
+        // the signed-in view without waiting for a manual reload.
+        if (j.customer) setCustomerCache(j.customer)
+        router.push(next); router.refresh()
+      }
       else setError(j.error || 'Registration failed.')
     } catch { setError('Network error, please try again.') }
     setLoading(false)

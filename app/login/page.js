@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { Mail, Lock, Loader2, ArrowRight, LogIn, Eye, EyeOff } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
+import { setCustomerCache } from '@/lib/customer'
 
 function LoginForm() {
   const router = useRouter()
@@ -25,7 +26,13 @@ function LoginForm() {
         body: JSON.stringify({ email: email.trim().toLowerCase(), password })
       })
       const j = await r.json()
-      if (r.ok) { router.push(next); router.refresh() }
+      if (r.ok) {
+        // Immediately hydrate the shared customer cache so Nav bar and other
+        // useCustomer() consumers switch to the signed-in state without a
+        // full page reload. Then push + refresh RSC data.
+        if (j.customer) setCustomerCache(j.customer)
+        router.push(next); router.refresh()
+      }
       else setError(j.error || 'Login failed.')
     } catch { setError('Network error, please try again.') }
     setLoading(false)
