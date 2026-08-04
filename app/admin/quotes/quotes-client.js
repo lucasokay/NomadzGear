@@ -64,8 +64,10 @@ export default function QuotesClient() {
   )
 }
 
-function CreateQuoteModal({ onClose, onCreated }) {
-  const [name, setName] = useState(''), [email, setEmail] = useState(''), [phone, setPhone] = useState('')
+export function CreateQuoteModal({ onClose, onCreated, initialCustomer = null, threadEmail = null, quoteId = null }) {
+  const [name, setName]   = useState(initialCustomer?.name  || '')
+  const [email, setEmail] = useState(initialCustomer?.email || '')
+  const [phone, setPhone] = useState(initialCustomer?.phone || '')
   const [items, setItems] = useState([{ name: '', qty: 1, price: 0 }])
   const [discount, setDiscount] = useState(''), [shipping, setShipping] = useState('')
   const [tax, setTax] = useState(''), [fees, setFees] = useState(''), [deposit, setDeposit] = useState('')
@@ -76,6 +78,24 @@ function CreateQuoteModal({ onClose, onCreated }) {
   const [uploading, setUploading] = useState(false)
   const [sendNow, setSendNow] = useState(true)
   const [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  const [editing, setEditing] = useState(false) // filled if we're modifying an existing quote
+
+  // Load an existing quote when we're editing.  Runs once per quoteId.
+  useEffect(() => {
+    if (!quoteId) return
+    setEditing(true)
+    fetch(`/api/admin/quotes`, { cache:'no-store' }).then(r=>r.json()).then(j => {
+      const q = (j.quotes || []).find(x => x.id === quoteId)
+      if (!q) return
+      setName(q.customerName || ''); setEmail(q.customerEmail || ''); setPhone(q.customerPhone || '')
+      setItems(q.items?.length ? q.items : [{name:'',qty:1,price:0}])
+      setDiscount(q.discount || ''); setShipping(q.shipping || '')
+      setTax(q.tax || ''); setFees(q.fees || ''); setDeposit(q.deposit || '')
+      setNote(q.note || ''); setAdminNote(q.adminNote || '')
+      setExpiresAt(q.expiresAt || ''); setAttachments(q.attachments || [])
+      setSendNow(false)
+    }).catch(()=>{})
+  }, [quoteId])
 
   // Coerce any blank/NaN input to 0.00 — total must ALWAYS render.
   const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
@@ -125,15 +145,19 @@ function CreateQuoteModal({ onClose, onCreated }) {
 
   const submit = async () => {
     if (!name.trim() || !email.trim() || items.length === 0) { setErr('Name, email and at least one item are required.'); return }
+    if (uploading) { setErr('Wait for the upload to finish before sending.'); return }
     setBusy(true); setErr('')
     try {
-      const r = await fetch('/api/admin/quotes', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customerName: name, customerEmail: email, customerPhone: phone, items, totals, expiresAt: expiresAt || null, note, adminNote, attachments, sendNow })
-      })
+      const payload = { customerName: name, customerEmail: email, customerPhone: phone, items, totals, expiresAt: expiresAt || null, note, adminNote, attachments, threadEmail: threadEmail || null }
+      let r
+      if (quoteId) {
+        r = await fetch(`/api/admin/quotes/${quoteId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      } else {
+        r = await fetch('/api/admin/quotes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, sendNow }) })
+      }
       const j = await r.json()
       if (!r.ok) throw new Error(j.error || 'Failed')
-      onCreated()
+      onCreated(j)
     } catch (e) { setErr(e.message) }
     setBusy(false)
   }

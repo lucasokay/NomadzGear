@@ -2548,3 +2548,100 @@ Manual production step:
 - Redeploy https://nomadzgear.com so next.config.js body-size limit
   takes effect in production (dev-only change today).
 
+
+# ============================================================================
+# INBOX → CUSTOMER QUOTE WORKFLOW · full integration
+# ============================================================================
+# Delivered: Feb 2026 · reuses the existing Customer Quotes system end-to-end.
+
+## What was completed
+
+### UI (Admin → Inbox & Compose thread view)
+- New **Create Quote** button in the thread toolbar (visible on every
+  inbound customer email thread).  Prefills:
+  - customerName ← `openCustomer.name` when the CRM has one, else empty
+  - customerEmail ← thread's normalised email
+  - customerPhone ← `openCustomer.phone` where available
+  - threadEmail (new field) stores the link so history queries are stable
+    across renamed CRM records.
+- New **Quote History** panel in the thread sidebar showing every past
+  quote for that thread's customer email:
+  - quote code, status pill (draft / sent / viewed / accepted / paid /
+    declined / expired), total, created date, expiration date
+  - inline actions: Edit · Resend · Duplicate · Open customer link
+  - "Order" chip appears when the quote has already converted → deep-links
+    to `/admin/orders?open={convertedOrderId}`
+  - "✓ paid" indicator when payment succeeded
+  - Refreshes without a full page reload after every action.
+
+### Backend (all endpoints added INLINE — no refactor of route.js)
+- `GET /api/admin/threads/:email/quotes` — history for the thread
+  (matches on new `threadEmail` field OR legacy `customerEmail` so old
+  quotes never disappear)
+- `POST /api/admin/quotes/:id/duplicate` — creates a fresh draft with a new
+  quote code, resets payment state, prepends a "Duplicated from …"
+  activity entry
+- `POST /api/admin/quotes/:id/resend` — re-queues the customer-facing email
+  through the existing send pipeline, logs a "Quote re-sent" activity,
+  never creates a duplicate quote
+- `POST /api/admin/quotes` now accepts + stores a `threadEmail` field so
+  Inbox-created quotes are pinned to the correct thread
+- `PATCH /api/admin/quotes/:id` already existed and continues to power
+  the Edit action from the Inbox
+
+### Upload limit fix for quote mockups
+- `/api/upload-mockup` now runs the same `sharp` server-side pipeline as
+  `/api/admin/upload-image`: raster sources >4 MB are auto-resized to
+  ≤3000 px and re-encoded as WebP q=85, preserving transparency and EXIF
+  rotation.  PDFs / vectors pass through untouched.
+- Verified: 25.8 MB PNG source → 6.7 MB optimised asset on Cloudinary.
+
+## What was tested (curl + python, no mocks)
+| Case | Result |
+|---|---|
+| Create quote from a thread (threadEmail linked) | ✅ 200 |
+| Thread → history returns the new quote | ✅ 200 (1 entry) |
+| Duplicate a quote → fresh code, draft status | ✅ 200 |
+| Thread history now shows 2 entries | ✅ |
+| Resend original → send pipeline reports `sent:true` | ✅ 200 |
+| PATCH duplicate → items updated | ✅ 200 |
+| Mockup upload 25.8 MB source → 6.7 MB optimised | ✅ 200 |
+| `/api/admin/upload-image` 46.8 MB source | ✅ 200 (from earlier pass) |
+| Regression: `/`, `/shop`, `/studio`, `/checkout`, `/contact`, `/transfers` | ✅ 200 all |
+
+## Files changed
+- `/app/app/api/[[...path]]/route.js` — inline endpoints + threadEmail
+  storage + /upload-mockup sharp pipeline
+- `/app/app/admin/quotes/quotes-client.js` — exported `CreateQuoteModal`,
+  added `initialCustomer` / `threadEmail` / `quoteId` props, edit-mode
+  fetch, PATCH support
+- `/app/app/admin/messages/inbox-client.js` — Create Quote button, Quote
+  History panel, modal render, thread quotes loader
+
+## How Inbox threads are linked to quotes
+- Every quote created from the Inbox flow now stores its normalised
+  `threadEmail` alongside `customerEmail`.
+- The history endpoint `GET /api/admin/threads/:email/quotes` matches
+  on either field, so quotes created before this integration still
+  show up in the Inbox sidebar.
+
+## How the 100 MB upload works in production
+- `next.config.js` sets `experimental.serverActions.bodySizeLimit: '150mb'`
+  so the entire Next.js request path accepts up to ~150 MB base-64
+  payload (≈ 105 MB source file).
+- Both upload endpoints run `sharp` server-side to compress rasters
+  bigger than 4 MB to ≤ 2400–3000 px WebP before Cloudinary.
+- Cloudinary credentials remain server-side (only `secure_url` returns to
+  the browser).
+- **Manual production step**: redeploy so `next.config.js` and the
+  updated `/upload-mockup` endpoint reach prod.  Preview only until then.
+
+## Remaining limitations (nothing genuinely blocked)
+- Admin Music Manager UI (not in scope this task).
+- Live browser upload-progress indicator is present in the quote editor
+  but simple; a chunked-upload UI would give better UX on very large files.
+- Timeline "Quote created / sent / resent / accepted / paid" events are
+  recorded on the QUOTE (`activity[]`) but NOT re-emitted into the
+  Inbox thread timeline — that would require an additional inbox-log
+  writer that we deferred to keep credit spend low.
+

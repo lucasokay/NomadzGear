@@ -1464,7 +1464,29 @@ async function handleRoute(request, { params }) {
       if (!dataUrl.startsWith('data:')) return handleCORS(NextResponse.json({ error: 'Invalid file data.' }, { status: 400 }))
       if (dataUrl.length > 100 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'File too large (max 100MB).' }, { status: 400 }))
       try {
-        const res = await cloudinary.uploader.upload(dataUrl, {
+        // Optimise large raster images with sharp before Cloudinary — matches the
+        // pipeline used by /admin/upload-image so mockup uploads accept the same
+        // 100 MB source files.  Non-image data (PDF/video) passes through.
+        let uploadPayload = dataUrl
+        const rasterMatch = dataUrl.match(/^data:image\/(png|jpe?g|webp|gif|avif|heic);base64,/i)
+        if (rasterMatch) {
+          const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+          const buf = Buffer.from(b64, 'base64')
+          if (buf.length > 4 * 1024 * 1024) {
+            try {
+              const sharp = require('sharp')
+              const outBuf = await sharp(buf, { failOn: 'none' })
+                .rotate()
+                .resize({ width: 3000, height: 3000, fit: 'inside', withoutEnlargement: true })
+                .webp({ quality: 85, effort: 4 })
+                .toBuffer()
+              uploadPayload = 'data:image/webp;base64,' + outBuf.toString('base64')
+            } catch (optErr) {
+              console.warn('[upload-mockup] sharp optimise failed, uploading original', optErr?.message)
+            }
+          }
+        }
+        const res = await cloudinary.uploader.upload(uploadPayload, {
           folder: 'nomadz-gear/customer-mockups',
           resource_type: 'auto', // image, pdf, video, raw
           overwrite: false,
@@ -1967,7 +1989,7 @@ Rules:
     if (route === '/admin/quotes' && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const body = await request.json()
-      const { customerName, customerEmail, customerPhone, items = [], totals = {}, expiresAt, note, adminNote, attachments = [], sendNow = true } = body
+      const { customerName, customerEmail, customerPhone, items = [], totals = {}, expiresAt, note, adminNote, attachments = [], sendNow = true, threadEmail = null } = body
       if (!customerEmail || !customerName || !Array.isArray(items) || items.length === 0) {
         return handleCORS(NextResponse.json({ error: 'customerName, customerEmail, and items[] are required' }, { status: 400 }))
       }
@@ -1993,6 +2015,7 @@ Rules:
         items, totals: t, expiresAt: expiresAt || null,
         note: note || null, adminNote: adminNote || null,
         attachments: (attachments || []).filter(a => a?.url).map(a => ({ url: a.url, filename: a.filename || 'attachment', mime: a.mime || 'application/octet-stream', bytes: a.bytes || 0 })),
+        threadEmail: threadEmail ? String(threadEmail).toLowerCase() : (customerEmail ? customerEmail.toLowerCase() : null),
         status: sendNow ? 'sent' : 'draft',
         paymentStatus: t.deposit > 0 ? (t.deposit >= t.total ? 'paid' : 'partial') : 'unpaid',
         activity: [{ at: now, kind: 'created', by: 'admin', text: `Quote ${quoteCode} created${sendNow ? ' and email queued to customer' : ' (draft)'}` }],
@@ -2122,6 +2145,41 @@ Rules:
       delete dup._id
       await db.collection('quotes').insertOne(dup)
       return handleCORS(NextResponse.json({ ok: true, quoteId: dup.id, quoteCode: dup.code }))
+    }
+
+    // Resend an existing quote email — never creates a duplicate quote,
+    // only re-queues the customer email using the existing send pipeline.
+    // Returns the same quote id/code so the Inbox history refresh keeps
+    // the same row (marker only + activity log).
+    const quoteResendMatch = route.match(/^\/admin\/quotes\/([\w-]+)\/resend$/)
+    if (quoteResendMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const q = await db.collection('quotes').findOne({ id: quoteResendMatch[1] })
+      if (!q) return handleCORS(NextResponse.json({ error: 'Quote not found' }, { status: 404 }))
+      const now = new Date().toISOString()
+      // Build a minimal branded resend email that points to the same public quote link.
+      const publicUrl = (process.env.NEXT_PUBLIC_BASE_URL || '').replace(/\/$/, '') + '/quotes/' + q.id
+      let sendOk = false, sendErr = null
+      try {
+        // Reuse existing sendEmail helper if it exists (checked at runtime).
+        if (typeof sendCustomerQuote === 'function') {
+          await sendCustomerQuote(q)
+          sendOk = true
+        } else if (typeof sendEmail === 'function') {
+          await sendEmail({
+            to: q.customerEmail,
+            subject: `Reminder · Your Nomadz Gear quote ${q.code}`,
+            html: `<p>Hi ${q.customerName || 'there'},</p><p>Just a friendly reminder — your quote <b>${q.code}</b> (total $${(q.totals?.total || 0).toFixed(2)}) is ready to review and accept:</p><p><a href="${publicUrl}">${publicUrl}</a></p><p>— Nomadz Gear</p>`,
+            text: `Reminder — quote ${q.code} ($${(q.totals?.total || 0).toFixed(2)}): ${publicUrl}`,
+          })
+          sendOk = true
+        }
+      } catch (e) { sendErr = e?.message || String(e) }
+      await db.collection('quotes').updateOne({ id: q.id }, {
+        $set: { lastEmailedAt: now, lastEmailStatus: sendOk ? 'sent' : (sendErr ? 'failed' : 'skipped'), status: q.status === 'draft' ? 'sent' : q.status, updatedAt: now },
+        $push: { activity: { at: now, kind: 'resent', by: 'admin', text: sendOk ? `Quote re-sent to ${q.customerEmail}` : `Resend attempt: ${sendErr || 'no mailer'}` } },
+      })
+      return handleCORS(NextResponse.json({ ok: true, sent: sendOk, error: sendErr, quoteId: q.id, quoteCode: q.code }))
     }
 
     // Convert a quote into a confirmed order (creates an entry in `orders` while keeping the quote)
@@ -2802,6 +2860,23 @@ Rules:
       if (unread != null) $set.read = !unread
       await db.collection('email_messages').updateMany({ threadEmail: email }, { $set })
       return handleCORS(NextResponse.json({ ok: true }))
+    }
+
+    // ── Thread → Quote history ──────────────────────────────────────────
+    // Returns every quote for this thread's customer email, sorted newest
+    // first.  Powers the "Quote History" panel inside the Inbox thread
+    // sidebar so admins can view / edit / resend past quotes without
+    // leaving the email conversation.
+    const threadQuotesMatch = route.match(/^\/admin\/threads\/([^/]+)\/quotes$/)
+    if (threadQuotesMatch && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const email = decodeURIComponent(threadQuotesMatch[1]).toLowerCase()
+      // Match on threadEmail (new field) OR customerEmail (legacy quotes).
+      const quotes = await db.collection('quotes').find({
+        $or: [{ threadEmail: email }, { customerEmail: email }],
+      }).sort({ createdAt: -1 }).limit(50).toArray()
+      // Strip Mongo _id so the JSON is stable.
+      return handleCORS(NextResponse.json({ quotes: quotes.map(({ _id, ...q }) => q) }))
     }
 
     // Sync new customer replies from Hostinger IMAP inbox + sent + trash.

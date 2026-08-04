@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import Link from 'next/link'
+import { CreateQuoteModal } from '@/app/admin/quotes/quotes-client'
 import {
   Inbox, Send, Edit3, FileText, Archive, Trash2, RefreshCw, Search,
   Reply, Forward, ArrowLeft, Loader2,
@@ -32,6 +33,9 @@ export default function InboxClient() {
   const [openMessages, setOpenMessages] = useState([])
   const [openCustomer, setOpenCustomer] = useState(null)
   const [openOrders, setOpenOrders] = useState([])
+  const [threadQuotes, setThreadQuotes] = useState([])       // quotes for the active thread
+  const [quoteModal, setQuoteModal] = useState(null)         // { mode: 'create'|'edit', quoteId? }
+  const [quoteBusy, setQuoteBusy] = useState(null)           // quoteId currently mid-action
   const [loading, setLoading] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [syncResult, setSyncResult] = useState(null)
@@ -86,9 +90,18 @@ export default function InboxClient() {
     finally { setSyncing(false) }
   }
 
+  const loadThreadQuotes = useCallback(async (email) => {
+    if (!email) { setThreadQuotes([]); return }
+    try {
+      const r = await fetch(`/api/admin/threads/${encodeURIComponent(email)}/quotes`, { cache: 'no-store' })
+      if (r.ok) { const j = await r.json(); setThreadQuotes(j.quotes || []) }
+      else setThreadQuotes([])
+    } catch { setThreadQuotes([]) }
+  }, [])
+
   const openThread = async (email) => {
     setOpenMessageId(null); setOpenMessage(null)
-    setOpenEmail(email); setOpenMessages([]); setOpenCustomer(null); setOpenOrders([])
+    setOpenEmail(email); setOpenMessages([]); setOpenCustomer(null); setOpenOrders([]); setThreadQuotes([])
     const [r1, r3] = await Promise.all([
       fetch(`/api/admin/threads/${encodeURIComponent(email)}`),
       fetch(`/api/admin/orders?email=${encodeURIComponent(email)}&limit=5`).catch(() => null),
@@ -102,6 +115,7 @@ export default function InboxClient() {
       setReplySubject(s.startsWith('Re:') ? s : (s ? `Re: ${s}` : ''))
     }
     if (r3?.ok) { const j = await r3.json(); setOpenOrders(j.orders || []) }
+    loadThreadQuotes(email)
   }
   const openSingle = async (id) => {
     setOpenEmail(null); setOpenMessages([]); setOpenCustomer(null); setOpenOrders([])
@@ -403,6 +417,8 @@ export default function InboxClient() {
                   <ActionBtn icon={Reply} label="Reply" onClick={() => { setForwardMode(false); document.getElementById('reply-textarea')?.focus() }}/>
                   <ActionBtn icon={Forward} label="Forward" onClick={startForward}/>
                   <ActionBtn icon={Trash2} label="Delete" onClick={deleteMessage}/>
+                  <div className="h-4 w-px bg-white/10 mx-1"/>
+                  <button onClick={() => setQuoteModal({ mode: 'create' })} className="px-3 py-1 rounded text-xs inline-flex items-center gap-1 bg-[#7A1028] hover:bg-[#A52443] text-white font-semibold" title="Create a new customer quote linked to this thread"><FileText className="w-3.5 h-3.5"/>Create Quote</button>
                 </div>
                 <div className="flex-1 flex overflow-hidden">
                   <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -456,6 +472,64 @@ export default function InboxClient() {
                         </div>
                       </div>
                     )}
+                    {/* ── Quote history for this thread ─────────────────────── */}
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <div className="text-[10px] uppercase tracking-widest text-white/50">Quote history</div>
+                        <button onClick={() => setQuoteModal({ mode: 'create' })} className="text-[10px] text-[#A52443] hover:text-white inline-flex items-center gap-0.5"><FileText className="w-3 h-3"/>New</button>
+                      </div>
+                      {threadQuotes.length === 0 ? (
+                        <div className="text-[11px] text-white/40">No quotes yet.  Click <b>Create Quote</b> to build one prefilled with this customer&apos;s info.</div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {threadQuotes.slice(0, 8).map(q => {
+                            const statusColor = {
+                              draft:    'bg-white/10 text-white/70',
+                              sent:     'bg-sky-500/20 text-sky-300',
+                              viewed:   'bg-indigo-500/20 text-indigo-300',
+                              accepted: 'bg-emerald-500/20 text-emerald-300',
+                              paid:     'bg-emerald-500/25 text-emerald-200',
+                              declined: 'bg-red-500/20 text-red-300',
+                              expired:  'bg-orange-500/20 text-orange-300',
+                            }[q.status] || 'bg-white/10 text-white/70'
+                            const busy = quoteBusy === q.id
+                            const publicUrl = `/quotes/${q.id}`
+                            return (
+                              <div key={q.id} className="rounded-lg border border-white/10 bg-white/[0.02] p-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-[11px] font-semibold truncate">{q.code}</div>
+                                    <div className="text-[9.5px] text-white/50 truncate">${(q.totals?.total || 0).toFixed(2)} · {new Date(q.createdAt).toLocaleDateString()}{q.expiresAt ? ` · exp ${new Date(q.expiresAt).toLocaleDateString()}` : ''}</div>
+                                  </div>
+                                  <span className={`text-[9px] px-1.5 py-0.5 rounded ${statusColor} flex-shrink-0`}>{q.status}</span>
+                                </div>
+                                <div className="flex items-center gap-0.5 mt-1.5 text-[9.5px] flex-wrap">
+                                  <button onClick={() => setQuoteModal({ mode: 'edit', quoteId: q.id })} className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-white/80">Edit</button>
+                                  <button disabled={busy} onClick={async () => {
+                                    setQuoteBusy(q.id)
+                                    const r = await fetch(`/api/admin/quotes/${q.id}/resend`, { method: 'POST' })
+                                    const j = await r.json().catch(() => ({}))
+                                    setQuoteBusy(null)
+                                    if (j.ok) { await loadThreadQuotes(openEmail) } else { alert('Resend failed: ' + (j.error || 'unknown')) }
+                                  }} className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-white/80 disabled:opacity-50">{busy ? '…' : 'Resend'}</button>
+                                  <button disabled={busy} onClick={async () => {
+                                    if (!confirm('Duplicate this quote into a new draft?')) return
+                                    setQuoteBusy(q.id)
+                                    const r = await fetch(`/api/admin/quotes/${q.id}/duplicate`, { method: 'POST' })
+                                    const j = await r.json().catch(() => ({}))
+                                    setQuoteBusy(null)
+                                    if (j.ok) { await loadThreadQuotes(openEmail); setQuoteModal({ mode: 'edit', quoteId: j.quoteId }) } else { alert('Duplicate failed: ' + (j.error || 'unknown')) }
+                                  }} className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-white/80 disabled:opacity-50">Dup</button>
+                                  <a href={publicUrl} target="_blank" rel="noreferrer" className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-white/80">Open</a>
+                                  {q.convertedOrderId && <Link href={`/admin/orders?open=${q.convertedOrderId}`} className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20">Order</Link>}
+                                  {q.paymentStatus === 'paid' && <span className="ml-auto text-emerald-300">✓ paid</span>}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </aside>
                 </div>
                 {/* Reply / Forward composer */}
@@ -525,19 +599,31 @@ export default function InboxClient() {
           )}
         </div>
       )}
+      {quoteModal && (
+        <CreateQuoteModal
+          onClose={() => setQuoteModal(null)}
+          onCreated={async () => { setQuoteModal(null); if (openEmail) await loadThreadQuotes(openEmail) }}
+          initialCustomer={openCustomer ? { name: openCustomer.name || openCustomer.email, email: openCustomer.email, phone: openCustomer.phone || '' } : (openEmail ? { name: '', email: openEmail, phone: '' } : null)}
+          threadEmail={openEmail || null}
+          quoteId={quoteModal.mode === 'edit' ? quoteModal.quoteId : null}
+        />
+      )}
     </div>
   )
 }
 
+
 function ForwardComposer({ forwardTo, setForwardTo, replySubject, setReplySubject, replyBody, setReplyBody, onSend, onCancel, sending }) {
   return (
-    <div className="border-t border-white/10 p-3 space-y-2 bg-[#7A1028]/[0.06]">
-      <div className="text-[10px] uppercase tracking-widest text-[#A52443] font-semibold inline-flex items-center gap-1"><Forward className="w-3 h-3"/>Forward message</div>
-      <div>
-        <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Forward to</div>
-        <input id="forward-to-input" value={forwardTo} onChange={e=>setForwardTo(e.target.value)} placeholder="recipient@gmail.com" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm"/>
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <label className="text-[10px] uppercase tracking-widest text-white/50 w-16">To</label>
+        <input value={forwardTo} onChange={e=>setForwardTo(e.target.value)} type="email" placeholder="recipient@example.com" className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm outline-none focus:border-[#A52443]"/>
       </div>
-      <input value={replySubject} onChange={e=>setReplySubject(e.target.value)} placeholder="Subject" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm"/>
+      <div className="flex items-center gap-2">
+        <label className="text-[10px] uppercase tracking-widest text-white/50 w-16">Subject</label>
+        <input value={replySubject} onChange={e=>setReplySubject(e.target.value)} className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm outline-none focus:border-[#A52443]"/>
+      </div>
       <textarea value={replyBody} onChange={e=>setReplyBody(e.target.value)} rows={4} placeholder="Optional note above the forwarded message…" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"/>
       <div className="flex items-center justify-between">
         <div className="text-[10px] text-white/50">Original message is included below · from ashley@nomadzgear.com</div>
