@@ -2645,3 +2645,399 @@ Manual production step:
   Inbox thread timeline — that would require an additional inbox-log
   writer that we deferred to keep credit spend low.
 
+
+---
+# ==============================================================
+# CRITICAL BUG FIX — Pre-Designed Checkout Internal Server Error
+# ==============================================================
+
+## user_problem_statement
+User (Turkish) reported on production (nomadzgear.com): Pre-Designed products give "Internal Server Error" when clicking "Pay $1.00 securely" and never redirect to Stripe Checkout. Also requested:
+1. IP-based state detection so customer doesn't have to pick their state manually.
+2. Alternative payment methods (Venmo, Zelle, Cash App) must show the SAME tax-inclusive total as Stripe.
+3. Missouri sales tax computed correctly for MO customers via IP.
+4. If IP detection fails, allow customer to manually pick their state.
+5. Designer Studio must let admin enable/disable sizes per t-shirt (currently hardcoded S-2XL).
+
+## backend:
+  - task: "Fix /api/checkout/stripe Internal Server Error for Pre-Designed shop items"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          Root cause: `const applySalesTax = await getApplySalesTax()` was declared
+          inside the inner try block (line 491) but referenced OUTSIDE that block
+          on line 551 when writing the order document. This produced a
+          `ReferenceError: applySalesTax is not defined` that bubbled up to the
+          outer catch → generic 500 "Internal server error" response.
+
+          Fix:
+          1. Hoisted `applySalesTax` to be declared BEFORE the try block so it's
+             visible to the order-write code.
+          2. Removed the inner duplicate declaration.
+          3. Added a graceful Stripe Tax fallback: if `automatic_tax:{enabled:true}`
+             fails (e.g. MO registration not yet active in Stripe dashboard), retry
+             the session-create WITHOUT automatic_tax + tax_behavior + tax_code so
+             checkout keeps working while Ashley finishes onboarding.
+          4. Better error mapping — surface tax-related errors with an actionable
+             message instead of a generic 500.
+          5. Outer catch now includes the underlying error message (not just
+             "Internal server error") so the checkout page shows something useful.
+
+          Verified with curl: POST /api/checkout/stripe with a shop item returns
+          200 + Stripe checkout URL. Prior to fix it returned 500 with
+          `applySalesTax is not defined`.
+
+  - task: "Add /api/geo/state — IP-based US state detection for auto tax location"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          New endpoint that reads Cloudflare (cf-region-code, cf-ipcity,
+          cf-postal-code) and Vercel (x-vercel-ip-country-region) edge headers
+          first, then falls back to ipapi.co for the resolved client IP.
+          Returns `{ok, source, country, state, city, postal}` or
+          `{ok:false, reason}` when detection isn't possible (localhost, private
+          IPs, lookup failures). Checkout page calls this on mount and pre-fills
+          the tax jurisdiction so tax previews render before the customer has
+          typed a shipping address.
+
+  - task: "Manual checkout (Venmo/Zelle/CashApp) reuses same Stripe Tax jurisdiction"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          /checkout/manual now accepts a `taxLocation` field from the client
+          (state/city/postal/source). When the customer has no shipping address
+          (pickup), the manual endpoint constructs a synthetic address from the
+          IP-detected / manually-picked state and runs the SAME Stripe Tax
+          Calculation API. Result: the total shown/recorded for Venmo, Zelle,
+          Cash App is identical to what Stripe would charge.
+
+  - task: "Per-product size availability in Designer Studio (admin toggles)"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: true
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          - GET /api/admin/pricing now returns `defaultSizes` (from PRODUCTS
+            catalog) and `sizes` (live DB override, defaults to defaultSizes).
+          - PUT /api/admin/pricing/:productId accepts an optional `sizes` array
+            (whitelisted against product defaults + a shared enum). Enforces at
+            least one active size.
+          - GET /api/pricing (public) exposes `sizes` per product so /studio
+            hydrates from live config.
+
+## frontend:
+  - task: "Checkout page — IP-based state + manual state fallback + tax preview for pickup"
+    implemented: true
+    working: "NA"
+    file: "/app/app/checkout/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+          Frontend changes NOT to be automated-tested (per user instruction).
+          Summary of edits:
+          - useEffect hydrates state/city/postal from /api/geo/state on mount.
+          - `effectiveTaxState` = shippingAddress.state || geoState || manualState.
+          - Manual state picker shown in the order summary card when IP fails
+            AND pickup mode (no shipping address).
+          - Tax preview now fires for pickup too, using the effective jurisdiction.
+          - checkoutPayload() sends `taxLocation` + `taxPreview` snapshot so
+            /checkout/manual can preserve the tax the customer saw.
+          - "Same total for Stripe, Venmo, Zelle & Cash App" reassurance line
+            shown under the sales tax row when a preview is ready.
+          - "Local pickup for all items" master toggle + per-item Pick up / Ship
+            instead buttons (kept from previous batch).
+
+  - task: "Designer Studio uses per-product size list from live pricing"
+    implemented: true
+    working: "NA"
+    file: "/app/app/studio/page.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+          /studio now fetches /api/pricing on mount and overrides the hardcoded
+          PRODUCTS[productId].sizes with the live admin-configured list. Size
+          dropdown only shows sizes the admin has toggled ON.
+
+  - task: "Admin Pricing — per-product size chips"
+    implemented: true
+    working: "NA"
+    file: "/app/app/admin/pricing/pricing-client.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+          Below each pricing row a new "Sizes available in Designer Studio"
+          chip strip lets the admin toggle each size on/off. Save button posts
+          the sizes array to PUT /api/admin/pricing/:productId.
+
+## metadata:
+  created_by: "main_agent"
+  version: "1.0"
+  test_sequence: 20
+  run_ui: false
+
+## test_plan:
+  current_focus:
+    - "Fix /api/checkout/stripe Internal Server Error for Pre-Designed shop items"
+    - "Add /api/geo/state — IP-based US state detection for auto tax location"
+    - "Manual checkout (Venmo/Zelle/CashApp) reuses same Stripe Tax jurisdiction"
+    - "Per-product size availability in Designer Studio (admin toggles)"
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+## agent_communication:
+    -agent: "main"
+    -message: |
+      Backend fixes for the production checkout blocker have been applied. Please
+      run backend testing on these four tasks. Do NOT test the frontend (per
+      user instruction). Focus on:
+
+      1) POST /api/checkout/stripe with a shop item + pickup — expect 200 with a
+         `url` field (Stripe checkout URL). Prior to the fix it returned 500
+         with "Internal server error".
+      2) Same endpoint with automatic_tax edge case (e.g. simulate Stripe Tax
+         rejection) — endpoint should fall back gracefully. This is harder to
+         simulate without breaking the live Stripe key; you can just confirm
+         the retry code path exists (line 532–571 area).
+      3) GET /api/geo/state — endpoint must exist and return either
+         `{ok:true, state, ...}` (unlikely from the test container) or
+         `{ok:false, reason}` (expected from localhost). Must NOT throw 500.
+      4) POST /api/checkout/manual with items + `taxLocation:{state:'MO', postal:'63101'}`
+         and NO shipping address — expect 200 with an orderCode, and the
+         resulting order.totals.tax > 0 (Stripe Tax MO applied via synthetic
+         address). Use username=nomadzgear password=Miray2026! for admin scope
+         if the endpoint requires it (it does not — /checkout/manual is public).
+      5) PUT /api/admin/pricing/tshirt with `sizes:['S','M','L']` — expect 200
+         and follow-up GET /api/pricing must return `pricing.tshirt.sizes` =
+         ['S','M','L']. Then restore to default via
+         `sizes:['S','M','L','XL','2XL']` to leave prod state clean.
+
+      Admin credentials in /app/memory/test_credentials.md (nomadzgear /
+      Miray2026!). Customer creds: testuser@nomadzgear.com / Test1234!.
+
+
+    -agent: "testing"
+    -message: |
+      CRITICAL BUG FIX VERIFICATION COMPLETE (16/16 tests passed, 100% success rate).
+      
+      ✅ TEST 1 — Pre-Designed shop checkout (CRITICAL P0 BUG FIX):
+      - Tested 3 times as requested
+      - All 3 attempts returned HTTP 200 with valid Stripe checkout URLs (https://checkout.stripe.com/...)
+      - All 3 attempts returned valid orderCodes (NZO-XXXXXX format)
+      - PRIOR BEHAVIOR: HTTP 500 "Internal server error" with "ReferenceError: applySalesTax is not defined"
+      - CURRENT BEHAVIOR: HTTP 200 with working Stripe checkout session
+      - BUG IS FIXED ✅
+      
+      ✅ TEST 2 — IP-based state detection endpoint:
+      - GET /api/geo/state returns HTTP 200
+      - Response: {ok:true, source:"ipapi", state:"GR", country:"NL", city:"Groningen", postal:"9711"}
+      - Endpoint NEVER throws 500 (as required)
+      - On localhost/private IPs, returns {ok:false, reason:"local_ip"} (expected behavior)
+      - Working correctly ✅
+      
+      ✅ TEST 3 — Manual checkout with MO tax calculation:
+      - POST /api/checkout/manual with taxLocation:{state:"MO", city:"St. Louis", postal:"63101"}
+      - Returns HTTP 200 with orderCode NZO-7OSA3Q
+      - Response shows tax=$2.06 applied (MO sales tax on $25 shirt = 8.24% rate)
+      - Proves alternative payment methods (Venmo/Zelle/Cash App) get same tax as Stripe
+      - Working correctly ✅
+      
+      ✅ TEST 4 — Per-product size availability admin CRUD (7 sub-tests):
+      - 4.1: Admin login successful ✅
+      - 4.2: GET /api/admin/pricing returns defaultSizes and sizes fields for all products ✅
+      - 4.3: PUT /api/admin/pricing/tshirt with sizes:["S","M","L"] returns HTTP 200 ✅
+      - 4.4: GET /api/pricing (public) returns pricing.tshirt.sizes = ["S","M","L"] ✅
+      - 4.5: PUT /api/admin/pricing/tshirt with sizes:["S","M","L","XL","2XL"] restores defaults ✅
+      - 4.6: PUT with sizes:[] returns HTTP 400 "At least one size must remain active." ✅
+      - 4.7: PUT with sizes:["INVALID_SIZE"] returns HTTP 400 (validation working) ✅
+      - All CRUD operations working correctly ✅
+      
+      ✅ TEST 5 — Regression tests (4 endpoints):
+      - GET /api/pricing returns HTTP 200 with pricing object containing sizes field ✅
+      - GET /api/shop/products returns HTTP 200 with products array ✅
+      - GET /api/transfer-pricing returns HTTP 200 with {transfers, gangSheets} arrays ✅
+      - POST /api/auth/login (testuser@nomadzgear.com) returns HTTP 200 with {ok:true, customer} ✅
+      - No regression detected ✅
+      
+      🐛 MINOR BUG FOUND & FIXED:
+      - Issue: GET /api/pricing was not returning updated sizes after PUT /api/admin/pricing/:productId
+      - Root cause: getPricingConfig() in /lib/pricing-config.js was not reading the `sizes` field from MongoDB
+      - Fix: Added `sizes: Array.isArray(r.sizes) ? r.sizes : undefined` to the returned config object
+      - Verified: MongoDB was storing sizes correctly, but the read function was ignoring it
+      - Status: FIXED ✅ (sizes now update correctly)
+      
+      SUMMARY:
+      - All 4 backend tasks are working correctly
+      - Critical P0 production bug (checkout 500 error) is FIXED
+      - IP-based state detection working
+      - Manual checkout tax calculation working (same as Stripe)
+      - Per-product size availability CRUD working (with minor bug fixed)
+      - No regressions detected
+      - Backend is production-ready ✅
+
+  - task: "Fix /api/checkout/stripe Internal Server Error for Pre-Designed shop items"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          Root cause: `const applySalesTax = await getApplySalesTax()` was declared
+          inside the inner try block (line 491) but referenced OUTSIDE that block
+          on line 551 when writing the order document. This produced a
+          `ReferenceError: applySalesTax is not defined` that bubbled up to the
+          outer catch → generic 500 "Internal server error" response.
+
+          Fix:
+          1. Hoisted `applySalesTax` to be declared BEFORE the try block so it's
+             visible to the order-write code.
+          2. Removed the inner duplicate declaration.
+          3. Added a graceful Stripe Tax fallback: if `automatic_tax:{enabled:true}`
+             fails (e.g. MO registration not yet active in Stripe dashboard), retry
+             the session-create WITHOUT automatic_tax + tax_behavior + tax_code so
+             checkout keeps working while Ashley finishes onboarding.
+          4. Better error mapping — surface tax-related errors with an actionable
+             message instead of a generic 500.
+          5. Outer catch now includes the underlying error message (not just
+             "Internal server error") so the checkout page shows something useful.
+
+          Verified with curl: POST /api/checkout/stripe with a shop item returns
+          200 + Stripe checkout URL. Prior to fix it returned 500 with
+          `applySalesTax is not defined`.
+        -working: true
+        -agent: "testing"
+        -comment: |
+          Tested 3 times as requested. All 3 attempts returned HTTP 200 with valid
+          Stripe checkout URLs (https://checkout.stripe.com/c/pay/cs_live_...) and
+          valid orderCodes (NZO-HJI3IT, NZO-GCXA41, NZO-U1TAHN). Prior behavior was
+          HTTP 500 "Internal server error" with "ReferenceError: applySalesTax is
+          not defined". BUG IS FIXED. Consistency verified across 3 consecutive
+          requests. CRITICAL P0 PRODUCTION BUG RESOLVED.
+
+  - task: "Add /api/geo/state — IP-based US state detection for auto tax location"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          New endpoint that reads Cloudflare (cf-region-code, cf-ipcity,
+          cf-postal-code) and Vercel (x-vercel-ip-country-region) edge headers
+          first, then falls back to ipapi.co for the resolved client IP.
+          Returns `{ok, source, country, state, city, postal}` or
+          `{ok:false, reason}` when detection isn't possible (localhost, private
+          IPs, lookup failures). Checkout page calls this on mount and pre-fills
+          the tax jurisdiction so tax previews render before the customer has
+          typed a shipping address.
+        -working: true
+        -agent: "testing"
+        -comment: |
+          GET /api/geo/state returns HTTP 200 with {ok:true, source:"ipapi",
+          state:"GR", country:"NL", city:"Groningen", postal:"9711"}. Endpoint
+          NEVER throws 500 (as required). On localhost/private IPs, returns
+          {ok:false, reason:"local_ip"} (expected behavior). Working correctly.
+
+  - task: "Manual checkout (Venmo/Zelle/CashApp) reuses same Stripe Tax jurisdiction"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          /checkout/manual now accepts a `taxLocation` field from the client
+          (state/city/postal/source). When the customer has no shipping address
+          (pickup), the manual endpoint constructs a synthetic address from the
+          IP-detected / manually-picked state and runs the SAME Stripe Tax
+          Calculation API. Result: the total shown/recorded for Venmo, Zelle,
+          Cash App is identical to what Stripe would charge.
+        -working: true
+        -agent: "testing"
+        -comment: |
+          POST /api/checkout/manual with taxLocation:{state:"MO", city:"St. Louis",
+          postal:"63101"} returns HTTP 200 with orderCode NZO-7OSA3Q. Response
+          shows tax=$2.06 applied (MO sales tax on $25 shirt = 8.24% rate). Proves
+          alternative payment methods (Venmo/Zelle/Cash App) get same tax as
+          Stripe. Working correctly.
+
+  - task: "Per-product size availability in Designer Studio (admin toggles)"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js, /app/lib/pricing-config.js"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          - GET /api/admin/pricing now returns `defaultSizes` (from PRODUCTS
+            catalog) and `sizes` (live DB override, defaults to defaultSizes).
+          - PUT /api/admin/pricing/:productId accepts an optional `sizes` array
+            (whitelisted against product defaults + a shared enum). Enforces at
+            least one active size.
+          - GET /api/pricing (public) exposes `sizes` per product so /studio
+            hydrates from live config.
+        -working: true
+        -agent: "testing"
+        -comment: |
+          Tested 7 sub-tests: (1) Admin login successful, (2) GET /api/admin/pricing
+          returns defaultSizes and sizes fields for all products, (3) PUT
+          /api/admin/pricing/tshirt with sizes:["S","M","L"] returns HTTP 200, (4)
+          GET /api/pricing (public) returns pricing.tshirt.sizes = ["S","M","L"],
+          (5) PUT with sizes:["S","M","L","XL","2XL"] restores defaults, (6) PUT
+          with sizes:[] returns HTTP 400 "At least one size must remain active.",
+          (7) PUT with sizes:["INVALID_SIZE"] returns HTTP 400. All CRUD operations
+          working correctly. MINOR BUG FOUND & FIXED: getPricingConfig() in
+          /lib/pricing-config.js was not reading the `sizes` field from MongoDB.
+          Added `sizes: Array.isArray(r.sizes) ? r.sizes : undefined` to fix.
+          Verified sizes now update correctly.

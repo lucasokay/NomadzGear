@@ -80,17 +80,30 @@ export default function StudioPage() {
     }).catch(() => setDynColors([]))
   }, [])
   const baseProduct = PRODUCTS[productId]
+  // Live pricing config also carries per-product size availability (admin toggles
+  // sizes on/off at /admin/pricing so studio never offers e.g. 2XL when the shop
+  // doesn't stock it for that shirt).
+  const [pricingCfg, setPricingCfg] = useState(null)
+  useEffect(() => {
+    fetch('/api/pricing', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(j => { if (j) setPricingCfg(j.pricing || {}) })
+      .catch(() => {})
+  }, [])
   const product = useMemo(() => {
     const hardcoded = baseProduct.colors || []
     const dyn = dynColors.filter(c => c.productId === productId && c.active !== false)
-    // Merge: hardcoded keeps their ids; dyn colors get id=slug and carry imageUrl overrides.
-    // Skip a dyn color if it duplicates a hardcoded slug/id.
     const existingIds = new Set(hardcoded.map(c => c.id))
     const extras = dyn
       .filter(c => !existingIds.has(c.slug))
       .map(c => ({ id: c.slug, name: c.name, hex: c.hex, frontImageUrl: c.frontImageUrl, backImageUrl: c.backImageUrl }))
-    return { ...baseProduct, colors: [...hardcoded, ...extras] }
-  }, [baseProduct, dynColors, productId])
+    const liveSizes = pricingCfg?.[productId]?.sizes
+    return {
+      ...baseProduct,
+      colors: [...hardcoded, ...extras],
+      sizes: Array.isArray(liveSizes) && liveSizes.length ? liveSizes : baseProduct.sizes,
+    }
+  }, [baseProduct, dynColors, productId, pricingCfg])
   const [colorId, setColorId] = useState(product.colors[0].id)
   const [view, setView] = useState('front')
   // Upload Your Own Mockup flow — supports MULTIPLE files for the Social Media Order flow.

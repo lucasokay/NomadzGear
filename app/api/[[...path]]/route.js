@@ -238,7 +238,14 @@ async function handleRoute(request, { params }) {
       // Only expose active products publicly.
       const publicCfg = {}
       for (const [pid, c] of Object.entries(cfg)) {
-        if (c.status !== 'inactive') publicCfg[pid] = { basePrice: c.basePrice, includedDesigns: c.includedDesigns, additionalDesignFee: c.additionalDesignFee, status: c.status }
+        if (c.status !== 'inactive') publicCfg[pid] = {
+          basePrice: c.basePrice,
+          includedDesigns: c.includedDesigns,
+          additionalDesignFee: c.additionalDesignFee,
+          status: c.status,
+          // Per-product sizes so /studio only offers what admin has enabled.
+          sizes: Array.isArray(c.sizes) && c.sizes.length ? c.sizes : (Array.isArray(PRODUCTS[pid]?.sizes) ? PRODUCTS[pid].sizes : []),
+        }
       }
       return handleCORS(NextResponse.json({ pricing: publicCfg }))
     }
@@ -465,6 +472,8 @@ async function handleRoute(request, { params }) {
       let stripeCustomerId = null
       const shippingAddrNorm = normalizeAddress(delivery?.shippingAddress)
       const taxReady = !delivery?.pickup && shippingAddrNorm
+      // Hoisted so it's visible to the order document written after Stripe returns.
+      const applySalesTax = await getApplySalesTax()
       try {
         // Phase 8: Pre-create (or reuse) a Stripe Customer with the shipping
         // address so Stripe Tax has an address to compute tax against, and so
@@ -488,7 +497,6 @@ async function handleRoute(request, { params }) {
           stripeCustomerId = cust.id
         }
 
-        const applySalesTax = await getApplySalesTax()
         const sessionParams = {
           mode: 'payment',
           line_items,
@@ -523,15 +531,51 @@ async function handleRoute(request, { params }) {
             },
           }]
         }
-        // Local pickup — no shipping_options so shipping stays $0.  Still ensure
+        // Local pickup — no shipping_options so shipping stays $0. Still ensure
         // billing address is collected so Stripe Tax has a tax location.
         if (!taxReady) {
           sessionParams.billing_address_collection = 'required'
         }
-        session = await stripe.checkout.sessions.create(sessionParams)
+        // Attempt to create the session. If Stripe Tax is enabled but not fully
+        // configured on the merchant's dashboard (e.g. no MO registration yet)
+        // Stripe returns a validation error — we retry without automatic_tax
+        // so checkout keeps working while Ashley finishes onboarding.
+        let taxFallback = false
+        try {
+          session = await stripe.checkout.sessions.create(sessionParams)
+        } catch (firstErr) {
+          const msg = String(firstErr?.message || '')
+          const shouldRetryWithoutTax = applySalesTax && (
+            msg.includes('automatic_tax') ||
+            msg.includes('Tax') ||
+            msg.includes('tax_id') ||
+            msg.includes('registration') ||
+            msg.includes('origin address') ||
+            msg.includes('shipping address')
+          )
+          if (!shouldRetryWithoutTax) throw firstErr
+          console.warn('[stripe] automatic_tax failed, retrying without it:', msg)
+          taxFallback = true
+          sessionParams.automatic_tax = { enabled: false }
+          // Strip tax_behavior + tax_code so Stripe doesn't reject those either.
+          sessionParams.line_items = sessionParams.line_items.map(li => ({
+            ...li,
+            price_data: { ...li.price_data, tax_behavior: undefined, product_data: { ...li.price_data.product_data, tax_code: undefined } },
+          }))
+          if (sessionParams.shipping_options) {
+            sessionParams.shipping_options = sessionParams.shipping_options.map(o => ({
+              shipping_rate_data: { ...o.shipping_rate_data, tax_behavior: undefined, tax_code: undefined },
+            }))
+          }
+          session = await stripe.checkout.sessions.create(sessionParams)
+        }
+        if (taxFallback) console.warn('[stripe] session created with tax fallback:', session.id)
       } catch (err) {
-        console.error('Stripe error:', err?.message)
-        return handleCORS(NextResponse.json({ error: 'Stripe rejected the request. Your key may be missing permissions for checkout.sessions:write or Stripe Tax may not be enabled in your Stripe dashboard.', detail: err?.message }, { status: 400 }))
+        console.error('[/api/checkout/stripe] Stripe rejected:', err?.type, err?.code, err?.message, err?.raw?.param)
+        const friendly = err?.message?.includes('tax')
+          ? 'Sales tax setup on your Stripe account is incomplete. Please enable Stripe Tax and add a Missouri tax registration in your Stripe dashboard, or turn off Apply Sales Tax in admin settings.'
+          : (err?.message || 'Unable to start checkout. Please try again in a moment.')
+        return handleCORS(NextResponse.json({ error: friendly, code: err?.code || 'stripe_error', detail: err?.message }, { status: 400 }))
       }
 
       const discount = resolvedCoupon?.discount || 0
@@ -889,7 +933,7 @@ async function handleRoute(request, { params }) {
     // ----- Manual payment (Venmo / Zelle / Cash App) -----
     if (route === '/checkout/manual' && method === 'POST') {
       const body = await request.json()
-      const { items = [], contact = {}, method: pm, confirmationCode, couponCode, delivery = null } = body
+      const { items = [], contact = {}, method: pm, confirmationCode, couponCode, delivery = null, taxLocation = null } = body
       if (!['venmo','zelle','cashapp'].includes(pm)) return handleCORS(NextResponse.json({ error: 'Invalid payment method' }, { status: 400 }))
       if (items.length === 0) return handleCORS(NextResponse.json({ error: 'Cart is empty' }, { status: 400 }))
       if (!confirmationCode || !String(confirmationCode).trim()) return handleCORS(NextResponse.json({ error: 'Confirmation code required' }, { status: 400 }))
@@ -962,7 +1006,20 @@ async function handleRoute(request, { params }) {
       // Phase 8: Run Stripe Tax Calculation server-side so manual payments cannot bypass sales tax.
       let taxSnapshot = null
       let taxCents = 0
-      const addressForTax = normalizeAddress(delivery?.shippingAddress)
+      // Item · Same tax across Stripe and Venmo/Zelle/Cash App. When the customer
+      // has no shipping address (pickup) we still need a jurisdiction — fall back
+      // to the client-supplied taxLocation (IP-detected or manually chosen).
+      let addressForTax = normalizeAddress(delivery?.shippingAddress)
+      if (!addressForTax && taxLocation?.state) {
+        addressForTax = normalizeAddress({
+          name: contact.name || 'Customer',
+          street1: 'Local Pickup', line1: 'Local Pickup',
+          city: taxLocation.city || 'St. Louis',
+          state: taxLocation.state,
+          zip: taxLocation.postal || '',
+          country: 'US',
+        })
+      }
       if (stripe && addressForTax) {
         try {
           // Apply discount proportionally so tax base matches Stripe Checkout behavior.
@@ -1381,6 +1438,8 @@ async function handleRoute(request, { params }) {
         return {
           productId: pid,
           name: p.name,
+          defaultSizes: Array.isArray(p.sizes) ? p.sizes : [],
+          sizes: Array.isArray(c.sizes) && c.sizes.length ? c.sizes : (Array.isArray(p.sizes) ? p.sizes : []),
           basePrice: Number.isFinite(Number(c.basePrice)) ? Number(c.basePrice) : Number(p.basePrice),
           includedDesigns: Number.isFinite(Number(c.includedDesigns)) ? Number(c.includedDesigns) : Number(p.includedDesigns ?? 1),
           additionalDesignFee: Number.isFinite(Number(c.additionalDesignFee)) ? Number(c.additionalDesignFee) : Number(p.additionalDesignFee ?? p.extraLocationFee ?? 3),
@@ -1419,6 +1478,15 @@ async function handleRoute(request, { params }) {
       if (body.status !== undefined) {
         if (!['active', 'inactive'].includes(body.status)) return handleCORS(NextResponse.json({ error: 'Status must be "active" or "inactive".' }, { status: 400 }))
         upd.status = body.status
+      }
+      // Per-product available sizes (Designer Studio). Filters out unknown entries.
+      if (body.sizes !== undefined) {
+        if (!Array.isArray(body.sizes)) return handleCORS(NextResponse.json({ error: 'Sizes must be an array.' }, { status: 400 }))
+        const defaults = Array.isArray(PRODUCTS[productId]?.sizes) ? PRODUCTS[productId].sizes : []
+        const allowed = new Set([...defaults, ...['XS','S','M','L','XL','2XL','3XL','4XL','5XL','Standard','Bifold','Cardholder']])
+        const cleaned = body.sizes.map(s => String(s).trim()).filter(s => allowed.has(s))
+        if (cleaned.length === 0) return handleCORS(NextResponse.json({ error: 'At least one size must remain active.' }, { status: 400 }))
+        upd.sizes = cleaned
       }
       if (Object.keys(upd).length === 0) return handleCORS(NextResponse.json({ error: 'Nothing to update.' }, { status: 400 }))
       upd.updatedAt = new Date().toISOString()
@@ -4029,6 +4097,54 @@ Rules:
       }))
     }
 
+    // Detect the customer's US state from their IP so the checkout page can
+    // pre-fill a tax jurisdiction (used for local-pickup orders where we
+    // don't collect a shipping address). Falls back to null when detection
+    // fails — the UI then asks the customer to pick their state manually.
+    if (route === '/geo/state' && method === 'GET') {
+      try {
+        // Prefer edge headers when available (Cloudflare, Vercel, etc.).
+        const hdrs = request.headers
+        const cfCountry = hdrs.get('cf-ipcountry')
+        const cfRegion = hdrs.get('cf-region-code') || hdrs.get('cf-region')
+        const cfCity = hdrs.get('cf-ipcity')
+        const cfPostal = hdrs.get('cf-postal-code')
+        if (cfRegion && (!cfCountry || cfCountry === 'US')) {
+          return handleCORS(NextResponse.json({ ok: true, source: 'cf', country: cfCountry || 'US', state: cfRegion, city: cfCity || null, postal: cfPostal || null }))
+        }
+        // Vercel-style headers
+        const vCountry = hdrs.get('x-vercel-ip-country')
+        const vRegion = hdrs.get('x-vercel-ip-country-region')
+        const vCity = hdrs.get('x-vercel-ip-city')
+        if (vRegion && (!vCountry || vCountry === 'US')) {
+          return handleCORS(NextResponse.json({ ok: true, source: 'vercel', country: vCountry || 'US', state: vRegion, city: vCity ? decodeURIComponent(vCity) : null, postal: null }))
+        }
+        // Fallback: derive the client IP and call a free IP-geo service.
+        const fwd = hdrs.get('x-forwarded-for') || hdrs.get('x-real-ip') || ''
+        const ip = fwd.split(',')[0].trim()
+        if (!ip || ip === '::1' || ip.startsWith('127.') || ip.startsWith('10.') || ip.startsWith('192.168.') || ip.startsWith('172.')) {
+          return handleCORS(NextResponse.json({ ok: false, reason: 'local_ip' }))
+        }
+        try {
+          const r = await fetch(`https://ipapi.co/${ip}/json/`, { headers: { 'User-Agent': 'nomadzgear.com' } })
+          if (r.ok) {
+            const g = await r.json()
+            return handleCORS(NextResponse.json({
+              ok: !!g.region_code,
+              source: 'ipapi',
+              country: g.country_code || null,
+              state: g.region_code || null,
+              city: g.city || null,
+              postal: g.postal || null,
+            }))
+          }
+        } catch (_) {}
+        return handleCORS(NextResponse.json({ ok: false, reason: 'lookup_failed' }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ ok: false, reason: 'error' }))
+      }
+    }
+
     // Item 12 · Transfer & Gang Sheet pricing manager
     // ------------------------------------------------
     // Public read — the /transfers page hydrates size list + tiers from here.
@@ -6039,8 +6155,12 @@ Rules:
 
     return handleCORS(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))
   } catch (error) {
-    console.error('API Error:', error)
-    return handleCORS(NextResponse.json({ error: 'Internal server error', detail: String(error) }, { status: 500 }))
+    console.error('API Error:', error?.stack || error)
+    // Surface the underlying error message so the client can display something
+    // actionable instead of the generic "Internal server error". The full stack
+    // is still only logged server-side.
+    const msg = (error?.message && !/mongodb|mongo/i.test(error.message)) ? error.message : 'Something went wrong on our end. Please try again in a moment.'
+    return handleCORS(NextResponse.json({ error: msg, code: error?.code || 'internal_error', detail: String(error) }, { status: 500 }))
   }
 }
 

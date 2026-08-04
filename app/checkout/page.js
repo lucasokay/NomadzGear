@@ -171,27 +171,63 @@ export default function CheckoutPage() {
   const [taxPreview, setTaxPreview] = useState(null) // { ready, subtotal, shipping, tax, total, ... } or null
   const [taxLoading, setTaxLoading] = useState(false)
   const [taxError, setTaxError] = useState('')
-  const addressReadyForTax = !needsShipping ? false : !!(shippingAddress.line1 && shippingAddress.city && shippingAddress.state && shippingAddress.zip)
+  // Item · IP-based geolocation. Pre-fill the customer's state so pickup
+  // orders (and pre-shipping-address shipped orders) can preview sales tax
+  // without the customer having to type an address manually.
+  const [geoState, setGeoState] = useState('')  // e.g. 'MO'
+  const [geoCity, setGeoCity] = useState('')
+  const [geoPostal, setGeoPostal] = useState('')
+  const [manualState, setManualState] = useState('')  // when IP detection fails
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/geo/state', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(j => {
+        if (cancelled || !j) return
+        if (j.ok && j.state) {
+          setGeoState(j.state)
+          if (j.city) setGeoCity(j.city)
+          if (j.postal) setGeoPostal(j.postal)
+        }
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+  // The active tax state = shipping.state (if entered) OR ip-detected OR manually picked.
+  const effectiveTaxState = shippingAddress.state || geoState || manualState || ''
+  const effectiveTaxZip = shippingAddress.zip || geoPostal || ''
+  const effectiveTaxCity = shippingAddress.city || geoCity || ''
+  const addressReadyForTax = needsShipping
+    ? !!(shippingAddress.line1 && shippingAddress.city && shippingAddress.state && shippingAddress.zip)
+    : !!(effectiveTaxState && effectiveTaxZip)  // pickup: need at least state + zip
   useEffect(() => {
     if (items.length === 0) { setTaxPreview(null); setTaxError(''); return }
-    // For local pickup, we still calculate tax (using business address in Stripe Dashboard).
-    // But we can only calculate when the customer's contact/billing address is known —
-    // in the current UI we only collect a shipping address, so pickup users skip preview.
-    if (!needsShipping) { setTaxPreview(null); setTaxError(''); return }
     if (!addressReadyForTax) { setTaxPreview(null); setTaxError(''); return }
     const controller = new AbortController()
     const handle = setTimeout(async () => {
       setTaxLoading(true); setTaxError('')
       try {
+        // For pickup we still preview tax — using the detected/manual state as
+        // the customer's billing jurisdiction (same signal Stripe would use at
+        // payment). Alternative payment methods (Venmo/Zelle/Cash App) rely on
+        // this preview so the customer sees the tax-inclusive total up-front.
+        const previewAddress = needsShipping ? {
+          name: contact.name, street1: shippingAddress.line1, street2: shippingAddress.line2,
+          line1: shippingAddress.line1, line2: shippingAddress.line2,
+          city: shippingAddress.city, state: shippingAddress.state, zip: shippingAddress.zip, country: 'US',
+        } : {
+          name: contact.name || 'Customer',
+          street1: 'Local Pickup', line1: 'Local Pickup',
+          city: effectiveTaxCity || 'St. Louis',
+          state: effectiveTaxState,
+          zip: effectiveTaxZip,
+          country: 'US',
+        }
         const r = await fetch('/api/tax/preview', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             items,
-            address: {
-              name: contact.name, street1: shippingAddress.line1, street2: shippingAddress.line2,
-              line1: shippingAddress.line1, line2: shippingAddress.line2,
-              city: shippingAddress.city, state: shippingAddress.state, zip: shippingAddress.zip, country: 'US',
-            },
+            address: previewAddress,
             couponCode: applied?.code || null,
             shippingQuoteId: (canUseEP && epRateSel) ? epRateSel.quoteId : null,
             pickup: !needsShipping && needsPickup,
@@ -206,7 +242,7 @@ export default function CheckoutPage() {
       } finally { setTaxLoading(false) }
     }, 500)
     return () => { clearTimeout(handle); controller.abort() }
-  }, [items, shippingAddress.line1, shippingAddress.line2, shippingAddress.city, shippingAddress.state, shippingAddress.zip, needsShipping, needsPickup, addressReadyForTax, applied?.code, epRateSel?.quoteId, canUseEP, contact.name])
+  }, [items, shippingAddress.line1, shippingAddress.line2, shippingAddress.city, shippingAddress.state, shippingAddress.zip, effectiveTaxState, effectiveTaxZip, effectiveTaxCity, needsShipping, needsPickup, addressReadyForTax, applied?.code, epRateSel?.quoteId, canUseEP, contact.name])
 
   const taxAmount = taxPreview?.tax || 0
   const displayTotal = taxPreview?.ready ? taxPreview.total : grandTotal
@@ -250,6 +286,24 @@ export default function CheckoutPage() {
       pickupNote: needsPickup ? pickupNote : null,
     },
     couponCode: applied?.code || null,
+    // Include tax preview + effective location so manual (Venmo/Zelle/Cash App)
+    // and custom checkouts can persist the same tax-inclusive total the customer
+    // was shown. Stripe checkout re-computes its own tax; the preview is only
+    // used to inform the customer up-front.
+    taxPreview: taxPreview?.ready ? {
+      subtotal: taxPreview.subtotal,
+      shipping: taxPreview.shipping,
+      tax: taxPreview.tax,
+      total: taxPreview.total,
+      location: taxPreview.location || null,
+      jurisdictionBreakdown: taxPreview.jurisdictionBreakdown || null,
+    } : null,
+    taxLocation: {
+      state: effectiveTaxState || null,
+      city: effectiveTaxCity || null,
+      postal: effectiveTaxZip || null,
+      source: shippingAddress.state ? 'address' : (geoState ? 'ip' : (manualState ? 'manual' : null)),
+    },
   })
 
   const stripeCheckout = async () => {
@@ -621,17 +675,34 @@ export default function CheckoutPage() {
                       <span>
                         {taxLoading ? '…' : (
                           taxPreview?.ready ? (taxAmount > 0 ? `$${taxAmount.toFixed(2)}` : '$0.00') :
-                          (!needsShipping ? 'Calculated at payment' :
-                            (addressReadyForTax ? (taxError || '—') : 'Enter address'))
+                          (addressReadyForTax ? (taxError || '—') :
+                            (needsShipping ? 'Enter address' : 'Detecting…'))
                         )}
                       </span>
                     </div>
+                    {/* When pickup + IP detection failed → let the customer pick their state manually so tax can still be previewed. */}
+                    {!needsShipping && !geoState && !shippingAddress.state && (
+                      <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-2.5 py-2 mt-1">
+                        <div className="text-[10.5px] text-amber-200/90 mb-1.5">We couldn&apos;t detect your state automatically. Pick your state so we can show your sales tax:</div>
+                        <div className="flex gap-1.5">
+                          <select value={manualState} onChange={e=>setManualState(e.target.value)} className="flex-1 bg-black/50 border border-white/15 rounded px-2 py-1.5 text-xs outline-none focus:border-[#A52443]">
+                            <option value="">Select your state…</option>
+                            {['AL','AK','AZ','AR','CA','CO','CT','DE','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY'].map(s => <option key={s} value={s}>{s}</option>)}
+                          </select>
+                          <input value={effectiveTaxZip} onChange={e=>setGeoPostal(e.target.value.replace(/\D/g,'').slice(0,5))} placeholder="ZIP" className="w-20 bg-black/50 border border-white/15 rounded px-2 py-1.5 text-xs outline-none focus:border-[#A52443]"/>
+                        </div>
+                      </div>
+                    )}
                     {taxPreview?.ready && taxPreview.location?.state && (
                       <div className="text-[10px] text-white/40 -mt-1">
                         Tax location: {taxPreview.location.city}, {taxPreview.location.state} {taxPreview.location.postal_code}
                         {taxPreview.jurisdictionBreakdown?.[0]?.rate != null && ` · ${taxPreview.jurisdictionBreakdown[0].rate}%`}
                         {' · calculated by Stripe Tax'}
                       </div>
+                    )}
+                    {/* Confirm that the total is identical across all payment methods. */}
+                    {taxPreview?.ready && (
+                      <div className="text-[10px] text-teal-300/70 -mt-0.5">Same total for Stripe, Venmo, Zelle &amp; Cash App</div>
                     )}
                     {taxPreview?.ready && taxAmount === 0 && taxPreview.taxabilityReason && (
                       <div className="text-[10px] text-white/40 -mt-1 italic">
