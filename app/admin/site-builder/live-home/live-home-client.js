@@ -278,7 +278,7 @@ const TABS_BY_TYPE = {
   'hero-particles': ['Effects'],
   'music-widget': ['Content', 'Playback', 'Position'],
   'feature-item': ['Content'],
-  section:        ['Style'],
+  section:        ['Content', 'Style'],
 }
 
 function FieldEditor({ selected, onApply, draft, overrides, uploadImage, resetField }) {
@@ -328,6 +328,12 @@ function FieldEditor({ selected, onApply, draft, overrides, uploadImage, resetFi
             </div>
           )}
         </>
+      )}
+      {tab === 'Content' && editType === 'section' && (
+        <div className="rounded-lg border border-white/10 p-2 bg-white/[0.02] text-[11px] text-white/70">
+          <div className="font-semibold uppercase tracking-widest text-[10px] mb-1 text-white/50">Section wrapper</div>
+          <div>Sections don&apos;t hold text or images directly — click the text, image, button, or icon inside this section to edit its individual content.  Switch to the <b>Style</b> tab to swap the card image or tweak object-fit / radius / opacity.</div>
+        </div>
       )}
       {tab === 'Content' && editType === 'feature-item' && (
         <>
@@ -417,7 +423,43 @@ function FieldEditor({ selected, onApply, draft, overrides, uploadImage, resetFi
             </>
           )}
           {editType === 'section' && (
-            <div className="rounded border border-white/10 p-2 bg-white/[0.02] text-[11px] text-white/70">Section padding, margins and background overrides land in the next iteration. Individual elements inside the section stay independently editable.</div>
+            <div className="space-y-3">
+              {/* Detect a common pattern: sections that contain an <img> child
+                  with an editable id.  Product-card visual sections
+                  (products.card.<id>.visual) have that shape — expose the
+                  same replace/upload/reset controls right here so the admin
+                  never has to hunt for the child <img>. */}
+              {editId.endsWith('.visual') && (() => {
+                const childId = editId.replace(/\.visual$/, '.image')
+                const src = draft[`${childId}.src`]?.value || overrides[`${childId}.src`]?.value || selected.currentValue?.src || ''
+                const alt = draft[`${childId}.alt`]?.value || overrides[`${childId}.alt`]?.value || ''
+                return (
+                  <>
+                    <div className="rounded-lg border border-[#A52443]/30 bg-[#A52443]/5 p-2 text-[11px]">
+                      <div className="uppercase tracking-widest text-[10px] text-[#A52443] mb-1">Card image</div>
+                      <div className="text-white/60">Replace the picture shown inside this card. Uploads are optimised on the server (max 100 MB source).</div>
+                    </div>
+                    <TextField label="Image URL" value={src} onChange={(v)=>onApply(childId, 'image', { src: v })} mono/>
+                    <TextField label="Alt text"  value={alt} onChange={(v)=>onApply(childId, 'image', { alt: v })}/>
+                    <UploadImageButton label="Upload new image" onUpload={(url) => onApply(childId, 'image', { src: url })} uploadImage={uploadImage}/>
+                    <StyleNumericSlider editId={`${childId}.opacity`} label="Opacity" min={0} max={1} step={0.05} default_={1} onApply={onApply} draft={draft} overrides={overrides}/>
+                    <StyleNumericSlider editId={`${childId}.borderRadius`} label="Border radius (px)" min={0} max={80} step={1} default_={0} onApply={onApply} draft={draft} overrides={overrides}/>
+                    <SelectField label="Object fit" editId={`${childId}.objectFit`} default_="cover" options={['cover','contain','fill','none','scale-down']} onApply={onApply} draft={draft} overrides={overrides}/>
+                    {src && (
+                      <div className="rounded border border-white/10 overflow-hidden bg-black/40">
+                        <img src={src} alt="" className="w-full h-32 object-contain"/>
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
+              {!editId.endsWith('.visual') && (
+                <div className="rounded-lg border border-white/10 p-2 bg-white/[0.02] text-[11px] text-white/70">
+                  <div className="font-semibold uppercase tracking-widest text-[10px] mb-1 text-white/50">Section wrapper</div>
+                  <div>Click the individual text, image, or button inside this section on the canvas — those elements each have their own dedicated controls (typography, colour, upload, animation).</div>
+                </div>
+              )}
+            </div>
           )}
         </>
       )}
@@ -426,7 +468,7 @@ function FieldEditor({ selected, onApply, draft, overrides, uploadImage, resetFi
       <div className="flex items-center gap-2 pt-2 border-t border-white/5">
         <button onClick={()=>resetField(editId, editType)} className="nz-ghost-btn px-2 py-1 rounded text-[10px]">Reset element</button>
         <span className="text-[10px] text-white/40 flex-1">
-          {draft[editId] || draft[`${editId}.text`] || draft[`${editId}.href`] || draft[`${editId}.src`] ? '● unsaved change' : (overrides[editId] || overrides[`${editId}.text`] || overrides[`${editId}.href`] || overrides[`${editId}.src`] ? '● draft override saved' : '● hard-coded default')}
+          {draft[editId] || draft[`${editId}.text`] || draft[`${editId}.href`] || draft[`${editId}.src`] ? '● unsaved change' : (overrides[editId] || overrides[`${editId}.text`] || overrides[`${editId}.href`] || overrides[`${editId}.src`] ? '● draft override saved' : '● showing built-in default (click to change)')}
         </span>
       </div>
     </div>

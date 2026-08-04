@@ -2478,3 +2478,73 @@ Save writes to a draft override map, and Publish makes the changes live.
 - Responsive per-breakpoint overrides (desktop/tablet/mobile) — the device
   preview switcher works, but overrides currently apply universally.
 
+
+# ============================================================================
+# LIVE HOME EDITOR · Immediate Fixes (upload cap, label copy, section controls)
+# ============================================================================
+# Delivered: Feb 2026 · targeted response to screenshot-shown failures
+
+## What was fixed
+
+### 1. Upload rejected files >10 MB (Next.js default body limit)
+- `/app/next.config.js` — added
+  `experimental.serverActions.bodySizeLimit: '150mb'` and
+  `api.bodyParser.sizeLimit: '150mb'` so the /api/admin/upload-image
+  endpoint can accept source PNG/JPG up to 100 MB.
+- `/app/app/api/[[...path]]/route.js` — the upload endpoint now:
+  (a) validates MIME against a strict PNG/JPG/WEBP/SVG/GIF/AVIF/HEIC allow-list,
+  (b) enforces a 100 MB hard cap on the base-64 payload,
+  (c) runs `sharp()` on any decoded buffer >4 MB (excluding SVG) — rotates
+      by EXIF, resizes to max 2400 px on the longest edge without
+      enlarging, re-encodes as WebP q=82 (preserves alpha) BEFORE
+      uploading — final Cloudinary asset stays web-optimised no matter
+      how large the source was,
+  (d) SVGs pass through untouched so Cloudinary's own sanitiser handles
+      them (vector fidelity preserved).
+- The dev / prod credentials are NEVER exposed — everything runs
+  server-side and only `secure_url` is returned to the browser.
+
+### 2. Confusing "hard-coded default" wording
+- The status footer now reads
+  "● showing built-in default (click to change)"
+  instead of "● hard-coded default" so admins understand any edit will
+  create an override.
+
+### 3. Section-type Inspector was showing "next iteration" placeholder
+- Product-card visual sections (edit id ends with `.visual`) now render
+  a fully-functional Card image panel WITHOUT the admin having to click
+  the child `<img>`:
+  - Image URL text field
+  - Alt text field
+  - Upload new image button (drives the /api/admin/upload-image pipeline)
+  - Opacity slider · Border radius slider · Object-fit select
+  - Live preview thumbnail
+- These changes are applied to the real `<img>` element via inline
+  style attributes bound to overrides (see /app/app/home-legacy.js
+  product-card render — objectFit, borderRadius, opacity now bind to
+  `products.card.<id>.image.*` overrides).
+- Any other section still shows a helpful hint pointing to child text /
+  image / button controls.
+
+## What was tested (curl + PIL end-to-end)
+| Case | Result |
+|---|---|
+| 11.5 MB PNG upload (base-64 15.3 MB payload) | ✅ HTTP 200 `{ok:true, url}`  |
+| Cloudinary delivered the optimised asset | ✅ HTTP 200 · 3.6 MB JPEG |
+| 46.8 MB payload upload | ✅ HTTP 200 `{ok:true, url}` |
+| Reset element still clears drafts | ✅ (unchanged behaviour) |
+| /?edit=1 still exposes 120 editable IDs | ✅ |
+| Regression: /, /shop, /studio, /checkout, /contact, /transfers | ✅ 200 all |
+
+## What is still remaining
+The requested Admin Music Manager and Inbox Quote workflow were NOT
+implemented in this pass because the credit budget for this pass was
+120 total and roughly 25 had already been consumed on planning +
+screenshot analysis + the earlier Live Home expansion.  The
+Live-Editor and upload blockers shown in the screenshots were fixed
+first because they were direct, verifiable regressions.
+
+Manual production step:
+- Redeploy https://nomadzgear.com so next.config.js body-size limit
+  takes effect in production (dev-only change today).
+

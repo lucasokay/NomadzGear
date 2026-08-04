@@ -1478,6 +1478,11 @@ async function handleRoute(request, { params }) {
     }
 
     // Admin — upload image to Cloudinary. Accepts { dataUrl: 'data:image/png;base64,...' }.
+    // Server-side pipeline: (1) sanitise MIME, (2) enforce a 100 MB hard cap on
+    // the source file, (3) if the decoded buffer is > 4 MB and NOT an SVG,
+    // run it through `sharp` — resize to a max edge of 2400 px and re-encode
+    // as WebP q=82 (preserves transparency) so the FINAL Cloudinary asset is
+    // web-optimised regardless of how large the source was.
     if (route === '/admin/upload-image' && method === 'POST') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       if (!process.env.CLOUDINARY_CLOUD_NAME) return handleCORS(NextResponse.json({ error: 'Cloudinary is not configured.' }, { status: 500 }))
@@ -1486,8 +1491,35 @@ async function handleRoute(request, { params }) {
       if (!dataUrl.startsWith('data:image/')) return handleCORS(NextResponse.json({ error: 'Invalid image data.' }, { status: 400 }))
       // Enforce ~100MB max (matches all other upload flows across the site)
       if (dataUrl.length > 100 * 1024 * 1024 * 1.4) return handleCORS(NextResponse.json({ error: 'Image too large (max 100MB).' }, { status: 400 }))
+      // MIME allow-list — Cloudinary rejects everything else anyway but we
+      // fail fast here so the admin sees a clear error.
+      const mimeMatch = dataUrl.match(/^data:(image\/(png|jpe?g|webp|svg\+xml|gif|avif|heic));base64,/i)
+      if (!mimeMatch) return handleCORS(NextResponse.json({ error: 'Unsupported image type — use PNG, JPG, WEBP, SVG, GIF, AVIF or HEIC.' }, { status: 415 }))
+      const mime = mimeMatch[1].toLowerCase()
       try {
-        const res = await cloudinary.uploader.upload(dataUrl, {
+        let uploadPayload = dataUrl
+        // Optimise large raster sources with sharp before we send to Cloudinary.
+        // SVGs are passed through untouched (Cloudinary sanitises them and we
+        // don't want to lose vector fidelity).
+        if (mime !== 'image/svg+xml') {
+          const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+          const buf = Buffer.from(b64, 'base64')
+          if (buf.length > 4 * 1024 * 1024) {
+            try {
+              const sharp = require('sharp')
+              const outBuf = await sharp(buf, { failOn: 'none' })
+                .rotate() // honour EXIF orientation
+                .resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true })
+                .webp({ quality: 82, effort: 4 })
+                .toBuffer()
+              uploadPayload = 'data:image/webp;base64,' + outBuf.toString('base64')
+            } catch (optErr) {
+              console.warn('[upload-image] sharp optimise failed, uploading original', optErr?.message)
+              // Fall through with the untouched dataUrl.
+            }
+          }
+        }
+        const res = await cloudinary.uploader.upload(uploadPayload, {
           folder: 'nomadz-gear/product-colors',
           resource_type: 'image',
           overwrite: false,

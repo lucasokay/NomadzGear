@@ -1,5 +1,11 @@
 const nextConfig = {
   output: 'standalone',
+  // Bump API-route body limit so the Live Editor image uploader (base64 data URLs
+  // for source PNG/JPG up to ~100 MB) no longer hits the 10 MB Next.js default.
+  experimental: {
+    serverActions: { bodySizeLimit: '150mb' },
+  },
+  api: { bodyParser: { sizeLimit: '150mb' } },
   images: {
     unoptimized: true,
     remotePatterns: [

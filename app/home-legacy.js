@@ -352,7 +352,12 @@ function Home() {
                       <>
                         <img src={useOverride(`products.card.${p.id}.image.src`, '/hoodie-coming-soon.jpg')} alt={useOverride(`products.card.${p.id}.image.alt`,'Premium Hoodie coming soon')}
                           data-nz-edit-id={`products.card.${p.id}.image`} data-nz-edit-type="image" data-nz-editable={editMode?'1':undefined}
-                          className="absolute inset-0 w-full h-full object-cover"/>
+                          className="absolute inset-0 w-full h-full"
+                          style={{
+                            objectFit: useOverride(`products.card.${p.id}.image.objectFit`, 'cover'),
+                            borderRadius: `${useOverride(`products.card.${p.id}.image.borderRadius`, 0)}px`,
+                            opacity: useOverride(`products.card.${p.id}.image.opacity`, 1),
+                          }}/>
                         <div className="absolute inset-0" style={{background:'linear-gradient(180deg, transparent 40%, rgba(0,0,0,0.75) 100%)'}}/>
                         <div className="absolute inset-0" style={{background:'radial-gradient(circle at 50% 55%, rgba(122,16,40,0.28), transparent 60%)'}}/>
                         {/* Coming soon badge */}
