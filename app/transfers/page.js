@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Upload, Loader2, Check, ShoppingBag, Grid, LayoutGrid, X, Ruler, AlertTriangle } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
-import { TRANSFER_SIZES, GANG_SHEETS, priceTransfer, priceGangSheet } from '@/lib/transfers'
+import { TRANSFER_SIZES, GANG_SHEETS, priceTransfer, priceGangSheet, priceTransferWithConfig, priceGangSheetWithConfig } from '@/lib/transfers'
 import { useCart } from '@/lib/cart'
 
 const ACCEPT = 'image/png,image/svg+xml,image/jpeg,image/webp'
@@ -56,6 +56,15 @@ export default function TransfersPage() {
 // ============================================================
 function IndividualTransfer() {
   const { add: addToCart } = useCart()
+  // Item 12 · Hydrate live pricing from the admin manager. Falls back to hardcoded defaults.
+  const [livePricing, setLivePricing] = useState(null)
+  useEffect(() => {
+    fetch('/api/transfer-pricing', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(j => { if (j && Array.isArray(j.transfers) && j.transfers.length) setLivePricing(j) })
+      .catch(() => {})
+  }, [])
+  const sizes = livePricing?.transfers?.length ? livePricing.transfers : TRANSFER_SIZES
   const [artwork, setArtwork] = useState(null) // { url, filename, mime, bytes, previewDataUrl }
   const [uploading, setUploading] = useState(false)
   const [err, setErr] = useState('')
@@ -64,8 +73,8 @@ function IndividualTransfer() {
   const [notes, setNotes] = useState('')
   const [added, setAdded] = useState(false)
 
-  const size = useMemo(() => TRANSFER_SIZES.find(s => s.id === sizeId), [sizeId])
-  const priceInfo = useMemo(() => priceTransfer(sizeId, qty), [sizeId, qty])
+  const size = useMemo(() => sizes.find(s => s.id === sizeId) || sizes[0], [sizeId, sizes])
+  const priceInfo = useMemo(() => priceTransferWithConfig(livePricing || { transfers: TRANSFER_SIZES }, size?.id || sizeId, qty), [sizeId, qty, livePricing, size])
 
   const onFile = async (f) => {
     if (!f) return
@@ -138,10 +147,10 @@ function IndividualTransfer() {
       <div className="nz-card p-6 flex flex-col">
         <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Transfer size</div>
         <div className="grid grid-cols-2 gap-2 mb-4">
-          {TRANSFER_SIZES.map(s => (
+          {sizes.map(s => (
             <button key={s.id} onClick={()=>setSizeId(s.id)} className={`text-left p-2.5 rounded-xl border transition ${sizeId===s.id?'border-[#A52443] bg-[#7A1028]/15':'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'}`}>
               <div className="text-[11px] font-semibold">{s.label}</div>
-              <div className="text-[10px] text-white/50 mt-0.5">from ${s.tiers[Object.keys(s.tiers)[0]]}</div>
+              <div className="text-[10px] text-white/50 mt-0.5">from ${s.tiers?.[Object.keys(s.tiers || {})[0]] ?? '—'}</div>
             </button>
           ))}
         </div>
@@ -183,6 +192,15 @@ function IndividualTransfer() {
 // ============================================================
 function GangSheetBuilder() {
   const { add: addToCart } = useCart()
+  // Item 12 · Hydrate live pricing from admin manager.
+  const [liveSheets, setLiveSheets] = useState(null)
+  useEffect(() => {
+    fetch('/api/transfer-pricing', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(j => { if (j && Array.isArray(j.gangSheets) && j.gangSheets.length) setLiveSheets(j) })
+      .catch(() => {})
+  }, [])
+  const sheets = liveSheets?.gangSheets?.length ? liveSheets.gangSheets : GANG_SHEETS
   const [sheetId, setSheetId] = useState(GANG_SHEETS[0].id)
   const [designs, setDesigns] = useState([]) // { id, url, filename, natW, natH, x, y, wIn, hIn, rotation }
   const [activeId, setActiveId] = useState(null)
@@ -193,8 +211,8 @@ function GangSheetBuilder() {
   const svgRef = useRef(null)
   const dragRef = useRef({ mode: null, id: null, startX: 0, startY: 0, orig: null })
 
-  const sheet = useMemo(() => GANG_SHEETS.find(s => s.id === sheetId), [sheetId])
-  const priceInfo = useMemo(() => priceGangSheet(sheetId), [sheetId])
+  const sheet = useMemo(() => sheets.find(s => s.id === sheetId) || sheets[0], [sheetId, sheets])
+  const priceInfo = useMemo(() => priceGangSheetWithConfig(liveSheets || { gangSheets: GANG_SHEETS }, sheet?.id || sheetId), [sheetId, liveSheets, sheet])
   // Canvas → SVG coord: 1 inch = 40 SVG units (so 13"×60" = 520×2400)
   const IN_TO_PX = 40
   const sheetW = sheet.dims[0] * IN_TO_PX
@@ -372,7 +390,7 @@ function GangSheetBuilder() {
         <div className="nz-card p-5">
           <div className="text-xs uppercase tracking-widest text-white/50 mb-3">Sheet size (13&quot; wide)</div>
           <div className="space-y-1.5">
-            {GANG_SHEETS.map(s => (
+            {sheets.map(s => (
               <button key={s.id} onClick={()=>setSheetId(s.id)} className={`w-full flex items-center justify-between p-2.5 rounded-xl border transition ${sheetId===s.id?'border-[#A52443] bg-[#7A1028]/15':'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]'}`}>
                 <span className="text-xs font-medium">{s.label}</span>
                 <span className="text-[#A52443] font-semibold text-sm">${s.price}</span>

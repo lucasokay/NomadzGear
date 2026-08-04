@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { calcQuote, PRODUCTS, PRINT_SIZES, computeProductPrice, mergePricing } from '@/lib/pricing'
 import { getPricingConfig, invalidatePricingCache } from '@/lib/pricing-config'
-import { priceTransfer, priceGangSheet } from '@/lib/transfers'
+import { priceTransfer, priceGangSheet, priceTransferWithConfig, priceGangSheetWithConfig, TRANSFER_SIZES, GANG_SHEETS } from '@/lib/transfers'
 import { SHOP_SIZES, SHOP_STATUS, slugify as shopSlugify, generateShopSku, validateShopProduct, defaultShopProduct, toPublicShopProduct, computeShopItemForCheckout } from '@/lib/shop-utils'
 import { ensureProfilesSeed, normalizeCart, buildParcels, orderFingerprint, applyShippingRules, getShippingSettings, DEFAULT_PROFILE_SEED, normalizeAddress } from '@/lib/shippo-cart'
 import { shippoStatus, shippoConfigured, shippoMode, shippoValidateAddress, shippoCreateShipment, shippoBuyLabel, shippoVoidLabel, shippoTrack, verifyShippoWebhook, normalizeCarrier } from '@/lib/shippo'
@@ -110,6 +110,18 @@ async function handleRoute(request, { params }) {
         // Explicit false disables. Everything else (including undefined) enables.
         return s?.applySalesTax === false ? false : true
       } catch { return true }
+    }
+
+    // Item 12 · Load transfer & gang-sheet pricing config from DB (single doc,
+    // id='main'). Falls back to the hardcoded defaults when the collection is
+    // empty. Every checkout endpoint that prices transfers uses this so admin
+    // edits take effect instantly across custom checkout, quote validate, etc.
+    const getTransferPricingConfig = async () => {
+      try {
+        const c = await db.collection('transfer_pricing').findOne({ id: 'main' })
+        if (c && Array.isArray(c.transfers) && c.transfers.length && Array.isArray(c.gangSheets) && c.gangSheets.length) return c
+      } catch (_) {}
+      return { transfers: TRANSFER_SIZES, gangSheets: GANG_SHEETS }
     }
 
     // Ensure default coupons exist (lazy, idempotent)
@@ -325,7 +337,7 @@ async function handleRoute(request, { params }) {
         }
         // Handle DTF Transfer items separately — their pricing is different (size × qty tiers or gang-sheet flat).
         if (it.productId === 'transfer' && it.transferMode === 'individual') {
-          const p = priceTransfer(it.transferSizeId, it.quantity)
+          const p = priceTransferWithConfig(await getTransferPricingConfig(), it.transferSizeId, it.quantity)
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
           subtotal += p.total
           if (!it.pickup) allPickup = false
@@ -340,7 +352,7 @@ async function handleRoute(request, { params }) {
           continue
         }
         if (it.productId === 'transfer-gang' && it.transferMode === 'gang') {
-          const p = priceGangSheet(it.transferSizeId)
+          const p = priceGangSheetWithConfig(await getTransferPricingConfig(), it.transferSizeId)
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
           subtotal += p.total
           if (!it.pickup) allPickup = false
@@ -741,7 +753,7 @@ async function handleRoute(request, { params }) {
           continue
         }
         if (it.productId === 'transfer' && it.transferMode === 'individual') {
-          const p = priceTransfer(it.transferSizeId, it.quantity)
+          const p = priceTransferWithConfig(await getTransferPricingConfig(), it.transferSizeId, it.quantity)
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
           subtotal += p.total
           const unit = Math.round((p.total / it.quantity) * 100)
@@ -749,7 +761,7 @@ async function handleRoute(request, { params }) {
           continue
         }
         if (it.productId === 'transfer-gang' && it.transferMode === 'gang') {
-          const p = priceGangSheet(it.transferSizeId)
+          const p = priceGangSheetWithConfig(await getTransferPricingConfig(), it.transferSizeId)
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
           subtotal += p.total
           const unit = Math.round(p.total * 100)
@@ -906,7 +918,7 @@ async function handleRoute(request, { params }) {
           continue
         }
         if (it.productId === 'transfer' && it.transferMode === 'individual') {
-          const p = priceTransfer(it.transferSizeId, it.quantity)
+          const p = priceTransferWithConfig(await getTransferPricingConfig(), it.transferSizeId, it.quantity)
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
           subtotal += p.total
           const unit = Math.round((p.total / it.quantity) * 100)
@@ -914,7 +926,7 @@ async function handleRoute(request, { params }) {
           continue
         }
         if (it.productId === 'transfer-gang' && it.transferMode === 'gang') {
-          const p = priceGangSheet(it.transferSizeId)
+          const p = priceGangSheetWithConfig(await getTransferPricingConfig(), it.transferSizeId)
           if (p.error) return handleCORS(NextResponse.json({ error: p.error }, { status: 400 }))
           subtotal += p.total
           const unit = Math.round(p.total * 100)
@@ -4015,6 +4027,65 @@ Rules:
         cashapp: s?.cashapp || process.env.PAYMENT_CASHAPP || '$techsnooty',
         zelle: s?.zelle || process.env.PAYMENT_ZELLE || '714-914-1272',
       }))
+    }
+
+    // Item 12 · Transfer & Gang Sheet pricing manager
+    // ------------------------------------------------
+    // Public read — the /transfers page hydrates size list + tiers from here.
+    if (route === '/transfer-pricing' && method === 'GET') {
+      const cfg = await getTransferPricingConfig()
+      return handleCORS(NextResponse.json({ transfers: cfg.transfers, gangSheets: cfg.gangSheets }))
+    }
+    // Admin read.
+    if (route === '/admin/transfer-pricing' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const cfg = await getTransferPricingConfig()
+      return handleCORS(NextResponse.json({ transfers: cfg.transfers, gangSheets: cfg.gangSheets }))
+    }
+    // Admin update — overwrites the single doc. Validates shape defensively.
+    if (route === '/admin/transfer-pricing' && method === 'PUT') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const body = await request.json().catch(() => ({}))
+      const rawTransfers = Array.isArray(body.transfers) ? body.transfers : []
+      const rawSheets = Array.isArray(body.gangSheets) ? body.gangSheets : []
+      const transfers = rawTransfers.map(t => {
+        const id = String(t.id || '').trim().slice(0, 60)
+        if (!id) return null
+        const tiers = {}
+        for (const [k, v] of Object.entries(t.tiers || {})) {
+          const kn = Number(k), vn = Number(v)
+          if (Number.isFinite(kn) && kn > 0 && Number.isFinite(vn) && vn >= 0) tiers[kn] = +vn.toFixed(2)
+        }
+        return {
+          id,
+          label: String(t.label || '').slice(0, 120),
+          dims: Array.isArray(t.dims) && t.dims.length === 2 ? [Number(t.dims[0]) || 0, Number(t.dims[1]) || 0] : [0, 0],
+          tiers,
+        }
+      }).filter(Boolean)
+      const gangSheets = rawSheets.map(s => {
+        const id = String(s.id || '').trim().slice(0, 60)
+        if (!id) return null
+        return {
+          id,
+          label: String(s.label || '').slice(0, 120),
+          dims: Array.isArray(s.dims) && s.dims.length === 2 ? [Number(s.dims[0]) || 0, Number(s.dims[1]) || 0] : [0, 0],
+          price: +Math.max(0, Number(s.price) || 0).toFixed(2),
+        }
+      }).filter(Boolean)
+      if (transfers.length === 0 && gangSheets.length === 0) return handleCORS(NextResponse.json({ error: 'At least one transfer or gang sheet is required' }, { status: 400 }))
+      await db.collection('transfer_pricing').updateOne(
+        { id: 'main' },
+        { $set: { id: 'main', transfers, gangSheets, updatedAt: new Date().toISOString(), updatedBy: getAdminUser()?.username || 'admin' } },
+        { upsert: true }
+      )
+      return handleCORS(NextResponse.json({ ok: true, transfers, gangSheets }))
+    }
+    // Admin reset — restore hardcoded defaults from /lib/transfers.js
+    if (route === '/admin/transfer-pricing/reset' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      await db.collection('transfer_pricing').deleteOne({ id: 'main' })
+      return handleCORS(NextResponse.json({ ok: true, transfers: TRANSFER_SIZES, gangSheets: GANG_SHEETS }))
     }
 
     // ----- Public chat with Gemini AI -----

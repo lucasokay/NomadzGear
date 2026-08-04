@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell, Shirt, FileText, DollarSign, ShoppingBag, Percent, Mail, ClipboardList, Wand2 } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, FileImage, MessageCircle, Image as ImageIcon, Settings, LogOut, ExternalLink, Menu, X, Tag, Users, Star, Send, Palette, Bell, Shirt, FileText, DollarSign, ShoppingBag, Percent, Mail, ClipboardList, Wand2, Layers } from 'lucide-react'
 import { useState } from 'react'
 
 const GROUPS = [
@@ -18,6 +18,7 @@ const GROUPS = [
     { href: '/admin/shop',            label: 'Shop Products',       icon: ShoppingBag },
     { href: '/admin/manage-products', label: 'Manage Products',     icon: Shirt },
     { href: '/admin/pricing',         label: 'Product Pricing',     icon: DollarSign },
+    { href: '/admin/transfer-pricing', label: 'Transfer & Gang Pricing', icon: Layers },
     { href: '/admin/custom-mockups',  label: 'Custom Mockups',      icon: Palette },
   ]},
   { title: 'Customers & Support', items: [
