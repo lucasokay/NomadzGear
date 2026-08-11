@@ -2,7 +2,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Upload, Loader2, Check, ShoppingBag, Grid, LayoutGrid, X, Ruler, AlertTriangle } from 'lucide-react'
+import { Upload, Loader2, Check, ShoppingBag, Grid, LayoutGrid, X, Ruler, AlertTriangle, Lock, Unlock, RotateCcw } from 'lucide-react'
 import NzNav from '@/components/nz/nav'
 import { TRANSFER_SIZES, GANG_SHEETS, priceTransfer, priceGangSheet, priceTransferWithConfig, priceGangSheetWithConfig } from '@/lib/transfers'
 import { useCart } from '@/lib/cart'
@@ -157,9 +157,23 @@ function IndividualTransfer() {
 
         <div className="text-xs uppercase tracking-widest text-white/50 mb-2">Quantity</div>
         <div className="flex items-center gap-2 mb-3">
-          <button onClick={()=>setQty(q=>Math.max(1, q-1))} className="w-9 h-9 rounded-lg bg-white/5 hover:bg-white/10">−</button>
-          <input type="number" min={1} value={qty} onChange={e=>setQty(Math.max(1, parseInt(e.target.value||'1',10)))} className="w-24 bg-white/5 border border-white/10 rounded-lg text-center py-2 outline-none focus:border-[#A52443]"/>
-          <button onClick={()=>setQty(q=>q+1)} className="w-9 h-9 rounded-lg bg-white/5 hover:bg-white/10">+</button>
+          <button onClick={()=>setQty(q=>Math.max(1, (Number(q)||0)-1))} className="w-9 h-9 rounded-lg bg-white/5 hover:bg-white/10">−</button>
+          <input
+            type="number" min={1}
+            value={qty}
+            onChange={e => {
+              const v = e.target.value
+              if (v === '') { setQty(''); return }
+              const n = parseInt(v, 10)
+              if (Number.isFinite(n) && n >= 0) setQty(n)
+            }}
+            onBlur={() => {
+              const n = typeof qty === 'number' ? qty : parseInt(qty, 10)
+              setQty(Number.isFinite(n) && n >= 1 ? n : 1)
+            }}
+            className="w-24 bg-white/5 border border-white/10 rounded-lg text-center py-2 outline-none focus:border-[#A52443]"
+          />
+          <button onClick={()=>setQty(q=>(Number(q)||0)+1)} className="w-9 h-9 rounded-lg bg-white/5 hover:bg-white/10">+</button>
           <div className="ml-auto flex gap-1">
             {[1,5,10,25,50].map(preset => (
               <button key={preset} onClick={()=>setQty(preset)} className={`text-[10px] px-2 py-1 rounded-md ${qty===preset?'bg-[#A52443] text-white':'bg-white/5 hover:bg-white/10 text-white/70'}`}>{preset}</button>
@@ -241,6 +255,7 @@ function GangSheetBuilder() {
           id: crypto.randomUUID(),
           url: up.url, publicId: up.publicId, previewDataUrl, filename: f.name, natW: nat.w, natH: nat.h,
           x: sheetW / 2, y: sheetH / 2, wIn, hIn, rotation: 0,
+          aspectLocked: true,
         }])
       } catch (e) { setErr(e.message) }
       finally { setUploading(false) }
@@ -270,6 +285,12 @@ function GangSheetBuilder() {
           const distStart = Math.hypot(dragRef.current.startX - dragRef.current.orig.x, dragRef.current.startY - dragRef.current.orig.y)
           const distNow = Math.hypot(nx - dragRef.current.orig.x, ny - dragRef.current.orig.y)
           const factor = Math.max(0.2, Math.min(4, distNow / Math.max(1, distStart)))
+          if (item.aspectLocked === false) {
+            // Independent axis scaling — use x/y component ratios
+            const dxRatio = Math.max(0.2, Math.min(4, Math.abs(nx - dragRef.current.orig.x) / Math.max(1, Math.abs(dragRef.current.startX - dragRef.current.orig.x))))
+            const dyRatio = Math.max(0.2, Math.min(4, Math.abs(ny - dragRef.current.orig.y) / Math.max(1, Math.abs(dragRef.current.startY - dragRef.current.orig.y))))
+            return { ...item, wIn: Math.max(0.5, +(dragRef.current.orig.wIn * dxRatio).toFixed(2)), hIn: Math.max(0.5, +(dragRef.current.orig.hIn * dyRatio).toFixed(2)) }
+          }
           return { ...item, wIn: Math.max(0.5, +(dragRef.current.orig.wIn * factor).toFixed(2)), hIn: Math.max(0.5, +(dragRef.current.orig.hIn * factor).toFixed(2)) }
         }
         return item
@@ -295,6 +316,53 @@ function GangSheetBuilder() {
     setDesigns(prev => [...prev, { ...d, id: crypto.randomUUID(), x: d.x + 40, y: d.y + 40 }])
   }
 
+  // Physical dimension helpers — source of truth is inches. 300 DPI is the print resolution
+  // target used both for the low-resolution warning and for downstream export planning.
+  const PRINT_DPI = 300
+  const activeDesign = designs.find(d => d.id === activeId) || null
+  const setActiveWIn = (val) => {
+    const w = Math.max(0.25, Math.min(sheet.dims[0] - 0.5, Number(val) || 0.25))
+    setDesigns(prev => prev.map(d => {
+      if (d.id !== activeId) return d
+      if (d.aspectLocked !== false && d.natW > 0 && d.natH > 0) {
+        const ratio = d.natH / d.natW
+        return { ...d, wIn: +w.toFixed(2), hIn: +(w * ratio).toFixed(2) }
+      }
+      return { ...d, wIn: +w.toFixed(2) }
+    }))
+  }
+  const setActiveHIn = (val) => {
+    const h = Math.max(0.25, Math.min(sheet.dims[1] - 0.5, Number(val) || 0.25))
+    setDesigns(prev => prev.map(d => {
+      if (d.id !== activeId) return d
+      if (d.aspectLocked !== false && d.natW > 0 && d.natH > 0) {
+        const ratio = d.natW / d.natH
+        return { ...d, hIn: +h.toFixed(2), wIn: +(h * ratio).toFixed(2) }
+      }
+      return { ...d, hIn: +h.toFixed(2) }
+    }))
+  }
+  const toggleAspectLock = () => {
+    setDesigns(prev => prev.map(d => d.id === activeId ? { ...d, aspectLocked: d.aspectLocked === false ? true : false } : d))
+  }
+  const resetDimensions = () => {
+    setDesigns(prev => prev.map(d => {
+      if (d.id !== activeId) return d
+      const wIn = 4
+      const hIn = +(wIn * (d.natH / Math.max(1, d.natW))).toFixed(2)
+      return { ...d, wIn, hIn, rotation: 0 }
+    }))
+  }
+  const lowResActive = activeDesign && activeDesign.natW > 0
+    ? (activeDesign.natW < activeDesign.wIn * PRINT_DPI * 0.75 || activeDesign.natH < activeDesign.hIn * PRINT_DPI * 0.75)
+    : false
+  const effectiveDpiActive = activeDesign && activeDesign.wIn > 0
+    ? Math.min(
+        Math.round((activeDesign.natW || 0) / activeDesign.wIn),
+        Math.round((activeDesign.natH || 0) / Math.max(0.01, activeDesign.hIn)),
+      )
+    : 0
+
   const onAdd = () => {
     if (designs.length === 0) return setErr('Add at least one design to the sheet.')
     if (priceInfo.error) return setErr(priceInfo.error)
@@ -312,8 +380,19 @@ function GangSheetBuilder() {
       quote: { total: priceInfo.total, unitPrice: priceInfo.total, subtotal: priceInfo.total },
       uploadedMockups: designs.map(d => ({
         url: d.url, publicId: d.publicId, filename: d.filename, mime: 'image/png', bytes: 0,
-        // Placement metadata — inches from top-left of the sheet, plus size + rotation
-        placement: { x_in: +(d.x / IN_TO_PX).toFixed(3), y_in: +(d.y / IN_TO_PX).toFixed(3), w_in: d.wIn, h_in: d.hIn, rotation: d.rotation },
+        // Placement metadata — inches from top-left of the sheet, plus size + rotation.
+        // Print target: 300 DPI. Source natural size in px lets the print team detect
+        // low-resolution artwork before running the job.
+        placement: {
+          x_in: +(d.x / IN_TO_PX).toFixed(3), y_in: +(d.y / IN_TO_PX).toFixed(3),
+          w_in: d.wIn, h_in: d.hIn, rotation: d.rotation,
+          print_dpi: 300,
+          natural_w_px: d.natW || 0, natural_h_px: d.natH || 0,
+          effective_dpi: (d.wIn > 0 && d.hIn > 0)
+            ? Math.min(Math.round((d.natW || 0) / d.wIn), Math.round((d.natH || 0) / d.hIn))
+            : 0,
+          aspect_locked: d.aspectLocked !== false,
+        },
         confirmedAt: new Date().toISOString(),
       })),
       uploadNotes: notes || null,
@@ -420,6 +499,70 @@ function GangSheetBuilder() {
             </div>
           )}
         </div>
+        {activeDesign && (
+          <div className="nz-card p-5">
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-xs uppercase tracking-widest text-white/50">Selected Design</div>
+              <button type="button" onClick={resetDimensions} title="Reset to default size" className="text-[10px] text-white/60 hover:text-white inline-flex items-center gap-1"><RotateCcw className="w-3 h-3"/>Reset</button>
+            </div>
+            <div className="text-[11px] text-white/70 mb-3 truncate">{activeDesign.filename}</div>
+
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              <label className="block">
+                <span className="text-[10px] uppercase tracking-widest text-white/50">Width (in)</span>
+                <input
+                  type="number" step="0.05" min="0.25" max={sheet.dims[0] - 0.5}
+                  value={activeDesign.wIn}
+                  onChange={e => setActiveWIn(e.target.value)}
+                  className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[10px] uppercase tracking-widest text-white/50">Height (in)</span>
+                <input
+                  type="number" step="0.05" min="0.25" max={sheet.dims[1] - 0.5}
+                  value={activeDesign.hIn}
+                  onChange={e => setActiveHIn(e.target.value)}
+                  className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[#A52443]"
+                />
+              </label>
+            </div>
+
+            <button
+              type="button" onClick={toggleAspectLock}
+              className={`w-full inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-[11px] font-medium border transition mb-3 ${activeDesign.aspectLocked === false ? 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10' : 'bg-[#7A1028]/15 border-[#A52443]/60 text-[#F3D9DF]'}`}
+              title={activeDesign.aspectLocked === false ? 'Aspect ratio unlocked — width & height scale independently' : 'Aspect ratio locked — width & height stay proportional to the original image'}
+            >
+              {activeDesign.aspectLocked === false ? <Unlock className="w-3 h-3"/> : <Lock className="w-3 h-3"/>}
+              {activeDesign.aspectLocked === false ? 'Aspect ratio: Free' : 'Aspect ratio: Locked'}
+            </button>
+
+            <div className="grid grid-cols-2 gap-2 text-[10px] text-white/50 mb-2">
+              <div>
+                <div className="uppercase tracking-widest">Source</div>
+                <div className="text-white/70 text-[11px]">{activeDesign.natW} × {activeDesign.natH}px</div>
+              </div>
+              <div>
+                <div className="uppercase tracking-widest">Effective DPI</div>
+                <div className={`text-[11px] ${effectiveDpiActive >= 300 ? 'text-emerald-300' : effectiveDpiActive >= 225 ? 'text-amber-300' : 'text-red-300'}`}>
+                  {effectiveDpiActive} DPI
+                </div>
+              </div>
+            </div>
+
+            {lowResActive && (
+              <div className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                <div className="flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0"/>
+                  <div>
+                    <div className="font-semibold mb-0.5">Low print resolution</div>
+                    This image is smaller than 300 DPI at the chosen size. Print quality may be soft or pixelated. Upload a higher-resolution file or shrink the design for a sharper print.
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <div className="nz-card p-5">
           <textarea rows={2} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Notes for the print team (optional)…" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-xs outline-none focus:border-[#A52443] mb-3"/>
           {err && <div className="mb-2 text-xs text-red-400 flex items-center gap-1.5"><AlertTriangle className="w-3.5 h-3.5"/>{err}</div>}

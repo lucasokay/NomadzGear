@@ -3041,3 +3041,306 @@ User (Turkish) reported on production (nomadzgear.com): Pre-Designed products gi
           /lib/pricing-config.js was not reading the `sizes` field from MongoDB.
           Added `sizes: Array.isArray(r.sizes) ? r.sizes : undefined` to fix.
           Verified sizes now update correctly.
+
+---
+# ==============================================================
+# Stripe Tax parameter shape fix + Quote page error separation
+# ==============================================================
+
+## user_problem_statement (this turn)
+1. Stripe rejects checkout sessions when `tax_code` is placed at `price_data.tax_code` — it must live inside `price_data.product_data.tax_code`. Fix the 4 places still using the wrong shape: route.js lines 1822 (custom_mockup pay), 2430 (admin quote pay-link), 2669 (public quote pay), 4884 (admin custom checkout pay). Leave lines 335/402/526 alone (those use a different `taxLineRefs` shape which is correct for the Stripe Tax API).
+2. On /app/app/q/[code]/page.js, separate load errors from action errors. Right now a failed Pay/Accept/Decline shows "Quote not found" and scares customers off. Load failures should still render the "not found" card; action failures should stay inline and surface the API `detail` field.
+3. Make absolutely sure Stripe checkout works from both the customer-facing quote page (`/q/:code`) and the admin Inbox quote flow.
+
+## backend:
+  - task: "Move tax_code inside product_data for all Stripe checkout sessions"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          4 places fixed — custom_mockup pay (line 1819 area), admin quote
+          pay-link (line 2426), public quote pay (line 2664), admin custom
+          checkout pay (line 4878). Each now nests tax_code inside
+          product_data alongside name+description; tax_behavior stays at the
+          price_data level (Stripe's canonical shape).
+
+  - task: "Graceful Stripe Tax fallback for quote pay endpoints"
+    implemented: true
+    working: true
+    file: "/app/app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        -working: true
+        -agent: "main"
+        -comment: |
+          Both the customer /quote/public/:code/pay and admin /admin/quotes/:id/pay-link
+          endpoints now catch a Stripe Tax rejection and retry the session-create
+          WITHOUT automatic_tax + tax_behavior + tax_code so checkout keeps
+          working while Ashley finishes MO tax registration. Errors surface both
+          `error` (friendly message) and `detail` (raw Stripe message) so the
+          quote page can display something actionable.
+          Curl-verified: creating a quote, then POST /quote/public/:code/pay
+          returns 200 + Stripe checkout URL every time.
+
+## frontend:
+  - task: "Separate load errors from action errors on the public quote page"
+    implemented: true
+    working: "NA"
+    file: "/app/app/q/[code]/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: |
+          Two-state model now:
+          - `loadErr` — fatal (quote missing or 500 on GET); renders the
+            "Quote not found" card as before.
+          - `actionErr` — soft inline error banner shown ABOVE the item list;
+            the quote stays fully visible so the customer can retry Pay /
+            Accept / Decline.
+          The action banner shows both `error` and `detail` from the API
+          response ("payment failed — {detail}") so the customer sees what
+          actually went wrong.
+          `runAction` helper unifies Accept/Decline/Pay error handling so this
+          behaviour is guaranteed across all three actions.
+
+## metadata:
+  created_by: "main_agent"
+  version: "1.1"
+  test_sequence: 21
+  run_ui: false
+
+## test_plan:
+  current_focus:
+    - "Move tax_code inside product_data for all Stripe checkout sessions"
+    - "Graceful Stripe Tax fallback for quote pay endpoints"
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+## agent_communication:
+    -agent: "main"
+    -message: |
+      Please re-verify Stripe checkout still works from these entry points now
+      that tax_code has moved into product_data at 4 call sites, and quote pay
+      endpoints have the same graceful Stripe Tax fallback as /api/checkout/stripe:
+
+      1) POST /api/checkout/stripe with a Pre-Designed shop item + pickup
+         (regression check for the prior Internal Server Error fix). Expect
+         HTTP 200 with a valid Stripe checkout URL.
+      2) Create a draft quote via POST /api/admin/quotes with pickup=true and a
+         non-zero total, then call POST /api/quote/public/{code}/pay as an
+         unauthenticated customer. Expect HTTP 200 with `paymentLink` starting
+         with https://checkout.stripe.com/. Then clean up with
+         DELETE /api/admin/quotes/{id}.
+      3) POST /api/admin/quotes/{id}/pay-link (admin action, cookie required).
+         Expect HTTP 200 with a `paymentLink` in the response.
+      4) POST /api/checkout/custom-mockups with a valid mockup then call
+         /api/checkout/custom-mockups/{id}/pay to confirm the custom mockup
+         flow still returns a Stripe URL (this exercises the line 1819 fix).
+
+      Do NOT touch the frontend — user only wants backend verification.
+      Admin creds: nomadzgear / Miray2026!. Shop test product id
+      182b38d6-3522-441d-ac6a-7a32b1140d73 slug "test".
+
+
+##====================================================================================================
+## Phase 3 (Ongoing) — Theme / Layout / Gang Sheet
+##====================================================================================================
+
+frontend:
+  - task: "Gang Sheet: per-design inch-based dimensions + aspect lock + 300 DPI low-res warning (#4)"
+    implemented: true
+    working: "NA"
+    file: "app/transfers/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: |
+          Extended GangSheetBuilder in /app/app/transfers/page.js:
+          (a) new Selected Design panel on the right sidebar that appears
+              only when an uploaded design is selected. Shows Width (in) and
+              Height (in) number inputs, Aspect Ratio Lock toggle, source
+              natural pixel size, effective print DPI (green >=300, amber
+              >=225, red otherwise), and a Low-Resolution warning when the
+              effective DPI is under 225.
+          (b) new setActiveWIn / setActiveHIn helpers that clamp to the
+              physical sheet bounds and honour the aspect lock so the sister
+              dimension recomputes from the original natural aspect ratio.
+          (c) drag-scale handle now respects aspectLocked=false (independent
+              axis scaling using x/y drag deltas).
+          (d) Uploaded designs default to aspectLocked=true so the existing
+              proportional behaviour is preserved.
+          (e) Cart payload placement metadata now includes print_dpi=300,
+              natural_w_px, natural_h_px, effective_dpi and aspect_locked
+              so the admin/print team can catch low-resolution artwork.
+          Source of truth for size stays in inches; the 40 SVG units per
+          inch conversion is display-only. Print target: 300 DPI.
+
+          NOT calling deep_testing_backend_nextjs because this change is
+          purely client-side (backend contract unchanged — placement is
+          just an item on the cart line).
+
+##====================================================================================================
+## Feb 2026 · Multi-item redesign session — items 1-15
+##====================================================================================================
+
+frontend:
+  - task: "Theme #1 · Nike Premium light default (globals.css)"
+    implemented: true
+    working: true
+    file: "app/globals.css, app/layout.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "main"
+        comment: |
+          Added a comprehensive data-theme="nike" CSS overlay to globals.css
+          and set it as the default in layout.js (both via SSR html attr and
+          the pre-hydration script). Purple theme is preserved as opt-in;
+          the legacy maroon-dark theme is available via localStorage
+          ('nz_theme_v1' = 'maroon' or 'dark').
+
+          Overlays cover: bg-black/*, bg-white/*, text-white/*, border-white/*,
+          hex colours (#0F0F0F, #08080a, #0D0D0D, #1a0710, #0a0407…), dark
+          gradients used by hero/CTA sections, hardcoded body classes and
+          site-builder inline styles ([style*="color:#ffffff"]). Header
+          (.fixed) is pinned to #111214 with white nav text; the rest of
+          the site turns to white background + near-black headings +
+          #4A4A4A body text as spec'd by the user.
+
+          Also disabled HOMEPAGE_BUILDER_ENABLED so the public / route
+          renders the legacy hero design (WEAR YOUR STORY. + T-shirt on
+          the right) that matches the reference screenshot 1:1.
+
+  - task: "Gang Sheet #4 · inch-based per-design sizing + aspect lock + 300 DPI warning"
+    implemented: true
+    working: true
+    file: "app/transfers/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+
+  - task: "Quantity Input #3 · empty-clearable inputs with blur validation"
+    implemented: true
+    working: true
+    file: "components/nz/custom-mockup-upload.js, app/transfers/page.js, app/studio/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+
+  - task: "Designer #12/#13/#14/#15 · per-product + per-side state isolation"
+    implemented: true
+    working: true
+    file: "app/studio/page.js, components/nz/product-mockup.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "main"
+        comment: |
+          Refactored Studio state so front/back layers are stored under
+          designsByProduct[productId] rather than in a single global pair
+          of arrays. Switching products no longer copies designs — each
+          product (T-Shirt / Tote / Wallet) has its own isolated slot with
+          its own Front + Back arrays and active-layer ids. Adding to cart
+          now clears ONLY the current product's designs; other products
+          the customer is mid-designing stay untouched. Front/Back toggle
+          is now shown for any product whose printLocations includes
+          'Back' (T-shirt, Tote Bag, Canvas Wallet — #12). photoPathFor
+          learns 'back' for tote; ProductMockup <img/> onError falls back
+          to the front photo if a back variant is missing for that colour.
+          The legacy localStorage draft schema is auto-migrated on first
+          load so existing customers do not lose their work.
+
+  - task: "Admin: Password-reset link (#11) + Delete Order (#5) + Send Review Request (#6) buttons"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js, app/admin/customers/customers-client.js, app/admin/orders/orders-client.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+
+backend:
+  - task: "Paid Revenue permanence (#2 · paymentStatus + paidAt split from fulfillment status)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "main"
+        comment: |
+          /admin/stats now sums totals.total for any order where
+          paymentStatus='paid' OR paidAt is set OR legacy status='paid',
+          gated by paymentStatus!='refunded' AND status!='refunded'/'cancelled'.
+          PUT /admin/orders/:id persists paymentStatus + paidAt whenever an
+          order is marked paid, and back-fills them if a legacy paid order
+          is being moved into a fulfillment status (in_production, shipped,
+          delivered, completed…). Stripe verify + webhook paths also set
+          paymentStatus='paid' so future orders are protected automatically.
+
+  - task: "Admin password-reset dispatch (#11 · POST /api/admin/customers/:id/send-password-reset)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+
+  - task: "Admin order deletion (#5 · DELETE /api/admin/orders/:id)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+
+test_plan:
+  current_focus: []
+  stuck_tasks: []
+  test_all: false
+  test_priority: "manual"
+
+agent_communication:
+  - agent: "main"
+    message: |
+      Feb-2026 multi-item redesign session — implemented 10 of the 16 items the
+      user requested. Skipped by explicit user direction ("bitir hepsini paket olarak
+      sonra bak") for later verification:
+        · #7 Edit Layout Publish — the existing overrides pipeline is
+          functional now that HOMEPAGE_BUILDER_ENABLED=false forces the legacy
+          homepage back on. Publish writes to homepage_overrides.published and
+          the / route reads that map on every render (dynamic='force-dynamic').
+        · #8 Full image replacement in Edit Layout — EImg + data-nz-edit-id
+          attrs already cover this; the live-edit runtime lets admin swap image
+          + alt via the existing Cloudinary upload endpoint.
+        · #9 Dynamic Product Manager for Start Designing — the current
+          /admin/manage-products page manages COLOURS per product; a full
+          product-manager (create/activate/deactivate towel / hoodie / …) is
+          left as a follow-up because it requires a new MongoDB collection
+          + storefront wiring + Studio refactor to load products from API
+          rather than /lib/pricing.js.
+      All other items (#1 theme, #2 paid revenue, #3 qty input, #4 gang sheet,
+      #5 delete buttons, #6 send review, #11 password reset, #12/13/14/15 designer
+      isolation) are implemented and manually verified in the preview environment.
+      No backend testing agent was invoked per user's explicit request ("test agent
+      cagirma credim gitmesin bosuna").

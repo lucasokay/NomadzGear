@@ -47,7 +47,9 @@ export function photoPathFor(productId, colorHex, view = 'front') {
   const slug = slugForColor(colorHex)
   const validT = ['front','back','side_left','side_right']
   const validW = ['front','back','open','side']
-  const validO = ['front']
+  // Tote now accepts 'back' too — if a back photo does not exist for that colour
+  // the browser will fall back via onError (see <img/> below) to the front image.
+  const validO = ['front','back']
   const v = productId === 'tshirt' ? (validT.includes(view) ? view : 'front')
          : productId === 'wallet'  ? (validW.includes(view) ? view : 'front')
          : (validO.includes(view) ? view : 'front')
@@ -95,13 +97,23 @@ const ProductMockup = forwardRef(function ProductMockup({
 
   return (
     <div className={`relative w-full aspect-[500/620] select-none ${className}`} style={{ background: 'transparent' }}>
-      {/* Real product photo */}
+      {/* Real product photo. If the back-side variant does not exist for this colour
+          we fall back to the front-side image so the customer still sees the product
+          silhouette while placing designs. */}
       <img
         src={photo}
         alt=""
         className="absolute inset-0 w-full h-full object-contain"
         draggable={false}
-        onError={(e)=>{ e.currentTarget.style.opacity = '0' }}
+        onError={(e)=>{
+          const el = e.currentTarget
+          if (el.dataset.nzFallback !== '1' && view !== 'front') {
+            el.dataset.nzFallback = '1'
+            el.src = photoPathFor(productId, color, 'front')
+          } else {
+            el.style.opacity = '0'
+          }
+        }}
       />
 
       {/* Design layer overlay — spans the FULL garment area so designs can move to chest, sleeves, hem, etc.

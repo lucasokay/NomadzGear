@@ -14,7 +14,7 @@ import json
 import sys
 import time
 
-BASE_URL = "https://homepage-routing.preview.emergentagent.com"
+BASE_URL = "https://quote-invoice-pay.preview.emergentagent.com"
 ADMIN_USERNAME = "nomadzgear"
 ADMIN_PASSWORD = "Miray2026!"
 TEST_CUSTOMER_EMAIL = "testuser@nomadzgear.com"

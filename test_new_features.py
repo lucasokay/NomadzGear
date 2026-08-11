@@ -13,7 +13,7 @@ import time
 from datetime import datetime
 
 # Base URL from environment
-BASE_URL = "https://homepage-routing.preview.emergentagent.com/api"
+BASE_URL = "https://quote-invoice-pay.preview.emergentagent.com/api"
 
 # Admin credentials
 ADMIN_USERNAME = "nomadzgear"

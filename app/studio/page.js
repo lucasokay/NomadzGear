@@ -122,10 +122,38 @@ export default function StudioPage() {
   const [pickup, setPickup] = useState(true)
   const [locations, setLocations] = useState(1)  // number of print locations (+$3 each additional)
 
-  // Multi-layer artwork — SEPARATE state per side (front/back).
-  // Switching sides never copies designs. Deleting/editing one side does not affect the other.
-  const [frontLayers, setFrontLayers] = useState([]) // {id, name, dataUrl, natW, natH, x, y, scale, rotation, applied}
-  const [backLayers, setBackLayers] = useState([])
+  // Multi-layer artwork — SEPARATE state per PRODUCT and per SIDE (front/back).
+  // Switching sides never copies designs. Switching products never copies designs.
+  // Each product has its own isolated design state so a T-shirt design never
+  // appears on a Tote Bag or Wallet (and vice versa).  This is #13/14/15 fix.
+  //
+  //   designsByProduct[productId] = { front:[], back:[], activeFront:null, activeBack:null }
+  //
+  // We keep the OLD frontLayers/backLayers/activeIdFront/activeIdBack variable
+  // names available as derived values + setter proxies so no other call-site
+  // in this file has to change.
+  const [designsByProduct, setDesignsByProduct] = useState({})
+  const _blankSide = { front: [], back: [], activeFront: null, activeBack: null }
+  const _pd = designsByProduct[productId] || _blankSide
+  const frontLayers = _pd.front
+  const backLayers  = _pd.back
+  const activeIdFront = _pd.activeFront
+  const activeIdBack  = _pd.activeBack
+  const _patchProductDesigns = (pid, patch) => {
+    setDesignsByProduct(prev => {
+      const cur = prev[pid] || _blankSide
+      const merged = typeof patch === 'function' ? patch(cur) : patch
+      return { ...prev, [pid]: { ...cur, ...merged } }
+    })
+  }
+  const setFrontLayers = (updater) => _patchProductDesigns(productId, cur => ({
+    front: typeof updater === 'function' ? updater(cur.front) : updater,
+  }))
+  const setBackLayers = (updater) => _patchProductDesigns(productId, cur => ({
+    back: typeof updater === 'function' ? updater(cur.back) : updater,
+  }))
+  const setActiveIdFront = (v) => _patchProductDesigns(productId, { activeFront: v })
+  const setActiveIdBack  = (v) => _patchProductDesigns(productId, { activeBack:  v })
 
   // Auto-sync `locations` with the total number of design layers the customer has added.
   // First design is included in the base price; every additional design adds +$3 (handled by calcQuote).
@@ -141,8 +169,7 @@ export default function StudioPage() {
     else setFrontLayers(updater)
   }
   // Selection state is scoped per-side so switching views doesn't leak the active layer between sides.
-  const [activeIdFront, setActiveIdFront] = useState(null)
-  const [activeIdBack, setActiveIdBack] = useState(null)
+  // (activeIdFront / activeIdBack are now derived from designsByProduct — see block above.)
   const activeId = view === 'back' ? activeIdBack : activeIdFront
   const setActiveId = (id) => { if (view === 'back') setActiveIdBack(id); else setActiveIdFront(id) }
   const active = layers.find(l => l.id === activeId) || null
@@ -162,6 +189,8 @@ export default function StudioPage() {
     if (!p.colors.find(c => c.id === colorId)) setColorId(p.colors[0].id)
     if (!p.sizes.includes(size)) setSize(p.sizes[0])
     if (!p.printLocations.includes(location)) setLocation(p.printLocations[0])
+    // Reset view to 'front' when a product has no Back print location (#15 — predictable product-switch behavior)
+    if (!p.printLocations.includes('Back') && view === 'back') setView('front')
   }, [productId]) // eslint-disable-line
 
   // Fetch live pricing config so admin-updated prices show immediately in Studio.
@@ -401,8 +430,20 @@ export default function StudioPage() {
       if (typeof d.quantity === 'number') setQuantity(d.quantity)
       if (typeof d.rush === 'boolean') setRush(d.rush)
       if (typeof d.pickup === 'boolean') setPickup(d.pickup)
-      if (Array.isArray(d.frontLayers)) setFrontLayers(d.frontLayers)
-      if (Array.isArray(d.backLayers)) setBackLayers(d.backLayers)
+      // NEW: per-product designs. Falls back to legacy shape (single frontLayers/backLayers arrays)
+      // if the saved draft is from before the productId-scoped refactor.
+      if (d.designsByProduct && typeof d.designsByProduct === 'object') {
+        setDesignsByProduct(d.designsByProduct)
+      } else {
+        // Legacy migration: attach saved arrays to whichever product was active when saved.
+        const legacyPid = d.productId && PRODUCTS[d.productId] ? d.productId : 'tshirt'
+        setDesignsByProduct({ [legacyPid]: {
+          front: Array.isArray(d.frontLayers) ? d.frontLayers : [],
+          back:  Array.isArray(d.backLayers)  ? d.backLayers  : [],
+          activeFront: null,
+          activeBack:  null,
+        } })
+      }
       if (d.view) setView(d.view)
     } catch { /* ignore parse errors — fresh session */ }
     draftLoadedRef.current = true
@@ -410,15 +451,16 @@ export default function StudioPage() {
   }, [])
   useEffect(() => {
     if (typeof window === 'undefined' || !draftLoadedRef.current) return
-    // Only persist while there is actual work. If everything is empty we clear the draft.
-    if (frontLayers.length === 0 && backLayers.length === 0) {
+    // Only persist while there is actual work across ANY product.
+    const hasAny = Object.values(designsByProduct).some(v => (v.front?.length || 0) + (v.back?.length || 0) > 0)
+    if (!hasAny) {
       localStorage.removeItem(DRAFT_KEY); return
     }
     try {
-      const payload = { productId, colorId, size, printSize, quantity, rush, pickup, frontLayers, backLayers, view, savedAt: Date.now() }
+      const payload = { productId, colorId, size, printSize, quantity, rush, pickup, designsByProduct, view, savedAt: Date.now() }
       localStorage.setItem(DRAFT_KEY, JSON.stringify(payload))
     } catch { /* localStorage full — skip silently */ }
-  }, [productId, colorId, size, printSize, quantity, rush, pickup, frontLayers, backLayers, view])
+  }, [productId, colorId, size, printSize, quantity, rush, pickup, designsByProduct, view])
 
   // ---------- Faz 5: Keyboard shortcuts ----------
   // Delete = remove active layer · Arrow keys = nudge active layer 1% at a time · Shift+Arrow = 5%
@@ -440,9 +482,13 @@ export default function StudioPage() {
   }, [active]) // eslint-disable-line
 
   const resetAll = () => {
-    if (!confirm('Reset all design layers on BOTH sides?')) return
+    if (!confirm('Reset all design layers on BOTH sides of the current product?')) return
     setFrontLayers([]); setBackLayers([]); setActiveIdFront(null); setActiveIdBack(null); setSavedQuote(null); setAddedToCart(false)
-    try { localStorage.removeItem(DRAFT_KEY) } catch {} // clear the persisted draft too
+  }
+  const resetAllProducts = () => {
+    if (!confirm('Reset ALL products and clear every design? This cannot be undone.')) return
+    setDesignsByProduct({}); setSavedQuote(null); setAddedToCart(false)
+    try { localStorage.removeItem(DRAFT_KEY) } catch {}
   }
 
   const warnings = useMemo(() => {
@@ -601,7 +647,9 @@ export default function StudioPage() {
       }
       addToCart(cartItem)
       setAddedToCart(true)
-      try { localStorage.removeItem(DRAFT_KEY) } catch {}
+      // Clear ONLY the current product's designs after adding to cart — other
+      // products the customer may have started designing stay untouched (#14/#15).
+      _patchProductDesigns(productId, { front: [], back: [], activeFront: null, activeBack: null })
       setTimeout(() => setAddedToCart(false), 2200)
     } catch (e) {
       console.error(e); alert('Something went wrong preparing your item. Please try again.')
@@ -650,8 +698,9 @@ export default function StudioPage() {
         <div className="grid lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 nz-card p-4 relative overflow-hidden">
             <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full" style={{background:'radial-gradient(circle,#7A102855,transparent 70%)'}}/>
-            {/* Front/Back view toggle */}
-            {productId === 'tshirt' && (
+            {/* Front/Back view toggle — available for any product that has a Back print location.
+                (T-shirt, Tote Bag, and Canvas Wallet all support both sides — #12 fix.) */}
+            {(product?.printLocations || []).includes('Back') && (
               <div className="relative mb-3 flex justify-center">
                 <div className="inline-flex items-center gap-1 p-1 rounded-full bg-black/40 border border-white/10">
                   {[['front', frontLayers.length], ['back', backLayers.length]].map(([v, cnt]) => (
@@ -886,7 +935,17 @@ export default function StudioPage() {
               </div>
               <div className="nz-card p-4">
                 <div className="text-xs uppercase tracking-widest text-white/50 mb-2">Quantity</div>
-                <input type="number" min="1" value={quantity} onChange={e=>setQuantity(e.target.value)} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"/>
+                <input
+                  type="number" min="1"
+                  value={quantity}
+                  onChange={e=>setQuantity(e.target.value)}
+                  onBlur={e => {
+                    const n = parseInt(e.target.value, 10)
+                    if (!Number.isFinite(n) || n < 1) setQuantity(1)
+                    else setQuantity(n)
+                  }}
+                  className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#A52443]"
+                />
               </div>
             </div>
 

@@ -24,16 +24,29 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" translate="no" className={`dark notranslate ${inter.variable} ${bebas.variable} ${dancing.variable}`}>
+    <html lang="en" translate="no" data-theme="nike" className={`notranslate ${inter.variable} ${bebas.variable} ${dancing.variable}`}>
       <head>
         <meta name="google" content="notranslate" />
-        {/* Apply saved theme BEFORE hydration to prevent flash of default theme */}
+        {/* Apply saved theme BEFORE hydration to prevent flash of default theme.
+            Default is the new Nike Premium light theme.
+            Existing users who explicitly picked purple keep purple.
+            A stored value of 'maroon' or 'dark' reverts to the legacy dark maroon look. */}
         <script dangerouslySetInnerHTML={{__html:`
           (function(){
             try {
               var t = localStorage.getItem('nz_theme_v1')
-              if (t === 'purple') document.documentElement.setAttribute('data-theme','purple')
-            } catch(_) {}
+              if (!t) t = 'nike'
+              if (t === 'purple' || t === 'nike') {
+                document.documentElement.setAttribute('data-theme', t)
+              } else if (t === 'maroon' || t === 'dark') {
+                // legacy dark theme — remove attribute so :root defaults apply
+                document.documentElement.removeAttribute('data-theme')
+              } else {
+                document.documentElement.setAttribute('data-theme', 'nike')
+              }
+            } catch(_) {
+              document.documentElement.setAttribute('data-theme','nike')
+            }
           })();
         `}}/>
         <script dangerouslySetInnerHTML={{__html:`
@@ -71,7 +84,7 @@ export default function RootLayout({ children }) {
           })();
         `}} />
       </head>
-      <body className="font-sans antialiased bg-[#08080a] text-white" suppressHydrationWarning>
+      <body className="font-sans antialiased bg-white text-neutral-900" suppressHydrationWarning>
         <Providers>{children}</Providers>
         <ChatGate/>
         <MusicGate/>

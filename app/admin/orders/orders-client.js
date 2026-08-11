@@ -99,6 +99,36 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
       setOrders(prev => prev.map(o => o.id === id ? { ...o, status } : o))
     }
   }
+  // Delete a single order (with confirmation)
+  const deleteOrder = async (id, code) => {
+    if (!confirm(`Are you sure you want to permanently delete Order ${code || '#' + id}? This cannot be undone.`)) return
+    const r = await fetch(`/api/admin/orders/${id}`, { method: 'DELETE' })
+    if (r.ok) {
+      setOrders(prev => prev.filter(o => o.id !== id))
+      setOpenId(null)
+      alert(`Order ${code || id} deleted.`)
+    } else {
+      const j = await r.json().catch(() => ({}))
+      alert(`Delete failed: ${j.error || 'unknown error'}`)
+    }
+  }
+  // Send a review-request email for this order (uses the existing review email template)
+  const [reviewSending, setReviewSending] = useState(null) // orderId while a request is in flight
+  const sendReview = async (id) => {
+    if (reviewSending) return
+    if (!confirm('Send the review-request email to this customer now?')) return
+    setReviewSending(id)
+    try {
+      const r = await fetch(`/api/admin/orders/${id}/send-review-request`, { method: 'POST' })
+      const j = await r.json().catch(() => ({}))
+      if (r.ok && j.ok) alert('Review request sent successfully.')
+      else alert(`Failed to send review request: ${j.error || 'unknown error'}`)
+    } catch (e) {
+      alert(`Network error: ${e?.message || 'unknown'}`)
+    } finally {
+      setReviewSending(null)
+    }
+  }
   // Phase 5B — refetch an order (used by ShippingPanel after label actions)
   const reload = async () => {
     if (!openId) return
@@ -241,6 +271,27 @@ export default function OrdersClient({ initialOrders, initialQuotes = [] }) {
                         {s.replace('_',' ')}
                       </button>
                     ))}
+                  </div>
+                  {/* Order-level admin actions (Send Review + Delete) */}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => sendReview(open.id)}
+                      disabled={reviewSending === open.id}
+                      className="nz-ghost-btn rounded-full px-4 py-2 text-[11px] inline-flex items-center gap-1.5 border-blue-500/30 text-blue-300 hover:bg-blue-500/10 disabled:opacity-50"
+                      title="Send the review-request email to this customer"
+                    >
+                      <Mail className="w-3.5 h-3.5"/>
+                      {reviewSending === open.id ? 'Sending…' : 'Send Review Request'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteOrder(open.id, open.code)}
+                      className="nz-ghost-btn rounded-full px-4 py-2 text-[11px] inline-flex items-center gap-1.5 border-red-500/30 text-red-300 hover:bg-red-500/10"
+                      title="Permanently delete this order"
+                    >
+                      <Trash2 className="w-3.5 h-3.5"/>Delete Order
+                    </button>
                   </div>
                 </div>
 

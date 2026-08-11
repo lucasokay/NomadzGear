@@ -143,7 +143,18 @@ export default function CustomMockupUpload() {
       </div>
       <div className="mb-2">
         <div className="text-[10px] uppercase tracking-widest text-white/50 mb-1">Quantity</div>
-        <input type="number" min="1" max="500" value={quantity} onChange={e=>setQuantity(Math.max(1, Math.min(500, parseInt(e.target.value)||1)))} className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"/>
+        <input
+          type="number" min="1" max="500"
+          value={quantity}
+          onChange={e => setQuantity(e.target.value)}
+          onBlur={e => {
+            const n = parseInt(e.target.value, 10)
+            if (!Number.isFinite(n) || n < 1) setQuantity(1)
+            else if (n > 500) setQuantity(500)
+            else setQuantity(n)
+          }}
+          className="w-full bg-white/5 border border-white/10 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#A52443]"
+        />
       </div>
       {!customer && (
         <div className="grid grid-cols-2 gap-2 mb-2">

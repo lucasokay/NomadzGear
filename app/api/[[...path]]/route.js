@@ -662,6 +662,7 @@ async function handleRoute(request, { params }) {
           }
           const patch = {
             status: 'paid',
+            paymentStatus: 'paid',
             paidAt: taxSnapshot.paidAt,
             stripePaymentIntent: session.payment_intent,
             tax: taxSnapshot,
@@ -749,6 +750,7 @@ async function handleRoute(request, { params }) {
               }
               await db.collection('orders').updateOne({ id: order.id }, { $set: {
                 status: 'paid',
+                paymentStatus: 'paid',
                 paidAt: taxSnapshot.paidAt,
                 stripePaymentIntent: session.payment_intent,
                 tax: taxSnapshot,
@@ -1816,10 +1818,9 @@ async function handleRoute(request, { params }) {
           line_items: [{
             price_data: {
               currency: 'usd',
-              product_data: { name: `Nomadz Gear Custom Order (Mockup ${m.id.slice(0,8)})`, description: `${m.productId} · ${m.colorId} · qty ${m.quantity}` },
+              product_data: { name: `Nomadz Gear Custom Order (Mockup ${m.id.slice(0,8)})`, description: `${m.productId} · ${m.colorId} · qty ${m.quantity}`, tax_code: resolveProductTaxCode({ type: 'custom_mockup' }) },
               unit_amount: Math.round(price * 100),
               tax_behavior: 'exclusive',
-              tax_code: resolveProductTaxCode({ type: 'custom_mockup' }),
             },
             quantity: 1,
           }],
@@ -2424,10 +2425,9 @@ Rules:
           line_items: [{
             price_data: {
               currency: 'usd',
-              product_data: { name: `Nomadz Gear · Quote ${q.code}`, description: (q.items || []).slice(0,3).map(i => i.name).join(' · ').slice(0, 200) || 'Custom quote' },
+              product_data: { name: `Nomadz Gear · Quote ${q.code}`, description: (q.items || []).slice(0,3).map(i => i.name).join(' · ').slice(0, 200) || 'Custom quote', tax_code: resolveProductTaxCode({ type: q.taxType || 'quote' }) },
               unit_amount: Math.round(totalUsd * 100),
               tax_behavior: 'exclusive',
-              tax_code: resolveProductTaxCode({ type: q.taxType || 'quote' }),
             },
             quantity: 1,
           }],
@@ -2443,9 +2443,29 @@ Rules:
         if (!isPickup) {
           params.shipping_address_collection = { allowed_countries: ['US'] }
         }
-        session = await stripe.checkout.sessions.create(params)
+        try {
+          session = await stripe.checkout.sessions.create(params)
+        } catch (firstErr) {
+          // Same graceful fallback as customer-facing quote pay — if Stripe
+          // Tax is not fully configured yet, retry without automatic_tax so
+          // Ashley can still send a payment link from the Inbox / Quotes UI.
+          const msg = String(firstErr?.message || '')
+          const shouldRetryWithoutTax = applySalesTax && /automatic_tax|Tax|tax_id|registration|origin address|shipping address/i.test(msg)
+          if (!shouldRetryWithoutTax) throw firstErr
+          console.warn('[admin quote pay-link] automatic_tax failed, retrying without tax:', msg)
+          params.automatic_tax = { enabled: false }
+          params.line_items = params.line_items.map(li => ({
+            ...li,
+            price_data: { ...li.price_data, tax_behavior: undefined, product_data: { ...li.price_data.product_data, tax_code: undefined } },
+          }))
+          session = await stripe.checkout.sessions.create(params)
+        }
       } catch (err) {
-        return handleCORS(NextResponse.json({ error: 'Stripe error', detail: err?.message }, { status: 400 }))
+        console.error('[admin quote pay-link] Stripe rejected:', err?.type, err?.code, err?.message)
+        const friendly = /tax/i.test(err?.message || '')
+          ? 'Sales tax setup on the Stripe account is incomplete. Enable Stripe Tax + a Missouri registration in the Stripe dashboard, or turn Apply Sales Tax off in admin settings, then try again.'
+          : (err?.message || 'Stripe error')
+        return handleCORS(NextResponse.json({ error: friendly, detail: err?.message, code: err?.code || 'stripe_error' }, { status: 400 }))
       }
       const paymentLink = session.url
       await db.collection('quotes').updateOne({ id: q.id }, { $set: { stripeSessionId: session.id, paymentLink, paymentLinkSentAt: new Date().toISOString(), status: 'link_sent', deliveryMethod: isPickup ? 'local_pickup' : 'shipping', automaticTaxEnabled: applySalesTax } })
@@ -2663,10 +2683,9 @@ Rules:
             line_items: [{
               price_data: {
                 currency: 'usd',
-                product_data: { name: `Nomadz Gear · Quote ${q.code}`, description: (q.items || []).slice(0,3).map(i => i.name).join(' · ').slice(0, 200) || 'Custom quote' },
+                product_data: { name: `Nomadz Gear · Quote ${q.code}`, description: (q.items || []).slice(0,3).map(i => i.name).join(' · ').slice(0, 200) || 'Custom quote', tax_code: resolveProductTaxCode({ type: q.taxType || 'quote' }) },
                 unit_amount: Math.round(balance * 100),
                 tax_behavior: 'exclusive',
-                tax_code: resolveProductTaxCode({ type: q.taxType || 'quote' }),
               },
               quantity: 1,
             }],
@@ -2678,14 +2697,36 @@ Rules:
             billing_address_collection: 'required',
           }
           if (!isPickup) params.shipping_address_collection = { allowed_countries: ['US'] }
-          const session = await stripe.checkout.sessions.create(params)
+          let session
+          try {
+            session = await stripe.checkout.sessions.create(params)
+          } catch (firstErr) {
+            // Same graceful fallback as /api/checkout/stripe — if Stripe Tax
+            // rejects the session (e.g. Missouri registration not yet active
+            // in Ashley's Stripe dashboard) retry without automatic_tax so
+            // the customer can still pay from the quote link.
+            const msg = String(firstErr?.message || '')
+            const shouldRetryWithoutTax = applySalesTax && /automatic_tax|Tax|tax_id|registration|origin address|shipping address/i.test(msg)
+            if (!shouldRetryWithoutTax) throw firstErr
+            console.warn('[quote/pay] automatic_tax failed, retrying without tax:', msg)
+            params.automatic_tax = { enabled: false }
+            params.line_items = params.line_items.map(li => ({
+              ...li,
+              price_data: { ...li.price_data, tax_behavior: undefined, product_data: { ...li.price_data.product_data, tax_code: undefined } },
+            }))
+            session = await stripe.checkout.sessions.create(params)
+          }
           paymentLink = session.url
           await db.collection('quotes').updateOne({ id: q.id }, {
             $set: { stripeSessionId: session.id, paymentLink, paymentLinkSentAt: new Date().toISOString(), deliveryMethod: isPickup ? 'local_pickup' : 'shipping', automaticTaxEnabled: applySalesTax },
             $push: { activity: { at: new Date().toISOString(), kind: 'pay_link_generated', by: 'customer', text: 'Customer clicked Pay Now from the quote page' } }
           })
         } catch (err) {
-          return handleCORS(NextResponse.json({ error: 'Stripe error', detail: err?.message }, { status: 400 }))
+          console.error('[/api/quote/public/:code/pay] Stripe rejected:', err?.type, err?.code, err?.message)
+          const friendly = /tax/i.test(err?.message || '')
+            ? 'Sales tax setup on the Stripe account is incomplete. Please contact Nomadz Gear so they can enable Stripe Tax and try again.'
+            : (err?.message || 'Unable to start Stripe checkout. Please try again in a moment.')
+          return handleCORS(NextResponse.json({ error: friendly, detail: err?.message, code: err?.code || 'stripe_error' }, { status: 400 }))
         }
       }
       return handleCORS(NextResponse.json({ ok: true, paymentLink }))
@@ -3951,12 +3992,33 @@ Rules:
 
     if (route === '/admin/stats' && method === 'GET') {
       if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
-      // Use aggregation instead of loading all orders into memory
+      // Use aggregation instead of loading all orders into memory.
+      // Paid Revenue MUST remain counted once a payment has been received,
+      // regardless of subsequent fulfillment status changes (in_production,
+      // shipped, delivered, completed…). We therefore treat an order as
+      // "paid revenue" if ANY of these hold and the order has NOT been
+      // refunded / cancelled:
+      //   • paymentStatus === 'paid'
+      //   • paidAt is set (Stripe/quote/mockup pay flows set this)
+      //   • legacy: status === 'paid' (older orders without paymentStatus)
       const [stats] = await db.collection('orders').aggregate([
         { $group: {
           _id: null,
           ordersCount: { $sum: 1 },
-          revPaid: { $sum: { $cond: [{ $eq: ['$status', 'paid'] }, { $ifNull: ['$totals.total', 0] }, 0] } },
+          revPaid: { $sum: { $cond: [
+            { $and: [
+              { $or: [
+                { $eq: ['$paymentStatus', 'paid'] },
+                { $ne: [{ $ifNull: ['$paidAt', null] }, null] },
+                { $eq: ['$status', 'paid'] },
+              ] },
+              { $ne: ['$paymentStatus', 'refunded'] },
+              { $ne: ['$status', 'refunded'] },
+              { $ne: ['$status', 'cancelled'] },
+            ] },
+            { $ifNull: ['$totals.total', 0] },
+            0,
+          ] } },
         } }
       ]).toArray()
       const designs = await db.collection('designs').countDocuments()
@@ -3981,9 +4043,33 @@ Rules:
       const id = ordMatch[1]
       const body = await request.json()
       const upd = {}
+      const cur = await db.collection('orders').findOne({ id })
       if (body.status) upd.status = body.status
+      if (body.paymentStatus !== undefined) upd.paymentStatus = body.paymentStatus
       if (body.internalNotes !== undefined) upd.internalNotes = body.internalNotes
       if (body.trackingNumber !== undefined) upd.trackingNumber = body.trackingNumber
+      // Whenever an order is marked as 'paid' (either via status='paid' or
+      // paymentStatus='paid'), persist paymentStatus + paidAt so subsequent
+      // fulfillment status changes (in_production, shipped, delivered…)
+      // do NOT clear the paid-revenue signal on the dashboard.
+      if (body.status === 'paid' || body.paymentStatus === 'paid') {
+        upd.paymentStatus = 'paid'
+        if (!cur?.paidAt) upd.paidAt = new Date().toISOString()
+      }
+      // Legacy back-fill: if this order was previously paid (status was 'paid')
+      // and the admin is now moving it to a fulfillment status, ensure the
+      // paymentStatus/paidAt fields are set so Paid Revenue keeps counting it.
+      if (cur?.status === 'paid' && body.status && body.status !== 'paid'
+          && body.status !== 'refunded' && body.status !== 'cancelled'
+          && !cur?.paymentStatus) {
+        upd.paymentStatus = 'paid'
+        if (!cur?.paidAt) upd.paidAt = new Date().toISOString()
+      }
+      // Refunds explicitly override paymentStatus.
+      if (body.status === 'refunded' || body.paymentStatus === 'refunded') {
+        upd.paymentStatus = 'refunded'
+        upd.refundedAt = upd.refundedAt || new Date().toISOString()
+      }
       upd.updatedAt = new Date().toISOString()
       const r = await db.collection('orders').updateOne({ id }, { $set: upd })
       if (r.matchedCount === 0) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
@@ -4009,6 +4095,21 @@ Rules:
       }
       return handleCORS(NextResponse.json({ ok: true, ...upd }))
     }
+
+    // Admin: hard-delete a single order. Confirmed on the frontend before calling.
+    // Related shipping/label docs are also cleaned up. Coupons that were
+    // consumed by the order remain marked as used (accounting integrity).
+    if (ordMatch && method === 'DELETE') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const id = ordMatch[1]
+      const order = await db.collection('orders').findOne({ id })
+      if (!order) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      await db.collection('orders').deleteOne({ id })
+      try { await db.collection('shipping_labels').deleteMany({ orderId: id }) } catch {}
+      try { await db.collection('review_requests').deleteMany({ orderId: id }) } catch {}
+      return handleCORS(NextResponse.json({ ok: true, deleted: { orderCode: order.code || id } }))
+    }
+
 
     // Item 7 · Admin uploads a file (print-ready, invoice, proof, etc.) to an order.
     // Accepts { dataUrl, filename } — pushes into order.adminAttachments[].
@@ -4827,6 +4928,39 @@ Rules:
       return handleCORS(NextResponse.json({ ok: true, deleted: { customer: customer.email } }))
     }
 
+    // Admin: send a password-reset link to a specific customer. Uses the same
+    // hashed-token mechanism as /auth/forgot-password so links are time-limited
+    // and single-use. Response is safe to show to the admin (does not leak the token).
+    const custResetMatch = route.match(/^\/admin\/customers\/([\w-]+)\/send-password-reset$/)
+    if (custResetMatch && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const id = custResetMatch[1]
+      const customer = await db.collection('customers').findOne({ id })
+      if (!customer) return handleCORS(NextResponse.json({ error: 'Customer not found' }, { status: 404 }))
+      // Invalidate previous unused tokens for this user (same as public forgot-password flow).
+      try { await db.collection('password_resets').updateMany({ customerId: customer.id, used: false }, { $set: { used: true, invalidated: true } }) } catch {}
+      const rawToken = crypto.randomBytes(32).toString('base64url')
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex')
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString() // 1 hour
+      await db.collection('password_resets').insertOne({
+        id: uuidv4(), tokenHash, customerId: customer.id, email: customer.email,
+        used: false, expiresAt, createdAt: new Date().toISOString(),
+        sentBy: 'admin',
+      })
+      const base = process.env.NEXT_PUBLIC_BASE_URL || ''
+      const link = `${base.replace(/\/$/, '')}/reset-password/${rawToken}`
+      // Send it as an email (fire-and-forget so slow SMTP does not stall the admin UI)
+      let emailStatus = { sent: false, error: null }
+      try {
+        const r = await sendPasswordResetEmail({ to: customer.email, customerName: customer.name, resetLink: link })
+        emailStatus = r?.ok ? { sent: true, messageId: r.messageId } : { sent: false, error: r?.error || 'unknown' }
+      } catch (e) {
+        emailStatus = { sent: false, error: e?.message || 'send failed' }
+      }
+      return handleCORS(NextResponse.json({ ok: true, email: customer.email, expiresAt, emailStatus }))
+    }
+
+
     // Admin mark conversation read
     const convReadMatch = route.match(/^\/admin\/conversations\/([\w-]+)\/read$/)
     if (convReadMatch && method === 'POST') {
@@ -4878,10 +5012,9 @@ Rules:
             line_items: [{
               price_data: {
                 currency: 'usd',
-                product_data: { name: `Nomadz Gear Custom Order ${order.code}`, description: 'Admin-approved custom checkout' },
+                product_data: { name: `Nomadz Gear Custom Order ${order.code}`, description: 'Admin-approved custom checkout', tax_code: resolveProductTaxCode({ type: 'custom' }) },
                 unit_amount: Math.round(Number(order.totals.total) * 100),
                 tax_behavior: 'exclusive',
-                tax_code: resolveProductTaxCode({ type: 'custom' }),
               },
               quantity: 1,
             }],

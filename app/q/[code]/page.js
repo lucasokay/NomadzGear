@@ -15,7 +15,13 @@ export default function PublicQuotePage() {
 
   const [q, setQ] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [err, setErr] = useState('')
+  // Separated errors: `loadErr` blocks the whole page (fatal — quote failed to
+  // load or doesn't exist); `actionErr` is a soft inline error for a failed
+  // Accept / Decline / Pay action — the quote stays on screen so the customer
+  // can retry or reach out. Prior behaviour collapsed both into one state and
+  // treated any pay failure as "Quote not found", which scared customers off.
+  const [loadErr, setLoadErr] = useState('')
+  const [actionErr, setActionErr] = useState('')
   const [busy, setBusy] = useState(null) // 'accept' | 'decline' | 'pay'
   const [showDecline, setShowDecline] = useState(false)
   const [note, setNote] = useState('')
@@ -26,54 +32,61 @@ export default function PublicQuotePage() {
     ;(async () => {
       try {
         const r = await fetch(`/api/quote/public/${code}`, { cache: 'no-store' })
-        const j = await r.json()
+        const j = await r.json().catch(() => ({}))
         if (!r.ok) throw new Error(j.error || 'Quote not found')
         setQ(j)
-      } catch (e) { setErr(e.message) }
+      } catch (e) { setLoadErr(e.message) }
       setLoading(false)
     })()
   }, [code])
 
-  const accept = async () => {
-    setBusy('accept')
+  const runAction = async (kind, url, body) => {
+    setBusy(kind); setActionErr('')
     try {
-      const r = await fetch(`/api/quote/public/${code}/accept`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: note }),
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
       })
-      const j = await r.json()
-      if (!r.ok) throw new Error(j.error || 'Failed')
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) {
+        // Surface the underlying detail so Ashley + customer see something
+        // actionable (e.g. Stripe misconfiguration) instead of "Failed".
+        const parts = [j.error, j.detail].filter(v => v && typeof v === 'string')
+        throw new Error(parts.join(' — ') || `Request failed (HTTP ${r.status})`)
+      }
+      return j
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const accept = async () => {
+    try {
+      await runAction('accept', `/api/quote/public/${code}/accept`, { message: note })
       setDone('accepted')
       setQ(prev => ({ ...prev, status: 'accepted' }))
-    } catch (e) { setErr(e.message) }
-    setBusy(null)
+    } catch (e) { setActionErr(e.message) }
   }
 
   const decline = async () => {
-    setBusy('decline')
     try {
-      const r = await fetch(`/api/quote/public/${code}/decline`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: note }),
-      })
-      const j = await r.json()
-      if (!r.ok) throw new Error(j.error || 'Failed')
+      await runAction('decline', `/api/quote/public/${code}/decline`, { message: note })
       setDone('declined')
       setQ(prev => ({ ...prev, status: 'declined' }))
       setShowDecline(false)
-    } catch (e) { setErr(e.message) }
-    setBusy(null)
+    } catch (e) { setActionErr(e.message) }
   }
 
   const pay = async () => {
-    setBusy('pay')
     try {
-      const r = await fetch(`/api/quote/public/${code}/pay`, { method: 'POST' })
-      const j = await r.json()
-      if (!r.ok) throw new Error(j.error || 'Failed')
-      // Redirect to Stripe
-      window.location.href = j.paymentLink
-    } catch (e) { setErr(e.message); setBusy(null) }
+      const j = await runAction('pay', `/api/quote/public/${code}/pay`)
+      if (j.paymentLink) {
+        window.location.href = j.paymentLink
+      } else {
+        throw new Error('Payment link was not returned. Please try again in a moment or contact us.')
+      }
+    } catch (e) { setActionErr(e.message) }
   }
 
   if (loading) return (
@@ -83,14 +96,14 @@ export default function PublicQuotePage() {
     </div>
   )
 
-  if (err || !q) return (
+  if (loadErr || !q) return (
     <div className="min-h-screen nz-ambient">
       <NzNav/>
       <div className="pt-32 max-w-lg mx-auto px-5">
         <div className="nz-card p-8 text-center">
           <AlertCircle className="w-10 h-10 mx-auto text-amber-400"/>
           <div className="mt-3 text-lg font-semibold">Quote not found</div>
-          <div className="text-white/60 text-sm mt-1">{err || 'Please check the link.'}</div>
+          <div className="text-white/60 text-sm mt-1">{loadErr || 'Please check the link.'}</div>
           <Link href="/" className="mt-6 inline-block nz-ghost-btn px-6 py-2.5 rounded-full text-sm">Back to home</Link>
         </div>
       </div>
@@ -286,7 +299,16 @@ export default function PublicQuotePage() {
               </>
             )}
 
-            {err && <div className="text-xs text-red-400 text-center">{err}</div>}
+            {actionErr && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                <div>
+                  <div className="font-semibold">We couldn&apos;t complete that action.</div>
+                  <div className="text-red-200/80 mt-0.5 text-xs">{actionErr}</div>
+                  <div className="text-red-200/60 mt-1 text-[11px]">Your quote is still active — please try again or reply to the original email if the problem continues.</div>
+                </div>
+              </div>
+            )}
 
             <div className="pt-3 mt-2 border-t border-white/5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/45">
               <span>Powered by <b className="text-white/70">Nomadz Gear</b> · St. Louis, MO</span>

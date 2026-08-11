@@ -1,6 +1,6 @@
 'use client'
 import { useState, useMemo, useEffect } from 'react'
-import { Users, Search, ShieldCheck, Mail, Phone, Calendar, DollarSign, Package, Trash2, Send, Loader2, X, Check } from 'lucide-react'
+import { Users, Search, ShieldCheck, Mail, Phone, Calendar, DollarSign, Package, Trash2, Send, Loader2, X, Check, KeyRound } from 'lucide-react'
 
 export default function CustomersClient({ initial }) {
   const [customers, setCustomers] = useState(initial)
@@ -49,6 +49,22 @@ export default function CustomersClient({ initial }) {
 
   const openGrant = (c) => {
     setGrantFor(c); setGrantCode(coupons[0]?.code || ''); setGrantNote('')
+  }
+
+  const sendPasswordReset = async (c) => {
+    if (!confirm(`Send a password-reset email to ${c.email}? The link expires in 1 hour.`)) return
+    setBusyId(c.id); setFeedback(null)
+    try {
+      const r = await fetch(`/api/admin/customers/${c.id}/send-password-reset`, { method: 'POST' })
+      const j = await r.json().catch(() => ({}))
+      if (r.ok && j.ok) {
+        setFeedback({ type: j.emailStatus?.sent ? 'ok' : 'warn',
+          text: j.emailStatus?.sent
+            ? `Password-reset email sent to ${c.email}.`
+            : `Reset link created for ${c.email} but email failed: ${j.emailStatus?.error || 'unknown'}` })
+      } else setFeedback({ type: 'error', text: j.error || 'Send failed' })
+    } catch { setFeedback({ type: 'error', text: 'Network error' }) }
+    setBusyId(null)
   }
 
   const submitGrant = async () => {
@@ -111,6 +127,7 @@ export default function CustomersClient({ initial }) {
                 </div>
                 <div className="col-span-2 flex justify-end gap-1">
                   <button onClick={()=>openGrant(c)} className="nz-ghost-btn rounded-lg px-2.5 py-1.5 text-[11px] inline-flex items-center gap-1" title="Send a coupon"><Send className="w-3 h-3"/>Coupon</button>
+                  <button onClick={()=>sendPasswordReset(c)} disabled={busyId===c.id} className="nz-ghost-btn rounded-lg px-2.5 py-1.5 text-[11px] inline-flex items-center gap-1" title="Email a password-reset link (1h expiry)"><KeyRound className="w-3 h-3"/>Reset PW</button>
                   <button onClick={()=>removeCustomer(c)} disabled={busyId===c.id} className="nz-ghost-btn rounded-lg px-2.5 py-1.5 text-[11px] text-red-300 hover:bg-red-500/10 inline-flex items-center gap-1" title="Delete account">
                     {busyId===c.id ? <Loader2 className="w-3 h-3 animate-spin"/> : <Trash2 className="w-3 h-3"/>}
                   </button>

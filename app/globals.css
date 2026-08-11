@@ -283,3 +283,348 @@ html { transition: background-color 0.4s ease, color 0.4s ease; }
 
 /* Hide scrollbar (used by the auto-scrolling reviews carousel) */
 .nz-hide-scrollbar::-webkit-scrollbar { display: none; }
+
+
+/* ============================================================
+   THEME 3 · NIKE PREMIUM (light default)
+   Clean white background, near-black text, deep-burgundy accent.
+   Header stays dark (#111214) but the rest of the site is white.
+   Applied via data-theme="nike" — the layout.js pre-hydration
+   script sets this as the default on first visit.
+   ============================================================ */
+
+html[data-theme="nike"] {
+  --nz-maroon:       #7A1028;
+  --nz-maroon-light: #A52443;
+  --nz-maroon-dark:  #430812;
+  --nz-orange:       #7A1028;
+  --nz-orange-2:     #A52443;
+
+  --nz-bg:            #FFFFFF;
+  --nz-bg-2:          #F7F7F7;
+  --nz-card:          #FFFFFF;
+  --nz-border:        rgba(17,18,20,0.10);
+  --nz-border-strong: rgba(122,16,40,0.65);
+
+  --nz-text:         #111214;
+  --nz-text-warm:    #1F2937;
+  --nz-text-2:       #4B5563;
+  --nz-text-muted:   #9CA3AF;
+}
+
+html[data-theme="nike"] {
+  color-scheme: light;
+}
+
+html[data-theme="nike"] body {
+  background: #FFFFFF !important;
+  color: #1F2937 !important;
+}
+
+/* Ambient — no maroon glow on light theme. Very subtle vignette. */
+html[data-theme="nike"] .nz-ambient {
+  background:
+    radial-gradient(ellipse 80% 50% at 50% 0%, rgba(122,16,40,0.03), transparent 60%),
+    #FFFFFF !important;
+}
+
+/* Kill the heavy hero particle haze — replace with a subtle grey drop-shadow only */
+html[data-theme="nike"] [data-nz-edit-id="hero.particles"] {
+  opacity: 0.15 !important;
+  mix-blend-mode: multiply;
+}
+
+/* Hero silvery text-gradient becomes near-black on light bg */
+html[data-theme="nike"] .nz-text-gradient {
+  background: #111214 !important;
+  -webkit-background-clip: text !important;
+          background-clip: text !important;
+  color: transparent !important;
+  background-image: linear-gradient(180deg, #111214 0%, #1F2937 100%) !important;
+}
+
+/* Header — always dark #111214, no transparent-at-top and no maroon glow */
+html[data-theme="nike"] header.fixed {
+  background: #111214 !important;
+  border-bottom: 1px solid rgba(255,255,255,0.06) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+/* Text INSIDE the dark header must stay light (undo the global text-white → dark rule) */
+html[data-theme="nike"] header.fixed .text-white         { color: #FFFFFF !important; }
+html[data-theme="nike"] header.fixed .text-white\/95     { color: rgba(255,255,255,0.95) !important; }
+html[data-theme="nike"] header.fixed .text-white\/90     { color: rgba(255,255,255,0.90) !important; }
+html[data-theme="nike"] header.fixed .text-white\/85     { color: rgba(255,255,255,0.85) !important; }
+html[data-theme="nike"] header.fixed .text-white\/80     { color: rgba(255,255,255,0.80) !important; }
+html[data-theme="nike"] header.fixed .text-white\/70     { color: rgba(255,255,255,0.70) !important; }
+html[data-theme="nike"] header.fixed .text-white\/65     { color: rgba(255,255,255,0.65) !important; }
+html[data-theme="nike"] header.fixed .text-white\/60     { color: rgba(255,255,255,0.60) !important; }
+html[data-theme="nike"] header.fixed .text-white\/55     { color: rgba(255,255,255,0.55) !important; }
+html[data-theme="nike"] header.fixed .text-white\/50     { color: rgba(255,255,255,0.50) !important; }
+html[data-theme="nike"] header.fixed .hover\:bg-white\/5:hover { background-color: rgba(255,255,255,0.06) !important; }
+html[data-theme="nike"] header.fixed .bg-white\/5,
+html[data-theme="nike"] header.fixed .bg-white\/10 { background-color: rgba(255,255,255,0.05) !important; }
+html[data-theme="nike"] header.fixed .border-white\/5,
+html[data-theme="nike"] header.fixed .border-white\/10 { border-color: rgba(255,255,255,0.08) !important; }
+/* Mobile menu dropdown that hangs from the header */
+html[data-theme="nike"] header.fixed .bg-black\/95 { background-color: #111214 !important; color: #FFFFFF !important; }
+html[data-theme="nike"] header.fixed .bg-black\/95 .text-white\/70 { color: rgba(255,255,255,0.70) !important; }
+
+/* Cards, glass, tabs — light variants */
+html[data-theme="nike"] .nz-card {
+  background: #FFFFFF !important;
+  border: 1px solid rgba(17,18,20,0.10) !important;
+  box-shadow: 0 1px 2px rgba(17,18,20,0.04), 0 4px 12px rgba(17,18,20,0.04) !important;
+}
+html[data-theme="nike"] .nz-glass {
+  background: rgba(17,18,20,0.02) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(17,18,20,0.08) !important;
+}
+html[data-theme="nike"] .nz-tab.active {
+  background: rgba(122,16,40,0.10) !important;
+  border-color: rgba(122,16,40,0.55) !important;
+  color: #7A1028 !important;
+}
+html[data-theme="nike"] .nz-tab:not(.active) {
+  color: rgba(17,18,20,0.65) !important;
+}
+html[data-theme="nike"] .nz-tab:hover:not(.active) {
+  background: rgba(17,18,20,0.04) !important;
+  color: #111214 !important;
+}
+
+/* Gradient text — see nz-text-gradient override further below */
+
+/* Ghost button — light on light */
+html[data-theme="nike"] .nz-ghost-btn {
+  background: #FFFFFF !important;
+  border: 1px solid rgba(17,18,20,0.14) !important;
+  color: #111214 !important;
+}
+html[data-theme="nike"] .nz-ghost-btn:hover {
+  background: #FAFAFA !important;
+  border-color: rgba(17,18,20,0.24) !important;
+}
+
+/* Primary CTA stays burgundy on light — no override needed (nz-primary-btn already uses maroon gradient) */
+
+/* --- Hardcoded dark utility overrides -----------------------
+   The homepage and inner pages liberally use bg-[#08080a], bg-[#0D0D0D],
+   bg-black, text-white, text-white/70, bg-white/5, border-white/10 …
+   which is fine on the dark theme but is invisible or ugly on light.
+   Below we invert each of the common cases. This mirrors the pattern
+   the purple theme uses for maroon accents.
+   ---------------------------------------------------------- */
+
+/* Backgrounds */
+html[data-theme="nike"] .bg-black,
+html[data-theme="nike"] .bg-\[\#08080a\],
+html[data-theme="nike"] .bg-\[\#0D0D0D\],
+html[data-theme="nike"] .bg-\[\#030303\],
+html[data-theme="nike"] .bg-\[\#050505\],
+html[data-theme="nike"] .bg-\[\#0a0a0a\] {
+  background-color: #FFFFFF !important;
+}
+html[data-theme="nike"] .bg-black\/20,
+html[data-theme="nike"] .bg-black\/30 {
+  background-color: #F7F7F7 !important;
+}
+html[data-theme="nike"] .bg-black\/40,
+html[data-theme="nike"] .bg-black\/50,
+html[data-theme="nike"] .bg-black\/60,
+html[data-theme="nike"] .bg-black\/70,
+html[data-theme="nike"] .bg-black\/80,
+html[data-theme="nike"] .bg-black\/90,
+html[data-theme="nike"] .bg-black\/95 {
+  background-color: rgba(17,18,20,0.65) !important;
+}
+
+/* Transparent white overlays → subtle dark tint on light bg */
+html[data-theme="nike"] .bg-white\/5   { background-color: rgba(17,18,20,0.03) !important; }
+html[data-theme="nike"] .bg-white\/10  { background-color: rgba(17,18,20,0.05) !important; }
+html[data-theme="nike"] .bg-white\/15  { background-color: rgba(17,18,20,0.07) !important; }
+html[data-theme="nike"] .bg-white\/20  { background-color: rgba(17,18,20,0.10) !important; }
+html[data-theme="nike"] .bg-white\/\[0\.03\] { background-color: rgba(17,18,20,0.03) !important; }
+html[data-theme="nike"] .bg-white\/\[0\.045\] { background-color: rgba(17,18,20,0.03) !important; }
+html[data-theme="nike"] .bg-white\/\[0\.06\] { background-color: rgba(17,18,20,0.05) !important; }
+
+/* Text — plain white and white-with-alpha both need to become dark on light */
+html[data-theme="nike"] .text-white         { color: #111214 !important; }
+html[data-theme="nike"] .text-white\/95     { color: #111214 !important; }
+html[data-theme="nike"] .text-white\/90     { color: #1F2937 !important; }
+html[data-theme="nike"] .text-white\/85     { color: #1F2937 !important; }
+html[data-theme="nike"] .text-white\/80     { color: #374151 !important; }
+html[data-theme="nike"] .text-white\/70     { color: #4B5563 !important; }
+html[data-theme="nike"] .text-white\/65     { color: #4B5563 !important; }
+html[data-theme="nike"] .text-white\/60     { color: #6B7280 !important; }
+html[data-theme="nike"] .text-white\/55     { color: #6B7280 !important; }
+html[data-theme="nike"] .text-white\/50     { color: #9CA3AF !important; }
+html[data-theme="nike"] .text-white\/45     { color: #9CA3AF !important; }
+html[data-theme="nike"] .text-white\/40     { color: #A1A1AA !important; }
+html[data-theme="nike"] .text-white\/30     { color: #C4C4CC !important; }
+html[data-theme="nike"] .text-white\/25     { color: #C4C4CC !important; }
+
+/* Borders */
+html[data-theme="nike"] .border-white\/5   { border-color: rgba(17,18,20,0.05) !important; }
+html[data-theme="nike"] .border-white\/10  { border-color: rgba(17,18,20,0.08) !important; }
+html[data-theme="nike"] .border-white\/14  { border-color: rgba(17,18,20,0.10) !important; }
+html[data-theme="nike"] .border-white\/15  { border-color: rgba(17,18,20,0.10) !important; }
+html[data-theme="nike"] .border-white\/20  { border-color: rgba(17,18,20,0.12) !important; }
+html[data-theme="nike"] .border-white\/22  { border-color: rgba(17,18,20,0.14) !important; }
+html[data-theme="nike"] .border-white\/25  { border-color: rgba(17,18,20,0.14) !important; }
+html[data-theme="nike"] .border-white\/30  { border-color: rgba(17,18,20,0.16) !important; }
+html[data-theme="nike"] .border-black\/10  { border-color: rgba(17,18,20,0.10) !important; }
+html[data-theme="nike"] .border-black\/20  { border-color: rgba(17,18,20,0.14) !important; }
+
+/* Placeholder text on inputs */
+html[data-theme="nike"] input::placeholder,
+html[data-theme="nike"] textarea::placeholder { color: #9CA3AF !important; }
+html[data-theme="nike"] input, html[data-theme="nike"] textarea, html[data-theme="nike"] select { color-scheme: light !important; }
+
+/* Native select stays dark by default (:root selector at top of file); rewrite for light */
+html[data-theme="nike"] select,
+html[data-theme="nike"] select option {
+  background-color: #FFFFFF !important;
+  color: #111214 !important;
+}
+html[data-theme="nike"] select option:checked {
+  background-color: rgba(122,16,40,0.12) !important;
+  color: #7A1028 !important;
+}
+
+/* Text selection */
+html[data-theme="nike"] ::selection { background: rgba(122,16,40,0.20); color: #7A1028; }
+
+/* Card gradient variants used on custom quote/order rows */
+html[data-theme="nike"] .bg-gradient-to-b.from-\[\#0D0D0D\],
+html[data-theme="nike"] .bg-gradient-to-b.to-\[\#0D0D0D\],
+html[data-theme="nike"] .bg-gradient-to-b.from-\[\#08080a\],
+html[data-theme="nike"] .bg-gradient-to-b.to-\[\#08080a\] {
+  background: #FFFFFF !important;
+}
+
+/* Section separators — subtle off-white */
+html[data-theme="nike"] .bg-\[\#0A0A0A\],
+html[data-theme="nike"] .bg-\[\#0b0b0b\],
+html[data-theme="nike"] .bg-\[\#101010\],
+html[data-theme="nike"] .bg-\[\#111111\],
+html[data-theme="nike"] .bg-\[\#0F0F0F\],
+html[data-theme="nike"] .bg-\[\#0A0507\],
+html[data-theme="nike"] .from-\[\#0F0F0F\],
+html[data-theme="nike"] .to-\[\#0F0F0F\],
+html[data-theme="nike"] .from-\[\#0A0507\],
+html[data-theme="nike"] .to-\[\#0A0507\],
+html[data-theme="nike"] .from-\[\#08080a\],
+html[data-theme="nike"] .to-\[\#08080a\],
+html[data-theme="nike"] .from-\[\#0D0D0D\],
+html[data-theme="nike"] .to-\[\#0D0D0D\] {
+  background-color: #F7F7F7 !important;
+  --tw-gradient-from: #FFFFFF !important;
+  --tw-gradient-to:   #F7F7F7 !important;
+}
+
+/* Additional per-hex gradient stops used in hero/CTA cards */
+html[data-theme="nike"] .bg-gradient-to-br.from-\[\#0F0F0F\],
+html[data-theme="nike"] .bg-gradient-to-b.from-\[\#0F0F0F\],
+html[data-theme="nike"] .bg-gradient-to-br.from-\[\#0A0507\],
+html[data-theme="nike"] .bg-gradient-to-b.from-\[\#0A0507\],
+html[data-theme="nike"] .bg-gradient-to-br.from-\[\#1a0710\],
+html[data-theme="nike"] .bg-gradient-to-br.via-\[\#0a0407\],
+html[data-theme="nike"] .bg-gradient-to-br.to-black {
+  background-image: linear-gradient(to bottom right, #FAFAFA, #F0F0F0) !important;
+}
+html[data-theme="nike"] .from-\[\#1a0710\]  { --tw-gradient-from: #FAFAFA !important; }
+html[data-theme="nike"] .via-\[\#0a0407\]   { --tw-gradient-via:  #F5F5F5 !important; }
+html[data-theme="nike"] .to-black           { --tw-gradient-to:   #F0F0F0 !important; }
+
+/* Ghosted overlay used in a few CTAs — keep readable */
+html[data-theme="nike"] .backdrop-blur-md,
+html[data-theme="nike"] .backdrop-blur-sm,
+html[data-theme="nike"] .backdrop-blur-lg,
+html[data-theme="nike"] .backdrop-blur {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Grid background — swap to a light dot grid */
+html[data-theme="nike"] .nz-grid-bg {
+  background-image:
+    linear-gradient(rgba(17,18,20,0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(17,18,20,0.045) 1px, transparent 1px);
+}
+
+/* nz-orange-text still uses maroon gradient — leave alone (looks great on light) */
+
+/* ============================================================
+   Site-builder rendered pages (.nz-themed) use inline styles heavily —
+   e.g. <h1 style="color:#ffffff">.  These need aggressive overrides
+   so the Nike Premium theme actually shows dark headings on white.
+   Attribute selectors + !important beat inline styles.
+   ============================================================ */
+html[data-theme="nike"] .nz-themed [style*="color:#ffffff"],
+html[data-theme="nike"] .nz-themed [style*="color: #ffffff"],
+html[data-theme="nike"] .nz-themed [style*="color:#FFFFFF"],
+html[data-theme="nike"] .nz-themed [style*="color: #FFFFFF"],
+html[data-theme="nike"] .nz-themed [style*="color:#fff;"],
+html[data-theme="nike"] .nz-themed [style*="color: #fff;"],
+html[data-theme="nike"] .nz-themed [style*="color:#FFF;"],
+html[data-theme="nike"] .nz-themed [style*="color: #FFF;"],
+html[data-theme="nike"] .nz-themed [style*="color:white"],
+html[data-theme="nike"] .nz-themed [style*="color: white"],
+html[data-theme="nike"] .nz-themed [style*="color:rgb(255,255,255)"],
+html[data-theme="nike"] .nz-themed [style*="color: rgb(255, 255, 255)"],
+html[data-theme="nike"] .nz-themed [style*="color:rgba(255,255,255"],
+html[data-theme="nike"] .nz-themed [style*="color: rgba(255, 255, 255"] {
+  color: #111214 !important;
+}
+
+/* Any darkish background inline style becomes near-white; e.g. sections that use bg-black or #08080a inline */
+html[data-theme="nike"] .nz-themed [style*="background:#000"],
+html[data-theme="nike"] .nz-themed [style*="background: #000"],
+html[data-theme="nike"] .nz-themed [style*="background-color:#000"],
+html[data-theme="nike"] .nz-themed [style*="background-color: #000"],
+html[data-theme="nike"] .nz-themed [style*="background:#0a"],
+html[data-theme="nike"] .nz-themed [style*="background:#08"],
+html[data-theme="nike"] .nz-themed [style*="background-color:#0a"],
+html[data-theme="nike"] .nz-themed [style*="background-color:#08"] {
+  background: #FFFFFF !important;
+  background-color: #FFFFFF !important;
+}
+
+/* Fallback for legacy pages that don't have text-white as a class but expect
+   a dark background — force body-contained plain <h1>–<h6>, <p>, <span>, <div>
+   text to darken if it would otherwise be white (inline style already handled).
+   This runs LAST so it doesn't override header text (header is scoped separately). */
+html[data-theme="nike"] main .nz-display,
+html[data-theme="nike"] section .nz-display,
+html[data-theme="nike"] main h1,
+html[data-theme="nike"] main h2,
+html[data-theme="nike"] main h3,
+html[data-theme="nike"] main h4,
+html[data-theme="nike"] main h5,
+html[data-theme="nike"] main h6 {
+  color: #111214;
+}
+html[data-theme="nike"] main p,
+html[data-theme="nike"] main li,
+html[data-theme="nike"] main dt,
+html[data-theme="nike"] main dd {
+  color: #4A4A4A;
+}
+
+/* Common hardcoded dark-theme text colors used in home-legacy.js
+   (#B7B7B7 for body copy, #F3F0ED "warm white", etc.) — remap them
+   to dark grays for readable light-mode contrast. */
+html[data-theme="nike"] .text-\[\#B7B7B7\]          { color: #4A4A4A !important; }
+html[data-theme="nike"] .text-\[\#F3F0ED\]          { color: #1F2937 !important; }
+html[data-theme="nike"] .text-\[\#c8c8cd\]          { color: #4A4A4A !important; }
+html[data-theme="nike"] .text-\[\#777777\]          { color: #6B7280 !important; }
+html[data-theme="nike"] .text-\[\#9CA3AF\]          { color: #6B7280 !important; }
+html[data-theme="nike"] .text-white\/45,
+html[data-theme="nike"] .text-white\/35,
+html[data-theme="nike"] .text-white\/60 {
+  color: #4A4A4A !important;
+}
+
