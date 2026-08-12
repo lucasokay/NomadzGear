@@ -128,7 +128,11 @@ function HeroTshirt({ mouse }) {
         } : { y: 0, x: 0, rotate: 0 }}
         transition={{ duration: floatSpeed, ease: 'easeInOut', repeat: floatOn ? Infinity : 0 }}
         className="relative w-full max-w-[720px] aspect-square motion-reduce:animate-none"
-        style={{ filter: 'drop-shadow(0 55px 90px rgba(122,16,40,0.65)) drop-shadow(0 25px 45px rgba(0,0,0,0.75))', transform: `scale(${scale}) rotate(${rotate}deg)` }}
+        // Filter is driven by a CSS variable so each theme can style the
+        // T-shirt's drop-shadow independently. Nike/white theme sets it to a
+        // subtle grey shadow so the shirt reads as "stuck onto the page"
+        // rather than "photo inside a maroon box".
+        style={{ filter: 'var(--nz-hero-tshirt-filter, drop-shadow(0 55px 90px rgba(122,16,40,0.65)) drop-shadow(0 25px 45px rgba(0,0,0,0.75)))', transform: `scale(${scale}) rotate(${rotate}deg)` }}
       >
         <motion.div
           animate={spinOn ? { rotate: spinDir ? [0, 360] : [0, -360] } : { scaleY: [1, 1.004, 1, 0.997, 1], skewX: [0, 0.15, 0, -0.15, 0] }}

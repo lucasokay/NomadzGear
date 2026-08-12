@@ -30,7 +30,7 @@ export default function RootLayout({ children }) {
         {/* Apply saved theme BEFORE hydration to prevent flash of default theme.
             Default is the new Nike Premium light theme.
             Existing users who explicitly picked purple keep purple.
-            A stored value of 'maroon' or 'dark' reverts to the legacy dark maroon look. */}
+            A stored value of 'default'/'maroon'/'dark' reverts to the legacy dark maroon look. */}
         <script dangerouslySetInnerHTML={{__html:`
           (function(){
             try {
@@ -38,8 +38,7 @@ export default function RootLayout({ children }) {
               if (!t) t = 'nike'
               if (t === 'purple' || t === 'nike') {
                 document.documentElement.setAttribute('data-theme', t)
-              } else if (t === 'maroon' || t === 'dark') {
-                // legacy dark theme — remove attribute so :root defaults apply
+              } else if (t === 'maroon' || t === 'dark' || t === 'default') {
                 document.documentElement.removeAttribute('data-theme')
               } else {
                 document.documentElement.setAttribute('data-theme', 'nike')

@@ -328,10 +328,51 @@ html[data-theme="nike"] .nz-ambient {
     #FFFFFF !important;
 }
 
-/* Kill the heavy hero particle haze — replace with a subtle grey drop-shadow only */
-html[data-theme="nike"] [data-nz-edit-id="hero.particles"] {
-  opacity: 0.15 !important;
-  mix-blend-mode: multiply;
+/* Hero T-shirt integration — remove the maroon glow drop-shadow so the shirt
+   reads as "stuck onto the page" per the reference. Soft grey shadow keeps it
+   grounded without a rectangular container feel. */
+html[data-theme="nike"] {
+  --nz-hero-tshirt-filter:
+    drop-shadow(0 30px 40px rgba(17,18,20,0.10))
+    drop-shadow(0 12px 20px rgba(17,18,20,0.06));
+}
+
+/* Kill the heavy maroon particle haze in the nike theme. Replace it with a
+   sparse pattern of small red dots + two subtle diagonal accent lines,
+   mirroring the reference screenshot. Pointer-events stay off. */
+html[data-theme="nike"] [data-nz-edit-id="hero.particles"] > *:not(.nz-nike-decor) {
+  display: none !important;
+}
+html[data-theme="nike"] [data-nz-edit-id="hero.particles"]::before,
+html[data-theme="nike"] [data-nz-edit-id="hero.particles"]::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+html[data-theme="nike"] [data-nz-edit-id="hero.particles"]::before {
+  /* Small red dot pattern around the shirt */
+  inset: 0;
+  background-image:
+    radial-gradient(circle 3px at 12% 20%, #A52443 100%, transparent 100%),
+    radial-gradient(circle 2px at 88% 18%, #A52443 100%, transparent 100%),
+    radial-gradient(circle 2.5px at 92% 65%, #A52443 100%, transparent 100%),
+    radial-gradient(circle 2px at 8% 78%, #A52443 100%, transparent 100%),
+    radial-gradient(circle 2px at 78% 88%, #A52443 100%, transparent 100%),
+    radial-gradient(circle 1.5px at 22% 60%, rgba(165,36,67,0.5) 100%, transparent 100%),
+    radial-gradient(circle 1.5px at 60% 12%, rgba(165,36,67,0.5) 100%, transparent 100%);
+  background-repeat: no-repeat;
+  opacity: 0.95;
+}
+html[data-theme="nike"] [data-nz-edit-id="hero.particles"]::after {
+  /* Two thin diagonal accent lines (top-left + bottom-right) */
+  inset: 0;
+  background-image:
+    linear-gradient(115deg, transparent 8%, #A52443 8%, #A52443 8.5%, transparent 8.5%, transparent 21%, #A52443 21%, #A52443 21.5%, transparent 21.5%),
+    linear-gradient(-65deg, transparent 8%, #A52443 8%, #A52443 8.5%, transparent 8.5%);
+  background-size: 100% 3px, 100% 3px;
+  background-position: 15% 22%, 85% 78%;
+  background-repeat: no-repeat;
+  opacity: 0.9;
 }
 
 /* Hero silvery text-gradient becomes near-black on light bg */
@@ -646,4 +687,123 @@ html[data-theme="nike"] .text-white\/35,
 html[data-theme="nike"] .text-white\/60 {
   color: #4A4A4A !important;
 }
+
+
+/* ============================================================
+   THEME-AWARE FORM CONTROLS
+   Anything a customer types (input, textarea, select) must ALWAYS
+   read as HIGH contrast against the current theme's background —
+   even when a component forgot to set explicit tailwind text colors.
+   This solves the "black customer text on dark maroon" bug.
+   ============================================================ */
+
+/* --- LEGACY MAROON (default = no data-theme attr) -------------
+   Dark background → light typed text and light placeholder. */
+html:not([data-theme]) input,
+html:not([data-theme]) textarea,
+html:not([data-theme]) select,
+html[data-theme="default"] input,
+html[data-theme="default"] textarea,
+html[data-theme="default"] select {
+  color: #F5EEF0 !important;
+  caret-color: #F5EEF0 !important;
+  -webkit-text-fill-color: #F5EEF0 !important;
+}
+html:not([data-theme]) input::placeholder,
+html:not([data-theme]) textarea::placeholder,
+html[data-theme="default"] input::placeholder,
+html[data-theme="default"] textarea::placeholder {
+  color: rgba(245,238,240,0.55) !important;
+  opacity: 1 !important;
+}
+/* Native option text (select dropdown) — some browsers ignore the parent's color */
+html:not([data-theme]) select option,
+html[data-theme="default"] select option {
+  background-color: #1A0508 !important;
+  color: #F5EEF0 !important;
+}
+
+/* Chrome/Safari autofill kills text colour — override */
+html:not([data-theme]) input:-webkit-autofill,
+html[data-theme="default"] input:-webkit-autofill {
+  -webkit-text-fill-color: #F5EEF0 !important;
+  -webkit-box-shadow: 0 0 0px 1000px rgba(122,16,40,0.15) inset !important;
+  caret-color: #F5EEF0 !important;
+}
+
+/* --- PURPLE THEME -------------------------------------------
+   Same idea — dark purple background → light typed text. */
+html[data-theme="purple"] input,
+html[data-theme="purple"] textarea,
+html[data-theme="purple"] select {
+  color: #F1EDFF !important;
+  caret-color: #F1EDFF !important;
+  -webkit-text-fill-color: #F1EDFF !important;
+}
+html[data-theme="purple"] input::placeholder,
+html[data-theme="purple"] textarea::placeholder {
+  color: rgba(241,237,255,0.55) !important;
+  opacity: 1 !important;
+}
+html[data-theme="purple"] select option {
+  background-color: #180933 !important;
+  color: #F1EDFF !important;
+}
+html[data-theme="purple"] input:-webkit-autofill {
+  -webkit-text-fill-color: #F1EDFF !important;
+  -webkit-box-shadow: 0 0 0px 1000px rgba(74,32,184,0.20) inset !important;
+  caret-color: #F1EDFF !important;
+}
+
+/* --- NIKE / WHITE THEME -------------------------------------
+   Light background → dark typed text. */
+html[data-theme="nike"] input,
+html[data-theme="nike"] textarea,
+html[data-theme="nike"] select {
+  color: #111214 !important;
+  caret-color: #111214 !important;
+  -webkit-text-fill-color: #111214 !important;
+  background-color: #FFFFFF !important;
+  border-color: rgba(17,18,20,0.14) !important;
+}
+html[data-theme="nike"] input::placeholder,
+html[data-theme="nike"] textarea::placeholder {
+  color: rgba(17,18,20,0.45) !important;
+  opacity: 1 !important;
+}
+html[data-theme="nike"] input:-webkit-autofill,
+html[data-theme="nike"] textarea:-webkit-autofill,
+html[data-theme="nike"] select:-webkit-autofill {
+  -webkit-text-fill-color: #111214 !important;
+  -webkit-box-shadow: 0 0 0px 1000px #FFFFFF inset !important;
+  caret-color: #111214 !important;
+}
+
+/* Header dark bar keeps its own light text — the header uses white/light
+   text intentionally and is not a customer-typed input surface. Search
+   inputs inside the header still work because header text-white overrides
+   further above already keep header text visible. */
+
+/* ============================================================
+   NIKE THEME — reference-image polish
+   ============================================================ */
+/* Benefits bar: white rounded card with soft shadow, no dark border. */
+html[data-theme="nike"] .bg-\[\#0D0D0D\]\/85.rounded-2xl,
+html[data-theme="nike"] .bg-\[\#0D0D0D\]\/85 {
+  background-color: #FFFFFF !important;
+  border-color: rgba(17,18,20,0.06) !important;
+  box-shadow:
+    0 1px 2px rgba(17,18,20,0.04),
+    0 8px 24px rgba(17,18,20,0.06) !important;
+}
+/* Benefits bar icon tile → soft red pill */
+html[data-theme="nike"] .bg-\[rgba\(122\,16\,40\,0\.10\)\] {
+  background-color: rgba(122,16,40,0.08) !important;
+  border-color: rgba(122,16,40,0.20) !important;
+}
+/* Benefits bar body/desc text must read clearly on white */
+html[data-theme="nike"] .text-\[\#B7B7B7\].leading-snug { color: #4A4A4A !important; }
+
+/* Ghost / outlined buttons — cleaner pill on light bg */
+html[data-theme="nike"] .nz-ghost-btn { box-shadow: 0 1px 2px rgba(17,18,20,0.04); }
 
