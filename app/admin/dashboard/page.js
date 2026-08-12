@@ -17,13 +17,27 @@ async function getStats() {
   ])
   await client.close()
 
-  const revPaid    = orders.filter(o=>o.status==='paid').reduce((s,o)=>s + (o.totals?.total||0), 0)
+  // Paid Revenue and the "orders paid" count must survive later fulfillment status
+  // changes (completed / shipped / delivered / in_production …). Match the exact
+  // logic used by /api/admin/stats: an order is "paid" when paymentStatus === 'paid'
+  // OR paidAt is set OR status === 'paid'; refunded / cancelled orders are
+  // excluded regardless of which of those three fields is set.
+  const isPaidOrder = (o) => (
+    (o.paymentStatus === 'paid' || o.paidAt || o.status === 'paid') &&
+    o.paymentStatus !== 'refunded' &&
+    o.status !== 'refunded' &&
+    o.status !== 'cancelled'
+  )
+  const paidOrders = orders.filter(isPaidOrder)
+  const revPaid    = paidOrders.reduce((s,o)=>s + (o.totals?.total||0), 0)
   const revPending = orders.filter(o=>o.status==='pending_payment' || o.status==='pending_verification').reduce((s,o)=>s + (o.totals?.total||0), 0)
   const countBy = (s) => orders.filter(o=>o.status===s).length
   const qCountBy = (s) => quotes.filter(q=>q.status===s).length
   return {
     totalOrders: orders.length,
-    paidCount: countBy('paid'),
+    // "orders paid" must use the same rule as revPaid (any paid order that
+    // has since been shipped / delivered / completed still counts).
+    paidCount: paidOrders.length,
     pendingPayment: countBy('pending_payment'),
     pendingVerification: countBy('pending_verification'),
     inProduction: countBy('in_production'),

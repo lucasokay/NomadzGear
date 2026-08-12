@@ -10,6 +10,7 @@ import TryOnModal from '@/components/nz/tryon-modal'
 import CustomMockupUpload from '@/components/nz/custom-mockup-upload'
 import { PRODUCTS, PRINT_SIZES, calcQuote, mergePricing } from '@/lib/pricing'
 import { useCart } from '@/lib/cart'
+import { getTotalDesignCount } from '@/lib/design-count'
 
 function useSearchProduct() {
   const [pid, setPid] = useState('tshirt')
@@ -158,7 +159,10 @@ export default function StudioPage() {
 
   // Auto-sync `locations` with the total number of design layers the customer has added.
   // First design is included in the base price; every additional design adds +$3 (handled by calcQuote).
-  const totalDesignCount = frontLayers.length + backLayers.length
+  // Derived via lib/design-count.js on purpose. A stale build-time sed patch in the
+  // deployment image used to delete an inline count expression from this spot and then
+  // failed to re-insert it, which broke static generation of /studio. See that module.
+  const totalDesignCount = getTotalDesignCount(frontLayers, backLayers)
   useEffect(() => {
     const target = Math.max(1, totalDesignCount || 1)
     if (target !== locations) setLocations(target)

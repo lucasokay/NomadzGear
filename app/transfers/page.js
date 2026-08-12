@@ -255,7 +255,9 @@ function GangSheetBuilder() {
           id: crypto.randomUUID(),
           url: up.url, publicId: up.publicId, previewDataUrl, filename: f.name, natW: nat.w, natH: nat.h,
           x: sheetW / 2, y: sheetH / 2, wIn, hIn, rotation: 0,
-          aspectLocked: true,
+          // Default to FREE so width and height can be entered independently (e.g. 22x60).
+          // Customers can flip the lock back on from the right-side panel whenever they want.
+          aspectLocked: false,
         }])
       } catch (e) { setErr(e.message) }
       finally { setUploading(false) }
@@ -416,17 +418,28 @@ function GangSheetBuilder() {
             <button disabled={!activeId} onClick={removeActive} className="text-red-400/80 hover:text-red-400 px-3 py-1.5 rounded-full text-xs disabled:opacity-40">Delete</button>
           </div>
         </div>
-        {/* Scale the sheet visually to fit the container while preserving aspect */}
-        <div className="rounded-xl overflow-auto bg-[#050505] border border-white/5 flex items-center justify-center" style={{ maxHeight: 640 }}>
+        {/* Visually fit the sheet into the available viewport regardless of size.
+            The SVG viewBox stays in real inch × IN_TO_PX coordinates so drag, resize,
+            physical dimensions and export coordinates are untouched — only the on-
+            screen width/height attributes change. */}
+        <div className="rounded-xl overflow-hidden bg-[#050505] border border-white/5 flex items-center justify-center" style={{ maxHeight: 640, minHeight: 320 }}>
           <div style={{ padding: 16 }}>
-            <svg
-              ref={svgRef}
-              viewBox={`0 0 ${sheetW} ${sheetH}`}
-              width={Math.min(520, 40 * sheet.dims[0])}
-              height={Math.min(520 * (sheet.dims[1]/sheet.dims[0]), 40 * sheet.dims[1])}
-              style={{ background: '#f4f4f6', touchAction: 'none' }}
-              onClick={() => setActiveId(null)}
-            >
+            {(() => {
+              const MAX_VIEW_W = 540 // px available in the middle column at desktop widths
+              const MAX_VIEW_H = 600 // px — leaves room for the 16px padding above/below
+              const fitPxPerIn = Math.min(MAX_VIEW_W / sheet.dims[0], MAX_VIEW_H / sheet.dims[1])
+              const displayW = sheet.dims[0] * fitPxPerIn
+              const displayH = sheet.dims[1] * fitPxPerIn
+              return (
+                <svg
+                  ref={svgRef}
+                  viewBox={`0 0 ${sheetW} ${sheetH}`}
+                  width={displayW}
+                  height={displayH}
+                  preserveAspectRatio="xMidYMid meet"
+                  style={{ background: '#f4f4f6', touchAction: 'none' }}
+                  onClick={() => setActiveId(null)}
+                >
               {/* Safe printable area */}
               <rect x={safeMargin} y={safeMargin} width={sheetW - safeMargin*2} height={sheetH - safeMargin*2} fill="none" stroke="rgba(122,16,40,0.65)" strokeWidth="1" strokeDasharray="8 6"/>
               {/* Ruler labels every 6 inches */}
@@ -456,7 +469,9 @@ function GangSheetBuilder() {
                   </g>
                 )
               })}
-            </svg>
+                </svg>
+              )
+            })()}
           </div>
         </div>
         {anyOutOfBounds && (
