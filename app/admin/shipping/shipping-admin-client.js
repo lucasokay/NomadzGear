@@ -458,7 +458,10 @@ function ManualLabelPanel({ settings, profiles, setFlash }) {
               <div><span className="text-white/50">Purchased:</span> <span className="text-white">{new Date(result.createdAt).toLocaleString()}</span></div>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
-              <a href={result.labelUrl} target="_blank" rel="noopener noreferrer" className="nz-primary-btn rounded-lg px-4 py-2 text-xs inline-flex items-center gap-1.5"><Printer className="w-3.5 h-3.5"/>Open / Print Label</a>
+              <a href={result.thermalLabelUrl || result.labelUrl} target="_blank" rel="noopener noreferrer" className="nz-primary-btn rounded-lg px-4 py-2 text-xs inline-flex items-center gap-1.5"><Printer className="w-3.5 h-3.5"/>Open / Print Label (4×6)</a>
+              {result.originalLabelUrl && result.thermalLabelUrl && (
+                <a href={result.originalLabelUrl} target="_blank" rel="noopener noreferrer" className="nz-ghost-btn rounded-lg px-4 py-2 text-xs inline-flex items-center gap-1.5" title="Original Shippo label (unmodified)">Original Shippo PDF</a>
+              )}
               {result.trackingUrl && (
                 <a href={result.trackingUrl} target="_blank" rel="noopener noreferrer" className="nz-ghost-btn rounded-lg px-4 py-2 text-xs inline-flex items-center gap-1.5"><ExternalLink className="w-3.5 h-3.5"/>Track</a>
               )}
@@ -597,7 +600,11 @@ function ManualLabelPanel({ settings, profiles, setFlash }) {
                       {row.trackingUrl ? <a href={row.trackingUrl} target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:underline">{row.trackingCode || '—'}</a> : (row.trackingCode || '—')}
                     </td>
                     <td className="px-2 py-2">
-                      {row.labelUrl ? <a href={row.labelUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#A52443] hover:underline"><ExternalLink className="w-3 h-3"/>Open</a> : '—'}
+                      {row.thermalLabelUrl
+                        ? <a href={row.thermalLabelUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#A52443] hover:underline"><ExternalLink className="w-3 h-3"/>Open 4×6</a>
+                        : row.labelUrl
+                          ? <a href={row.labelUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#A52443] hover:underline"><ExternalLink className="w-3 h-3"/>Open</a>
+                          : '—'}
                     </td>
                   </tr>
                 ))}

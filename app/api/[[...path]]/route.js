@@ -8,6 +8,7 @@ import { priceTransfer, priceGangSheet, priceTransferWithConfig, priceGangSheetW
 import { SHOP_SIZES, SHOP_STATUS, slugify as shopSlugify, generateShopSku, validateShopProduct, defaultShopProduct, toPublicShopProduct, computeShopItemForCheckout } from '@/lib/shop-utils'
 import { ensureProfilesSeed, normalizeCart, buildParcels, orderFingerprint, applyShippingRules, getShippingSettings, DEFAULT_PROFILE_SEED, normalizeAddress } from '@/lib/shippo-cart'
 import { shippoStatus, shippoConfigured, shippoMode, shippoValidateAddress, shippoCreateShipment, shippoBuyLabel, shippoVoidLabel, shippoTrack, verifyShippoWebhook, normalizeCarrier } from '@/lib/shippo'
+import { normalizeShippoLabelToThermal, inspectThermalPdf } from '@/lib/label-normalize'
 import { resolveProductTaxCode, resolveProductTaxable, shippingTaxCode, toStripeAddress, isAddressReadyForTax, calculateStripeTax, listTaxRegistrations, serializeTaxSnapshot } from '@/lib/tax'
 import { signToken, verifyToken, ADMIN_COOKIE } from '@/lib/auth'
 import { signCustomerToken, verifyCustomerToken, CUSTOMER_COOKIE } from '@/lib/customer-auth'
@@ -5689,6 +5690,25 @@ Rules:
 
       const massUnit = (b.parcel?.massUnit || 'oz').toLowerCase() === 'lb' ? 'lb' : 'oz'
       const now = new Date().toISOString()
+
+      // Auto-normalize to a 4"×6" (288×432pt) thermal PDF so the admin can
+      // just click Print with no rotation / paper-size fiddling.  We keep
+      // the original Shippo URL as `originalLabelUrl` and store the
+      // normalized bytes as base64 for the internal streaming endpoint.
+      let thermalBase64 = null
+      let thermalMeta = null
+      let thermalError = null
+      try {
+        const thermalBytes = await normalizeShippoLabelToThermal(txn.label_url)
+        thermalMeta = await inspectThermalPdf(thermalBytes)
+        thermalBase64 = Buffer.from(thermalBytes).toString('base64')
+      } catch (e) {
+        // If normalisation fails we still keep the raw Shippo URL so the
+        // customer never loses their paid postage — the UI falls back
+        // gracefully to the original label.
+        thermalError = String(e?.message || 'normalisation failed').slice(0, 240)
+      }
+
       const doc = {
         id: uuidv4(),
         type: 'manual',
@@ -5715,15 +5735,66 @@ Rules:
         currency:    txn.currency || 'USD',
         trackingCode: txn.tracking_number || '',
         trackingUrl:  txn.tracking_url_provider || '',
-        labelUrl:     txn.label_url,
+        // Original untouched Shippo label + auto-generated 4x6 thermal version.
+        originalLabelUrl: txn.label_url,
+        labelUrl:         txn.label_url,           // legacy field — kept for backwards compat
         labelFormat,
+        thermal: thermalMeta ? {
+          available: !!thermalBase64,
+          pageCount: thermalMeta.pageCount,
+          widthPt:  thermalMeta.width,
+          heightPt: thermalMeta.height,
+          error: thermalError || null,
+        } : { available: false, error: thermalError || 'unknown' },
+        thermalPdfBase64: thermalBase64,           // internal — never returned by list endpoint
         status: 'label_created',
         createdBy: adminUser.username || adminUser.email || 'admin',
         createdAt: now,
         updatedAt: now,
       }
       await db.collection('manual_shipments').insertOne(doc)
-      return handleCORS(NextResponse.json({ ok: true, shipment: doc }))
+      // Response strips the raw base64 so we don't push megabytes to the browser
+      // just to render the success card.
+      const { thermalPdfBase64: _stripped, ...safe } = doc
+      safe.thermalLabelUrl = thermalBase64 ? `/api/admin/shipping/manual/label/${doc.id}` : null
+      return handleCORS(NextResponse.json({ ok: true, shipment: safe }))
+    }
+
+    // 4) Admin stream the normalized 4x6 thermal PDF for a manual shipment.
+    //    Returns the original Shippo label if normalisation was not stored.
+    const manualLabelMatch = route.match(/^\/admin\/shipping\/manual\/label\/([\w-]+)$/)
+    if (manualLabelMatch && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const doc = await db.collection('manual_shipments').findOne({ id: manualLabelMatch[1] })
+      if (!doc) return handleCORS(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      if (doc.thermalPdfBase64) {
+        const bytes = Buffer.from(doc.thermalPdfBase64, 'base64')
+        return new NextResponse(bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Length': String(bytes.length),
+            'Content-Disposition': `inline; filename="nomadz-label-${doc.trackingCode || doc.id}.pdf"`,
+            'Cache-Control': 'private, max-age=0, must-revalidate',
+          },
+        })
+      }
+      // No pre-stored thermal PDF (older records or normalisation failed).
+      // Try to normalise on the fly; fall back to the raw Shippo URL redirect.
+      const src = doc.originalLabelUrl || doc.labelUrl
+      if (!src) return handleCORS(NextResponse.json({ error: 'No label available' }, { status: 404 }))
+      try {
+        const bytes = await normalizeShippoLabelToThermal(src)
+        return new NextResponse(Buffer.from(bytes), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `inline; filename="nomadz-label-${doc.trackingCode || doc.id}.pdf"`,
+          },
+        })
+      } catch {
+        return NextResponse.redirect(src, 302)
+      }
     }
 
     // 3) Admin manual shipment history — newest first (default page: 20).
@@ -5735,7 +5806,13 @@ Rules:
         .sort({ createdAt: -1 })
         .limit(limit)
         .toArray()
-      return handleCORS(NextResponse.json({ ok: true, shipments: rows.map(r => ({ ...r, _id: undefined })) }))
+      // Strip the base64 blob so this endpoint stays small.  Expose a
+      // stable URL admins can hit to download the thermal PDF instead.
+      return handleCORS(NextResponse.json({ ok: true, shipments: rows.map(r => {
+        const { _id, thermalPdfBase64, ...safe } = r
+        safe.thermalLabelUrl = thermalPdfBase64 ? `/api/admin/shipping/manual/label/${r.id}` : null
+        return safe
+      }) }))
     }
 
 

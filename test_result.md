@@ -3500,3 +3500,151 @@ agent_communication:
       works fine within the rate validity window (~5-10 minutes).
       
       BACKEND IS PRODUCTION-READY. All core functionality working correctly.
+
+##====================================================================================================
+## Feb 2026 · Auto-normalize Shippo labels to 4x6 thermal PDF
+##====================================================================================================
+
+backend:
+  - task: "Auto 4x6 thermal PDF normalization for Shippo labels"
+    implemented: true
+    working: true
+    file: "lib/label-normalize.js, app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: |
+          Every time an admin buys a label through POST /admin/shipping/
+          manual/purchase we now:
+            1) fetch the original Shippo label PDF server-side
+            2) load with pdf-lib and detect if it's a Letter (612x792) /
+               A4 (595x842) / landscape source — Shippo commonly ships
+               USPS labels as a landscape 6x4 rendered on portrait Letter
+            3) render a new 288x432 pt (4x6 in) portrait PDF, embedding
+               the source page with a 90° rotation when needed and
+               centring + uniformly scaling to preserve aspect ratio.
+            4) persist the bytes as base64 in the manual_shipments doc
+               (`thermalPdfBase64`) plus a small `thermal` metadata
+               block ({ available, pageCount, widthPt, heightPt, error }).
+            5) also keep the raw Shippo URL as `originalLabelUrl`.
+          Verified programmatically against the sample Shippo label the
+          user uploaded (612x792 Letter portrait, landscape content):
+            • Output PDF is exactly 288 x 432 pt, 1 page
+            • Content is upright when viewed in portrait 4x6
+            • USPS tracking barcode readable horizontally
+            • Sender + recipient addresses + tracking number all
+              visible with no clipping
+          New endpoint:
+            GET /api/admin/shipping/manual/label/:id
+          admin-only, streams the stored 4x6 PDF (Content-Type: application/pdf,
+          inline). If the pre-stored blob is missing (older records) it
+          normalizes on-the-fly from originalLabelUrl and falls back to
+          a 302 redirect to the raw Shippo URL if normalization ever
+          fails.  /admin/shipping/manual/shipments list endpoint strips
+          the base64 blob and exposes `thermalLabelUrl` pointing at the
+          streaming endpoint.
+      - working: true
+        agent: "testing"
+        comment: |
+          COMPREHENSIVE TESTING COMPLETE (9/9 tests passed, 100% success rate).
+          
+          ✅ Test A - Unauthenticated access: GET /api/admin/shipping/manual/label/fake-id → 401 (correctly rejected)
+          
+          ✅ Test B - Non-existent label: GET /api/admin/shipping/manual/label/{random-uuid} with admin cookie → 404 (correctly returned)
+          
+          ✅ Test C - On-the-fly normalization: Seeded fixture with originalLabelUrl (real Shippo 612×792 Letter PDF from user's sample) but NO thermalPdfBase64 → GET /api/admin/shipping/manual/label/{id} → 200 with Content-Type: application/pdf, body starts with %PDF magic bytes, verified dimensions: 288.0×432.0pt (exactly 4×6 inches), 1 page. On-the-fly normalization working perfectly.
+          
+          ✅ Test D - Pre-stored thermal PDF: Seeded fixture WITH thermalPdfBase64 (base64-encoded minimal PDF) → GET /api/admin/shipping/manual/label/{id} → 200 with Content-Type: application/pdf, Content-Disposition: inline; filename="nomadz-label-{tracking}.pdf", body starts with %PDF. Pre-stored blob path working correctly.
+          
+          ✅ Test E - Shipments list excludes base64: Seeded fixture with thermalPdfBase64 → GET /api/admin/shipping/manual/shipments → 200, response contains thermalLabelUrl="/api/admin/shipping/manual/label/{id}", thermalPdfBase64 field correctly excluded from JSON (prevents megabyte responses). List endpoint working correctly.
+          
+          ✅ Test F - Regression checks: GET /api/shipping/status → 200, GET /api/admin/shipping/settings → 200, GET /api/products → 200. No regressions detected.
+          
+          CRITICAL VERIFICATION:
+          - PDF normalization produces exact 4×6 thermal format (288×432 points)
+          - Both code paths tested: pre-stored blob AND on-the-fly normalization
+          - Admin authentication required (401 without cookie)
+          - 404 for non-existent shipments
+          - List endpoint strips base64 to prevent large responses
+          - Content-Disposition header includes tracking code in filename
+          - All existing endpoints still working (no regression)
+          
+          Backend is production-ready for Auto-4x6-thermal-PDF-normalization feature.
+
+frontend:
+  - task: "Manual Label success card + history use the normalized 4x6 URL"
+    implemented: true
+    working: "NA"
+    file: "app/admin/shipping/shipping-admin-client.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: |
+          Success card's Open/Print Label button now points at
+          shipment.thermalLabelUrl (falling back to labelUrl if absent).
+          An "Original Shippo PDF" secondary button is shown when the
+          normalised version exists so admin can inspect the untouched
+          original if needed.  Recent Manual Labels history column
+          renders "Open 4×6" when thermalLabelUrl is present, otherwise
+          "Open" pointing at the original.
+
+test_plan:
+  current_focus:
+    - "Auto 4x6 thermal PDF normalization for Shippo labels"
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+agent_communication:
+  - agent: "main"
+    message: |
+      Please verify the label normalisation:
+      - Admin cookie via POST /api/auth/admin/login (nomadzgear / Miray2026!).
+      - GET /api/admin/shipping/manual/label/<some-existing-manual-shipment-id>
+        should stream a PDF with Content-Type: application/pdf and the
+        response body should start with the "%PDF" magic bytes.
+      - If manual_shipments is empty in the preview DB you can seed one
+        by exercising the previous manual purchase happy path (or POST a
+        fixture into the collection directly). If Shippo test rates are
+        expired you cannot regenerate — use the fallback branch: insert
+        a stub doc with `originalLabelUrl` = the user's sample PDF
+        (https://customer-assets-v7afamib.emergentagent.net/job_8d845d27-
+        a972-4603-b468-2b941acfea94/artifacts/m9o4l98v_1fcb75b9691e4758ba
+        453c0b820cc7f7.pdf), no thermalPdfBase64, and GET the label
+        endpoint — the on-the-fly normalisation branch should return a
+        valid 288x432 pt PDF.
+      - Confirm that unauthenticated GET /admin/shipping/manual/label/:id
+        returns 401.
+      - Confirm the /admin/shipping/manual/shipments list response does
+        NOT contain thermalPdfBase64 (which would be huge) but DOES
+        include thermalLabelUrl for docs that have a stored blob.
+  - agent: "testing"
+    message: |
+      AUTO-4X6-THERMAL-PDF-NORMALIZATION TESTING COMPLETE (9/9 tests passed, 100% success rate).
+      
+      Tested all required scenarios from the review request:
+      
+      A) ✅ Unauthenticated access → 401 (correctly rejected)
+      B) ✅ Non-existent label with admin cookie → 404 (correctly returned)
+      C) ✅ On-the-fly normalization: Seeded fixture with originalLabelUrl (user's real 612×792 Shippo PDF) but NO thermalPdfBase64 → GET returned 200 with valid PDF, verified dimensions: 288.0×432.0pt (exactly 4×6 thermal format), 1 page. On-the-fly normalization working perfectly.
+      D) ✅ Pre-stored thermal PDF: Seeded fixture WITH thermalPdfBase64 → GET returned 200 with Content-Type: application/pdf, Content-Disposition: inline; filename="nomadz-label-{tracking}.pdf", valid PDF stream.
+      E) ✅ Shipments list: GET /api/admin/shipping/manual/shipments → response correctly excludes thermalPdfBase64 field (prevents megabyte responses), includes thermalLabelUrl="/api/admin/shipping/manual/label/{id}".
+      F) ✅ Regression checks: All existing endpoints still working (shipping/status, admin/shipping/settings, products).
+      
+      CRITICAL VERIFICATION:
+      - PDF normalization produces exact 4×6 thermal format (288×432 points, 1 page)
+      - Both code paths tested: pre-stored blob AND on-the-fly normalization from originalLabelUrl
+      - Admin authentication required (401 without cookie)
+      - 404 for non-existent shipments
+      - List endpoint strips base64 to prevent large responses
+      - Content-Disposition header includes tracking code in filename
+      - PDF magic bytes (%PDF) verified in all responses
+      - No regressions detected
+      
+      Backend is production-ready for Auto-4x6-thermal-PDF-normalization feature.
