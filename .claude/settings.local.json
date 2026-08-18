@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git -C /app log --all --oneline --name-only)",
+      "Bash(cd /root/.emergent/tool_outputs; grep -rl \"FIX: Patch studio\" . 2>/dev/null | head; echo \"=== sed patch hits ===\"; grep -rl \"sed -i.*totalDesignCount\" . 2>/dev/null | head)",
+      "Read(//root/.emergent/tool_outputs/**)",
+      "Bash(which emergent *)",
+      "Read(//root/.emergent/**)"
+    ]
+  }
+}

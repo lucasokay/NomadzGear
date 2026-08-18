@@ -5577,6 +5577,169 @@ Rules:
       return handleCORS(NextResponse.json({ ok: true }))
     }
 
+    // ============================================================
+    // Admin: Manual Shipping Label workflow (in-person / social sales)
+    // These endpoints are ADMIN-ONLY and never applied to storefront
+    // customer checkouts.  They intentionally do NOT apply the storefront
+    // shipping markup — admin sees the raw Shippo postage.
+    // ============================================================
+
+    // 1) Admin manual rates — no cart, just recipient + parcel.
+    if (route === '/admin/shipping/manual/rates' && method === 'POST') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const b = await request.json().catch(() => ({}))
+      const dest = normalizeAddress({
+        name: b.recipient?.name, company: b.recipient?.company,
+        street1: b.recipient?.street1, street2: b.recipient?.street2,
+        city: b.recipient?.city, state: b.recipient?.state, zip: b.recipient?.zip,
+        country: b.recipient?.country || 'US',
+        phone: b.recipient?.phone, email: b.recipient?.email,
+      })
+      if (!dest) return handleCORS(NextResponse.json({ error: 'Recipient address is incomplete. Name, street, city, state and ZIP are required.' }, { status: 400 }))
+
+      const settings = await getShippingSettings(db)
+      const senderReady = !!(settings.sender && settings.sender.street1 && settings.sender.city && settings.sender.state && settings.sender.zip)
+      if (!senderReady) return handleCORS(NextResponse.json({ error: 'Sender address is not configured. Complete Shipping Settings first.' }, { status: 503 }))
+      if (!shippoConfigured()) return handleCORS(NextResponse.json({ error: 'Shipping provider (Shippo) is not configured.' }, { status: 503 }))
+
+      // Validate parcel — weight is REQUIRED, dimensions default to settings defaults if missing.
+      const massUnit = (b.parcel?.massUnit || 'oz').toLowerCase() === 'lb' ? 'lb' : 'oz'
+      const distanceUnit = 'in'
+      const weight = Number(b.parcel?.weight) || 0
+      const length = Number(b.parcel?.length) || Number(settings.defaults?.length) || 10
+      const width  = Number(b.parcel?.width)  || Number(settings.defaults?.width)  || 8
+      const height = Number(b.parcel?.height) || Number(settings.defaults?.height) || 2
+      if (!(weight > 0)) return handleCORS(NextResponse.json({ error: 'Package weight must be greater than 0.' }, { status: 400 }))
+      if (!(length > 0 && width > 0 && height > 0)) return handleCORS(NextResponse.json({ error: 'Package length, width and height must be greater than 0.' }, { status: 400 }))
+
+      try {
+        const shipment = await shippoCreateShipment({
+          addressFrom: {
+            name: settings.sender.name, company: settings.sender.company || '',
+            street1: settings.sender.street1, street2: settings.sender.street2 || '',
+            city: settings.sender.city, state: settings.sender.state, zip: settings.sender.zip,
+            country: settings.sender.country || 'US', phone: settings.sender.phone || '',
+            email: settings.sender.email || '',
+          },
+          addressTo: {
+            name: dest.name, company: b.recipient?.company || '',
+            street1: dest.street1, street2: dest.street2 || '',
+            city: dest.city, state: dest.state, zip: dest.zip,
+            country: dest.country || 'US', phone: dest.phone || '', email: dest.email || '',
+          },
+          parcels: [{ length, width, height, weight, distance_unit: distanceUnit, mass_unit: massUnit }],
+        })
+        const shipmentId = shipment.object_id
+        const enabledCarriers = (settings.enabledCarriers && settings.enabledCarriers.length)
+          ? settings.enabledCarriers : ['USPS', 'UPS', 'FedEx', 'DHL']
+        const rates = (Array.isArray(shipment.rates) ? shipment.rates : [])
+          .map(r => ({
+            rateId: r.object_id,
+            shipmentId,
+            carrier: normalizeCarrier(r),
+            service: r.servicelevel?.name || r.servicelevel?.token || 'Service',
+            amount: Number(r.amount) || 0,
+            currency: r.currency || 'USD',
+            estimatedDays: r.estimated_days ?? null,
+            durationTerms: r.duration_terms || null,
+          }))
+          .filter(r => enabledCarriers.includes(r.carrier))
+          .sort((a, b) => a.amount - b.amount)
+        if (rates.length === 0) {
+          const messages = (shipment.messages || []).map(m => m.text || m.code).filter(Boolean).join('; ')
+          return handleCORS(NextResponse.json({ error: 'No live rates available for this destination.', detail: messages || 'Carriers returned no rates.' }, { status: 502 }))
+        }
+        return handleCORS(NextResponse.json({ ok: true, shipmentId, rates }))
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: 'Could not fetch shipping rates.', detail: String(e?.message || '').slice(0, 300) }, { status: 502 }))
+      }
+    }
+
+    // 2) Admin manual purchase — buys the selected Shippo rate and stores the label in manual_shipments.
+    if (route === '/admin/shipping/manual/purchase' && method === 'POST') {
+      const adminUser = getAdminUser()
+      if (!adminUser) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const b = await request.json().catch(() => ({}))
+      const rateId = String(b.rateId || '').trim()
+      if (!rateId) return handleCORS(NextResponse.json({ error: 'Missing rate id.' }, { status: 400 }))
+      // Recipient is required so we can display history + tracking.
+      const dest = normalizeAddress({
+        name: b.recipient?.name, company: b.recipient?.company,
+        street1: b.recipient?.street1, street2: b.recipient?.street2,
+        city: b.recipient?.city, state: b.recipient?.state, zip: b.recipient?.zip,
+        country: b.recipient?.country || 'US',
+        phone: b.recipient?.phone, email: b.recipient?.email,
+      })
+      if (!dest) return handleCORS(NextResponse.json({ error: 'Recipient address is incomplete.' }, { status: 400 }))
+
+      if (!shippoConfigured()) return handleCORS(NextResponse.json({ error: 'Shipping provider (Shippo) is not configured.' }, { status: 503 }))
+      const settings = await getShippingSettings(db)
+      const labelFormat = (settings.labelFormat || 'PDF').toUpperCase()
+
+      let txn = null
+      try {
+        txn = await shippoBuyLabel(rateId, { labelFileType: labelFormat })
+      } catch (e) {
+        return handleCORS(NextResponse.json({ error: 'Failed to purchase label.', detail: String(e?.message || '').slice(0, 300) }, { status: 502 }))
+      }
+      if (!txn || String(txn.status).toUpperCase() !== 'SUCCESS' || !txn.label_url) {
+        const messages = (txn?.messages || []).map(m => m.text || m.code).filter(Boolean).join('; ')
+        return handleCORS(NextResponse.json({ error: 'Shippo did not return a label.', detail: messages || 'Try again in a moment.' }, { status: 502 }))
+      }
+
+      const massUnit = (b.parcel?.massUnit || 'oz').toLowerCase() === 'lb' ? 'lb' : 'oz'
+      const now = new Date().toISOString()
+      const doc = {
+        id: uuidv4(),
+        type: 'manual',
+        recipient: {
+          name: dest.name, company: b.recipient?.company || '',
+          street1: dest.street1, street2: dest.street2 || '',
+          city: dest.city, state: dest.state, zip: dest.zip, country: dest.country || 'US',
+          phone: dest.phone || '', email: dest.email || '',
+        },
+        parcel: {
+          weight: Number(b.parcel?.weight) || 0,
+          massUnit,
+          length: Number(b.parcel?.length) || 0,
+          width:  Number(b.parcel?.width)  || 0,
+          height: Number(b.parcel?.height) || 0,
+          distanceUnit: 'in',
+        },
+        shippoShipmentId:    b.shipmentId || txn.shipment || null,
+        shippoRateId:        rateId,
+        shippoTransactionId: txn.object_id || null,
+        carrier:  b.carrier || '',
+        service:  b.service || '',
+        postageCost: Number(txn.rate || b.amount || 0) || 0,
+        currency:    txn.currency || 'USD',
+        trackingCode: txn.tracking_number || '',
+        trackingUrl:  txn.tracking_url_provider || '',
+        labelUrl:     txn.label_url,
+        labelFormat,
+        status: 'label_created',
+        createdBy: adminUser.username || adminUser.email || 'admin',
+        createdAt: now,
+        updatedAt: now,
+      }
+      await db.collection('manual_shipments').insertOne(doc)
+      return handleCORS(NextResponse.json({ ok: true, shipment: doc }))
+    }
+
+    // 3) Admin manual shipment history — newest first (default page: 20).
+    if (route === '/admin/shipping/manual/shipments' && method === 'GET') {
+      if (!getAdminUser()) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const limit = Math.min(100, Number(new URL(request.url).searchParams.get('limit')) || 20)
+      const rows = await db.collection('manual_shipments')
+        .find({})
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .toArray()
+      return handleCORS(NextResponse.json({ ok: true, shipments: rows.map(r => ({ ...r, _id: undefined })) }))
+    }
+
+
+
     // ---- Public: Address Verification (Shippo) ----
     if (route === '/shipping/verify-address' && method === 'POST') {
       const b = await request.json().catch(() => ({}))

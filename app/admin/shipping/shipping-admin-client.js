@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { Loader2, Save, Package, Truck, Plus, Trash2, AlertTriangle, Check, X, Info, KeyRound, Settings2, Link as LinkIcon } from 'lucide-react'
+import { Loader2, Save, Package, Truck, Plus, Trash2, AlertTriangle, Check, X, Info, KeyRound, Settings2, Link as LinkIcon, Send, ShieldCheck, ExternalLink, Copy, Printer } from 'lucide-react'
 
 const inputCls = 'w-full bg-black/50 border border-white/15 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[#A52443] transition'
 
@@ -75,9 +75,10 @@ export default function ShippingAdminClient() {
       )}
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-white/5">
+      <div className="flex items-center gap-1 border-b border-white/5 flex-wrap">
         <button onClick={() => setTab('settings')} className={`px-4 py-2.5 text-xs inline-flex items-center gap-1.5 border-b-2 -mb-px transition ${tab === 'settings' ? 'border-[#A52443] text-white' : 'border-transparent text-white/50 hover:text-white'}`}><Settings2 className="w-3.5 h-3.5"/> Settings</button>
         <button onClick={() => setTab('profiles')} className={`px-4 py-2.5 text-xs inline-flex items-center gap-1.5 border-b-2 -mb-px transition ${tab === 'profiles' ? 'border-[#A52443] text-white' : 'border-transparent text-white/50 hover:text-white'}`}><Package className="w-3.5 h-3.5"/> Shipping Profiles</button>
+        <button onClick={() => setTab('manual')} className={`px-4 py-2.5 text-xs inline-flex items-center gap-1.5 border-b-2 -mb-px transition ${tab === 'manual' ? 'border-[#A52443] text-white' : 'border-transparent text-white/50 hover:text-white'}`}><Truck className="w-3.5 h-3.5"/> Manual Label</button>
       </div>
 
       {flash && <div className={`rounded-lg border px-4 py-2.5 text-sm ${flash.ok ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>{flash.msg}</div>}
@@ -185,6 +186,8 @@ export default function ShippingAdminClient() {
       )}
 
       {tab === 'profiles' && <ProfilesPanel profiles={profiles} reload={load} setFlash={setFlash}/>}
+
+      {tab === 'manual' && <ManualLabelPanel settings={settings} profiles={profiles} setFlash={setFlash}/>}
     </div>
   )
 }
@@ -291,6 +294,322 @@ function ProfilesPanel({ profiles, reload, setFlash }) {
     </div>
   )
 }
+
+// ============================================================
+// Manual Shipping Label workflow — for shipments that did NOT come from
+// a website order (in-person / social sales / replacements / giveaways).
+// Uses the admin-only /api/admin/shipping/manual/* endpoints which reuse
+// the existing Shippo helpers but never apply storefront markup.
+// ============================================================
+function ManualLabelPanel({ settings, profiles, setFlash }) {
+  const senderReady = !!(settings.sender && settings.sender.street1 && settings.sender.city && settings.sender.state && settings.sender.zip)
+  const defaults = settings.defaults || {}
+
+  const [recipient, setRecipient] = useState({
+    name: '', company: '', street1: '', street2: '',
+    city: '', state: '', zip: '', country: 'US', phone: '', email: '',
+  })
+  const [parcel, setParcel] = useState({
+    weight: defaults.weight || 8, massUnit: (defaults.massUnit || 'oz'),
+    length: defaults.length || 10, width: defaults.width || 8, height: defaults.height || 2,
+  })
+  const [selectedProfile, setSelectedProfile] = useState('')
+  const [verifyState, setVerifyState] = useState(null) // { verified, suggested }
+  const [busy, setBusy] = useState(null) // 'verify' | 'rates' | 'buy'
+  const [rates, setRates] = useState([])
+  const [shipmentId, setShipmentId] = useState(null)
+  const [pickedRateId, setPickedRateId] = useState(null)
+  const [result, setResult] = useState(null) // successful purchase
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [history, setHistory] = useState([])
+
+  const activeProfiles = (profiles || []).filter(p => p.active !== false)
+
+  const applyProfile = (key) => {
+    setSelectedProfile(key)
+    const p = activeProfiles.find(x => x.key === key || x.id === key)
+    if (!p) return
+    setParcel(prev => ({
+      ...prev,
+      weight: Number(p.weightOz) || prev.weight,
+      massUnit: 'oz',
+      length: Number(p.lengthIn) || prev.length,
+      width:  Number(p.widthIn)  || prev.width,
+      height: Number(p.heightIn) || prev.height,
+    }))
+  }
+
+  const loadHistory = async () => {
+    setHistoryLoading(true)
+    try {
+      const r = await fetch('/api/admin/shipping/manual/shipments?limit=20', { credentials: 'include', cache: 'no-store' })
+      const j = await r.json()
+      setHistory(j.shipments || [])
+    } catch (e) { /* ignore */ }
+    setHistoryLoading(false)
+  }
+  useEffect(() => { loadHistory() }, []) // eslint-disable-line
+
+  const verifyAddress = async () => {
+    setBusy('verify'); setVerifyState(null)
+    try {
+      // Reuse the existing address-verification endpoint; it only calls
+      // Shippo's validate service and is safe for both admin & customers.
+      const vr = await fetch('/api/shipping/verify-address', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(recipient),
+      })
+      const vj = await vr.json()
+      if (!vr.ok) throw new Error(vj.error || 'Verification failed')
+      setVerifyState({ verified: !!vj.verified, suggested: vj.suggested || null })
+      setFlash({ ok: !!vj.verified, msg: vj.verified ? 'Address verified.' : 'Address is deliverable but Shippo suggested corrections.' })
+    } catch (e) {
+      setFlash({ ok: false, msg: e.message })
+    }
+    setBusy(null); setTimeout(() => setFlash(null), 3500)
+  }
+  const applySuggested = () => {
+    if (!verifyState?.suggested) return
+    setRecipient(prev => ({ ...prev, ...verifyState.suggested }))
+    setVerifyState({ ...verifyState, verified: true, suggested: null })
+    setFlash({ ok: true, msg: 'Suggested address applied.' }); setTimeout(() => setFlash(null), 2500)
+  }
+
+  const getRates = async () => {
+    setBusy('rates'); setRates([]); setPickedRateId(null); setResult(null)
+    try {
+      const r = await fetch('/api/admin/shipping/manual/rates', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipient, parcel }),
+      })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.detail ? `${j.error} (${j.detail})` : j.error || 'Rate request failed')
+      setRates(j.rates || []); setShipmentId(j.shipmentId || null)
+      if (!(j.rates || []).length) setFlash({ ok: false, msg: 'No live rates returned for this destination.' })
+    } catch (e) { setFlash({ ok: false, msg: e.message }) }
+    setBusy(null); setTimeout(() => setFlash(null), 4500)
+  }
+
+  const purchaseLabel = async () => {
+    const rate = rates.find(r => r.rateId === pickedRateId)
+    if (!rate) { setFlash({ ok: false, msg: 'Please select a rate first.' }); return }
+    const money = `${rate.currency === 'USD' ? '$' : ''}${rate.amount.toFixed(2)}${rate.currency !== 'USD' ? ' ' + rate.currency : ''}`
+    if (!confirm(`Purchase ${rate.carrier} ${rate.service} label for ${money}?`)) return
+    setBusy('buy')
+    try {
+      const r = await fetch('/api/admin/shipping/manual/purchase', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rateId: pickedRateId, shipmentId,
+          recipient, parcel,
+          carrier: rate.carrier, service: rate.service, amount: rate.amount,
+        }),
+      })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.detail ? `${j.error} (${j.detail})` : j.error || 'Purchase failed')
+      setResult(j.shipment)
+      setFlash({ ok: true, msg: 'Label purchased successfully.' })
+      loadHistory()
+    } catch (e) { setFlash({ ok: false, msg: e.message }) }
+    setBusy(null); setTimeout(() => setFlash(null), 4500)
+  }
+
+  const resetAll = () => {
+    setRecipient({ name: '', company: '', street1: '', street2: '', city: '', state: '', zip: '', country: 'US', phone: '', email: '' })
+    setParcel({ weight: defaults.weight || 8, massUnit: 'oz', length: defaults.length || 10, width: defaults.width || 8, height: defaults.height || 2 })
+    setSelectedProfile(''); setVerifyState(null); setRates([]); setShipmentId(null); setPickedRateId(null); setResult(null)
+  }
+
+  const copyTracking = () => {
+    if (!result?.trackingCode) return
+    try { navigator.clipboard.writeText(result.trackingCode); setFlash({ ok: true, msg: 'Tracking number copied.' }) } catch (_) { /* ignore */ }
+    setTimeout(() => setFlash(null), 2000)
+  }
+
+  if (!senderReady) {
+    return (
+      <div className="nz-card p-6">
+        <div className="flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-300 mt-0.5"/>
+          <div>
+            <div className="text-sm font-semibold text-amber-200">Complete Sender Address first</div>
+            <p className="text-xs text-white/60 mt-1">Manual labels require a valid sender address. Fill in Shipping Settings → Sender Address before creating a manual shipment.</p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Success card */}
+      {result && (
+        <Section title="Label Ready" hint="Manual shipment purchased successfully — nothing was emailed to the customer.">
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+            <div className="grid md:grid-cols-2 gap-3 text-xs">
+              <div><span className="text-white/50">Carrier:</span> <span className="text-white">{result.carrier} {result.service}</span></div>
+              <div><span className="text-white/50">Postage:</span> <span className="text-white">${result.postageCost.toFixed(2)} {result.currency}</span></div>
+              <div><span className="text-white/50">Recipient:</span> <span className="text-white">{result.recipient.name} · {result.recipient.city}, {result.recipient.state}</span></div>
+              <div><span className="text-white/50">Tracking:</span> <span className="text-white font-mono">{result.trackingCode || '—'}</span></div>
+              <div><span className="text-white/50">Format:</span> <span className="text-white">{result.labelFormat}</span></div>
+              <div><span className="text-white/50">Purchased:</span> <span className="text-white">{new Date(result.createdAt).toLocaleString()}</span></div>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <a href={result.labelUrl} target="_blank" rel="noopener noreferrer" className="nz-primary-btn rounded-lg px-4 py-2 text-xs inline-flex items-center gap-1.5"><Printer className="w-3.5 h-3.5"/>Open / Print Label</a>
+              {result.trackingUrl && (
+                <a href={result.trackingUrl} target="_blank" rel="noopener noreferrer" className="nz-ghost-btn rounded-lg px-4 py-2 text-xs inline-flex items-center gap-1.5"><ExternalLink className="w-3.5 h-3.5"/>Track</a>
+              )}
+              {result.trackingCode && (
+                <button onClick={copyTracking} className="nz-ghost-btn rounded-lg px-4 py-2 text-xs inline-flex items-center gap-1.5"><Copy className="w-3.5 h-3.5"/>Copy Tracking</button>
+              )}
+              <button onClick={resetAll} className="nz-ghost-btn rounded-lg px-4 py-2 text-xs inline-flex items-center gap-1.5"><Plus className="w-3.5 h-3.5"/>Create Another Label</button>
+            </div>
+          </div>
+        </Section>
+      )}
+
+      {/* Recipient */}
+      <Section title="1 · Recipient" hint="Enter the destination for this manual shipment. Optional Verify Address checks the ZIP + street against Shippo.">
+        <div className="grid md:grid-cols-2 gap-3">
+          <Field label="Full Name *"><input value={recipient.name} onChange={e => setRecipient({...recipient, name: e.target.value})} className={inputCls}/></Field>
+          <Field label="Company"><input value={recipient.company} onChange={e => setRecipient({...recipient, company: e.target.value})} className={inputCls}/></Field>
+          <Field label="Street Address 1 *"><input value={recipient.street1} onChange={e => setRecipient({...recipient, street1: e.target.value})} className={inputCls}/></Field>
+          <Field label="Street Address 2"><input value={recipient.street2} onChange={e => setRecipient({...recipient, street2: e.target.value})} className={inputCls}/></Field>
+          <Field label="City *"><input value={recipient.city} onChange={e => setRecipient({...recipient, city: e.target.value})} className={inputCls}/></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="State *"><input value={recipient.state} onChange={e => setRecipient({...recipient, state: e.target.value.toUpperCase().slice(0,2)})} className={`${inputCls} uppercase`} maxLength={2}/></Field>
+            <Field label="ZIP *"><input value={recipient.zip} onChange={e => setRecipient({...recipient, zip: e.target.value})} className={inputCls}/></Field>
+          </div>
+          <Field label="Country"><input value={recipient.country} onChange={e => setRecipient({...recipient, country: e.target.value.toUpperCase().slice(0,2)})} className={`${inputCls} uppercase`} maxLength={2}/></Field>
+          <Field label="Phone (optional)"><input value={recipient.phone} onChange={e => setRecipient({...recipient, phone: e.target.value})} className={inputCls}/></Field>
+          <Field label="Email (optional)"><input value={recipient.email} onChange={e => setRecipient({...recipient, email: e.target.value})} className={inputCls}/></Field>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button onClick={verifyAddress} disabled={busy==='verify'} className="nz-ghost-btn rounded-lg px-4 py-2 text-xs inline-flex items-center gap-1.5 disabled:opacity-50">
+            {busy==='verify' ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <ShieldCheck className="w-3.5 h-3.5"/>}
+            Verify Address
+          </button>
+          {verifyState?.verified && <span className="text-[11px] text-emerald-300 inline-flex items-center gap-1"><Check className="w-3.5 h-3.5"/>Verified</span>}
+          {verifyState?.suggested && (
+            <button onClick={applySuggested} className="nz-ghost-btn rounded-lg px-3 py-1.5 text-[11px] text-blue-300 border-blue-500/30 hover:bg-blue-500/10">
+              Apply suggested: {verifyState.suggested.street1}, {verifyState.suggested.city}, {verifyState.suggested.state} {verifyState.suggested.zip}
+            </button>
+          )}
+        </div>
+      </Section>
+
+      {/* Parcel */}
+      <Section title="2 · Package" hint="Weight and dimensions of the package. You can prefill from an existing Shipping Profile.">
+        {activeProfiles.length > 0 && (
+          <div className="mb-3">
+            <div className="text-[11px] uppercase tracking-widest text-white/50 mb-1.5">Prefill from Profile</div>
+            <select value={selectedProfile} onChange={e => applyProfile(e.target.value)} className={inputCls}>
+              <option value="">— select a profile (optional) —</option>
+              {activeProfiles.map(p => (
+                <option key={p.key || p.id} value={p.key || p.id}>{p.name} — {p.weightOz}oz · {p.lengthIn}×{p.widthIn}×{p.heightIn}in</option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="grid md:grid-cols-3 gap-3">
+          <Field label="Weight *"><input type="number" step="0.1" min="0.1" value={parcel.weight} onChange={e => setParcel({...parcel, weight: Number(e.target.value)})} className={inputCls}/></Field>
+          <Field label="Weight Unit">
+            <select value={parcel.massUnit} onChange={e => setParcel({...parcel, massUnit: e.target.value})} className={inputCls}>
+              <option value="oz">oz</option>
+              <option value="lb">lb</option>
+            </select>
+          </Field>
+          <Field label="Dimension Unit">
+            <select value="in" disabled className={`${inputCls} opacity-60`}>
+              <option value="in">in</option>
+            </select>
+          </Field>
+          <Field label="Length (in) *"><input type="number" step="0.1" min="0.1" value={parcel.length} onChange={e => setParcel({...parcel, length: Number(e.target.value)})} className={inputCls}/></Field>
+          <Field label="Width (in) *"><input type="number" step="0.1" min="0.1" value={parcel.width} onChange={e => setParcel({...parcel, width: Number(e.target.value)})} className={inputCls}/></Field>
+          <Field label="Height (in) *"><input type="number" step="0.1" min="0.1" value={parcel.height} onChange={e => setParcel({...parcel, height: Number(e.target.value)})} className={inputCls}/></Field>
+        </div>
+        <div className="mt-4">
+          <button onClick={getRates} disabled={busy==='rates'} className="nz-primary-btn rounded-lg px-4 py-2.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50">
+            {busy==='rates' ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Truck className="w-3.5 h-3.5"/>}
+            Get Shipping Rates
+          </button>
+        </div>
+      </Section>
+
+      {/* Rates */}
+      {rates.length > 0 && (
+        <Section title="3 · Select a Rate" hint="Live rates directly from Shippo — no storefront markup applied.">
+          <div className="space-y-2">
+            {rates.map(r => (
+              <label key={r.rateId} className={`flex items-center gap-3 rounded-xl border p-3 cursor-pointer transition ${pickedRateId===r.rateId ? 'border-[#A52443] bg-[#7A1028]/10' : 'border-white/10 hover:border-white/25'}`}>
+                <input type="radio" name="rate" checked={pickedRateId===r.rateId} onChange={()=>setPickedRateId(r.rateId)} className="accent-[#A52443]"/>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm text-white">{r.carrier} · {r.service}</div>
+                  <div className="text-[11px] text-white/50">
+                    {r.estimatedDays ? `~${r.estimatedDays} day${r.estimatedDays===1?'':'s'}` : ''}
+                    {r.durationTerms ? ` — ${r.durationTerms}` : ''}
+                  </div>
+                </div>
+                <div className="text-lg font-semibold text-white tabular-nums">${r.amount.toFixed(2)}<span className="text-[10px] text-white/40 ml-1">{r.currency}</span></div>
+              </label>
+            ))}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button onClick={purchaseLabel} disabled={!pickedRateId || busy==='buy'} className="nz-primary-btn rounded-lg px-4 py-2.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50">
+              {busy==='buy' ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Send className="w-3.5 h-3.5"/>}
+              Purchase Label
+            </button>
+            <button onClick={()=>{setRates([]);setPickedRateId(null);setShipmentId(null)}} className="nz-ghost-btn rounded-lg px-4 py-2.5 text-xs">Clear rates</button>
+          </div>
+        </Section>
+      )}
+
+      {/* History */}
+      <Section title="Recent Manual Labels" hint="Newest first — 20 most recent manual shipments purchased through this workflow.">
+        {historyLoading ? (
+          <div className="text-xs text-white/50 inline-flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin"/>Loading…</div>
+        ) : history.length === 0 ? (
+          <div className="text-xs text-white/40">No manual labels yet.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-white/50 border-b border-white/5">
+                  <th className="px-2 py-2 font-normal">Date</th>
+                  <th className="px-2 py-2 font-normal">Recipient</th>
+                  <th className="px-2 py-2 font-normal">Carrier</th>
+                  <th className="px-2 py-2 font-normal text-right">Cost</th>
+                  <th className="px-2 py-2 font-normal">Tracking</th>
+                  <th className="px-2 py-2 font-normal">Label</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map(row => (
+                  <tr key={row.id} className="border-b border-white/5 last:border-0">
+                    <td className="px-2 py-2 text-white/70">{new Date(row.createdAt).toLocaleDateString()}</td>
+                    <td className="px-2 py-2 text-white">{row.recipient?.name} — {row.recipient?.city}, {row.recipient?.state}</td>
+                    <td className="px-2 py-2 text-white/80">{row.carrier} {row.service}</td>
+                    <td className="px-2 py-2 text-white text-right tabular-nums">${(row.postageCost||0).toFixed(2)}</td>
+                    <td className="px-2 py-2 text-white/70 font-mono">
+                      {row.trackingUrl ? <a href={row.trackingUrl} target="_blank" rel="noopener noreferrer" className="text-blue-300 hover:underline">{row.trackingCode || '—'}</a> : (row.trackingCode || '—')}
+                    </td>
+                    <td className="px-2 py-2">
+                      {row.labelUrl ? <a href={row.labelUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[#A52443] hover:underline"><ExternalLink className="w-3 h-3"/>Open</a> : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+    </div>
+  )
+}
+
 
 function Section({ title, hint, children }) {
   return (
