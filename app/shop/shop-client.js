@@ -366,7 +366,7 @@ function FiltersPanel({ state, setState, searchInput, setSearchInput, categories
         <FilterHeader>Search</FilterHeader>
         <div className="relative">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40"/>
-          <input value={searchInput} onChange={e => setSearchInput(e.target.value)} placeholder="Search designs…" className="pl-9 pr-8 py-2.5 w-full bg-white/5 border border-white/10 rounded-lg text-sm outline-none focus:border-[#A52443]"/>
+          <input id="shop-search" aria-label="Search shop" value={searchInput} onChange={e => setSearchInput(e.target.value)} placeholder="Search designs…" className="pl-9 pr-8 py-2.5 w-full bg-white/5 border border-white/10 rounded-lg text-sm outline-none focus:border-[#A52443]"/>
           {searchInput && <button onClick={() => setSearchInput('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"><X className="w-3.5 h-3.5"/></button>}
         </div>
       </div>
