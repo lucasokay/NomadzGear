@@ -11,7 +11,7 @@ const bebas = Bebas_Neue({ subsets: ['latin'], weight: '400', display: 'swap', v
 const dancing = Dancing_Script({ subsets: ['latin'], display: 'swap', variable: '--font-dancing' })
 
 export const metadata = {
-  title: 'Nomadz Gear — Premium Custom Apparel & DTF Printing · St. Louis',
+  title: 'Grand City Dept. — Premium Custom Apparel & DTF Printing · St. Louis',
   description: 'Premium custom apparel and DTF printing in St. Louis, Missouri. Design t-shirts, canvas tote bags, and canvas wallets with our live designer studio and get an instant quote.',
   // Explicit icons block so browsers pick up the new /icon.png with a cache-busting
   // query and refresh the tab favicon (Chrome, Safari, Firefox mobile + desktop).

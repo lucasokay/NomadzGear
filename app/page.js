@@ -22,6 +22,7 @@ import { getOverrides } from '@/lib/homepage/overrides'
 import { HomeOverridesProvider } from '@/lib/homepage/edit-context'
 import LiveEditRuntime from '@/lib/homepage/live-edit-runtime'
 import HomeLegacy from './home-legacy'
+import GrandCityHome from './grand-city-home'
 import { cookies } from 'next/headers'
 
 export const dynamic = 'force-dynamic'
@@ -29,7 +30,7 @@ export const dynamic = 'force-dynamic'
 export async function generateMetadata() {
   const base = {
     title: 'Nomadz Gear — Premium Custom Apparel · St. Louis',
-    description: 'Custom apparel made easy. Design premium T-shirts, tote bags, and canvas wallets, professionally printed in St. Louis.',
+    description: 'Shop Grand City Dept. streetwear and design custom apparel printed in St. Louis.',
   }
   if (!isBuilderEnabled() || !isHomepageBuilderEnabled()) return base
   try {
@@ -80,7 +81,7 @@ export default async function RootPage({ searchParams }) {
   if (!isBuilderEnabled() || !isHomepageBuilderEnabled()) {
     return (
       <HomeOverridesProvider overrides={overrides} editMode={false}>
-        <HomeLegacy/>
+        <GrandCityHome/>
       </HomeOverridesProvider>
     )
   }
@@ -91,7 +92,7 @@ export default async function RootPage({ searchParams }) {
     // Feature flag ON but no active homepage configured — legacy renders.
     return (
       <HomeOverridesProvider overrides={overrides} editMode={false}>
-        <HomeLegacy/>
+        <GrandCityHome/>
       </HomeOverridesProvider>
     )
   }
