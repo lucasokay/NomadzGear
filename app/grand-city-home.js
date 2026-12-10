@@ -7,7 +7,7 @@ import { queryShopProducts } from '@/lib/site-builder/shop-data'
 import styles from './grand-city.module.css'
 
 const categories = [
-  ['Hoodies', '/shop?q=hoodie', '/grand-city/hoodie.webp'],
+  ['Hoodies', '/shop?q=hoodie', '/brand/grand-city-hoodie.webp'],
   ['Tees', '/studio?product=tshirt', '/products/tshirt_natural_front.png'],
   ['Sweatshirts', '/shop?q=sweatshirt', '/products/tshirt_maroon_front.png'],
   ['Accessories', '/studio?product=tote', '/products/tote_natural_front.png'],

@@ -5,7 +5,7 @@
 }
 .hero {
   color: #fff8ee;
-  background: linear-gradient(90deg, #231516f5 0%, #2d1719cf 33%, #311b1e22 66%), url('/grand-city/hero.webp') 82% 36% / cover no-repeat #381f23;
+  background: linear-gradient(90deg, #231516f5 0%, #2d1719cf 33%, #311b1e22 66%), url('/brand/grand-city-hero.webp') 82% 36% / cover no-repeat #381f23;
 }
 .heroInner { max-width: 1600px; margin: auto; padding: clamp(32px, 3vw, 58px) 5.5%; }
 .eyebrow { font-size: .76rem; letter-spacing: .31em; font-weight: 750; line-height: 1.55; text-transform: uppercase; }
