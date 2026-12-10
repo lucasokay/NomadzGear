@@ -8,15 +8,15 @@ import styles from './grand-city.module.css'
 
 const categories = [
   ['Hoodies', '/shop?q=hoodie', '/brand/grand-city-hoodie.webp'],
-  ['Tees', '/studio?product=tshirt', '/products/tshirt_natural_front.png'],
-  ['Sweatshirts', '/shop?q=sweatshirt', '/products/tshirt_maroon_front.png'],
-  ['Accessories', '/studio?product=tote', '/products/tote_natural_front.png'],
+  ['Tees', '/studio?product=tshirt', '/products/real/tshirt_natural_front.png'],
+  ['Sweatshirts', '/shop?q=sweatshirt', '/products/real/tshirt_maroon_front.png'],
+  ['Accessories', '/studio?product=tote', '/products/real/tote_natural_front.png'],
 ]
 
 const benefits = [
   [Truck, 'Shipping & Local Pickup', 'Made in St. Louis.'],
   [ShieldCheck, 'Premium Quality', 'Professionally printed.'],
-  [HeartHandshake, 'Customer Support', 'We’re here to help.'],
+  [HeartHandshake, 'Customer Support', 'Weâ€™re here to help.'],
 ]
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -59,7 +59,7 @@ export default async function GrandCityHome() {
             <div className={styles.collectionIntro}>
               <p className={styles.eyebrow}>Featured Collection</p>
               <h2 id="collection-title">Grand City<br />Outlaws</h2>
-              <span aria-hidden="true" className={styles.star}>✦</span>
+              <span aria-hidden="true" className={styles.star}>âœ¦</span>
               <p>Streetwear inspired by the streets, freedom, and the Grand City lifestyle.</p>
               <Link href="/shop" className={styles.button}>Shop the Collection <ArrowRight size={17} /></Link>
             </div>
