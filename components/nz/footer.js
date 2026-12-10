@@ -7,7 +7,7 @@ import { useOverride, useEditMode } from '@/lib/homepage/edit-context'
 export default function NzFooter() {
   const editMode  = useEditMode()
   const logoSrc   = useOverride('footer.logo.src', '/brand/nomadz-logo.png')
-  const copyright = useOverride('footer.copyright', `© ${new Date().getFullYear()} Nomadz Gear · St. Louis, MO · 100% cotton apparel`)
+  const copyright = useOverride('footer.copyright', `© ${new Date().getFullYear()} Grand City Dept. · St. Louis, MO · 100% cotton apparel`)
   const links     = useOverride('footer.links', [
     { text: 'Designer Studio', href: '/studio'   },
     { text: 'Shop',            href: '/shop'     },

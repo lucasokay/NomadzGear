@@ -1,0 +1,29 @@
+.header { position: fixed; inset: 0 0 auto; z-index: 50; color: #171312; background: #fff; border-bottom: 1px solid #eee7e2; }
+.header[data-home='true'] { position: relative; }
+.banner { min-height: 34px; display: flex; justify-content: center; align-items: center; gap: 14px; background: #5c0d21; color: #fff7ed; font-size: .66rem; font-weight: 750; letter-spacing: .24em; text-transform: uppercase; }
+.inner { max-width: 1720px; margin: auto; min-height: 64px; padding: 0 5.5%; display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.logo { font-family: var(--font-bebas), Impact, sans-serif; font-size: clamp(1.5rem,3vw,2.6rem); line-height: 1; text-transform: uppercase; white-space: nowrap; }
+.menu, .icons { display: flex; align-items: center; gap: clamp(12px,2vw,32px); }
+.menu a { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-weight: 600; }
+.menu a[aria-current='page'] { text-decoration: underline; text-underline-offset: 9px; text-decoration-color: #5c0d21; }
+.dropdown { position: relative; padding: 19px 0; }
+.dropdown > div { display: none; position: absolute; left: -12px; top: 100%; padding: 10px 14px; background: #fff; border: 1px solid #eee7e2; border-radius: 0 0 5px 5px; }
+.dropdown:hover > div, .dropdown:focus-within > div { display: grid; gap: 10px; }
+.icons a { position: relative; display: grid; place-items: center; min-width: 24px; min-height: 36px; }
+.icons span { position: absolute; top: 0; right: -9px; min-width: 17px; border-radius: 12px; padding: 1px 4px; text-align: center; background: #5c0d21; color: #fff; font-size: .66rem; }
+.signOut { font-size: .78rem; white-space: nowrap; }
+.mobile { display: none; }
+@media (max-width: 900px) {
+  .inner { padding: 0 4%; min-height: 54px; gap: 10px; }
+  .menu, .signOut { display: none; }
+  .mobile { display: block; }
+  .mobile summary { list-style: none; cursor: pointer; }
+  .mobile summary::-webkit-details-marker { display: none; }
+  .mobile nav { position: absolute; inset: 100% 0 auto; display: grid; gap: 12px; background: #fff; border-bottom: 1px solid #eee7e2; padding: 16px 4%; }
+  .mobile button { text-align: left; }
+}
+@media (max-width: 380px) {
+  .banner { font-size: .56rem; }
+  .icons { gap: 7px; }
+  .icons svg { width: 18px; }
+}
